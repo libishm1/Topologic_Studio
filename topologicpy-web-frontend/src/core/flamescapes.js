@@ -344,6 +344,19 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   }
   // One-dimensional walls, null when off or no material lists its layers.
   const wall = P.wallLayers > 0 && inert.some((m) => m.layers?.length) ? wallSetup(grid, fraction, solidMask, inert, inertC, P) : null;
+  // Openings narrower than a cell (PROTOTYPE, plan 13.4 item 3; not made: its
+  // check fails, tools/calibration/door-exchange.mjs): scene.apertures lists
+  // open cells and the share of each that is open; every face of such a cell
+  // keeps the smaller of its two cells' shares as its open fraction.
+  let open = null;
+  if (scene.apertures?.cells?.length) {
+    open = { u: new Float32Array((nx + 1) * ny * nz).fill(1), v: new Float32Array(nx * (ny + 1) * nz).fill(1), w: new Float32Array(nx * ny * (nz + 1)).fill(1) };
+    scene.apertures.cells.forEach((c, q) => {
+      const s = scene.apertures.open[q];
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      for (const [a, f] of [[open.u, i + (nx + 1) * (j + ny * k)], [open.u, i + 1 + (nx + 1) * (j + ny * k)], [open.v, i + nx * (j + (ny + 1) * k)], [open.v, i + nx * (j + 1 + (ny + 1) * k)], [open.w, i + nx * (j + ny * k)], [open.w, i + nx * (j + ny * (k + 1))]]) a[f] = Math.min(a[f], s);
+    });
+  }
   const fuelMass = new Float32Array(N);
   const fuelKind = new Uint8Array(N); // 0 contents, 1 ignition item
   const moisture = new Float32Array(N); // kg water in the surface layer
@@ -391,6 +404,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     inertK,
     eps,
     wall,
+    open,
     fuelMass,
     fuelKind,
     moisture,
@@ -1198,13 +1212,15 @@ function transportGas(sim, dt, u, v, w) {
   for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) xLines.push(nx * (j + ny * k));
   for (let k = 0; k < nz; k += 1) for (let i = 0; i < nx; i += 1) yLines.push(i + nx * ny * k);
   for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) zLines.push(i + nx * j);
-  const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l], false);
+  // PROTOTYPE (plan 13.4 item 3): a face carries its open fraction of its velocity.
+  const op = sim.open;
+  const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l] * (op ? op.u[a + (nx + 1) * l] : 1), false);
   const sweepY = () =>
     sweep(ny, nx, yLines, (l, a) => {
       const i = l % nx, k = Math.floor(l / nx);
-      return v[i + nx * (a + (ny + 1) * k)];
+      return v[i + nx * (a + (ny + 1) * k)] * (op ? op.v[i + nx * (a + (ny + 1) * k)] : 1);
     }, true);
-  const sweepZ = () => sweep(nz, nx * ny, zLines, (l, a) => w[l + nx * ny * a], false);
+  const sweepZ = () => sweep(nz, nx * ny, zLines, (l, a) => w[l + nx * ny * a] * (op ? op.w[l + nx * ny * a] : 1), false);
   // x, y, z on even steps and z, y, x on odd ones: a fixed order favoured the
   // first axis swept (15 % in a ceiling jet's rise, review 2026-11-12).
   if (sim.steps % 2 === 0) {
@@ -1335,6 +1351,18 @@ export function ducts(sim, dt) {
   }
 }
 
+/** PROTOTYPE (plan 13.4 item 3): the open fraction of cell c's face towards direction d. */
+function faceOpenAt(sim, c, d) {
+  const g = sim.grid, o = sim.open;
+  const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+  if (d === 0) return o.u[uAt(g, i + 1, j, k)];
+  if (d === 1) return o.u[uAt(g, i, j, k)];
+  if (d === 2) return o.v[vAt(g, i, j + 1, k)];
+  if (d === 3) return o.v[vAt(g, i, j, k)];
+  if (d === 4) return o.w[wAt(g, i, j, k + 1)];
+  return o.w[wAt(g, i, j, k)];
+}
+
 /** Explicit diffusion of species and heat (Eq. 11 and Eq. 8's conduction) between open cells. */
 function diffuse(sim, dt) {
   const { grid: g, P } = sim;
@@ -1363,9 +1391,11 @@ function diffuse(sim, dt) {
       for (let d = 0; d < 6; d += 1) {
         if (!(mask & (1 << d))) continue;
         const n = c + off[d];
-        const lamD = Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
+        // PROTOTYPE (plan 13.4 item 3): through a face's open fraction only.
+        const f = sim.open ? faceOpenAt(sim, c, d) : 1;
+        const lamD = f * Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
-        sim.T[c] += lamT * (T[n] - T[c]);
+        sim.T[c] += f * lamT * (T[n] - T[c]);
       }
     }
   }
@@ -2485,6 +2515,15 @@ function project(sim, dt) {
   let porous = false;
   if (pv < 1) for (let c = 0; c < sim.N && !porous; c += 1) porous = sim.kind[c] === POROUS;
   const pf = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 1 : sim.kind[at(g, i, j, k)] === POROUS ? pv : 1);
+  // PROTOTYPE (plan 13.4 item 3): a face's open fraction weighs its flow in
+  // the divergence and its link in the Poisson equation, and not its velocity,
+  // which is the speed in the opening (the fractional areas of FAVOR, Hirt and
+  // Sicilian 1985); the flow through the face is its fraction times it.
+  const open = sim.open;
+  const ou = (i, j, k) => (open ? open.u[uAt(g, i, j, k)] : 1);
+  const ov = (i, j, k) => (open ? open.v[vAt(g, i, j, k)] : 1);
+  const ow = (i, j, k) => (open ? open.w[wAt(g, i, j, k)] : 1);
+  const weighted = porous || Boolean(open);
   const div = workArray(sim, "div", sim.N);
   div.fill(0);
   for (let k = 0; k < nz; k += 1) {
@@ -2492,12 +2531,12 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID) continue;
-        if (porous) {
+        if (weighted) {
           const me = pf(i, j, k);
           div[c] =
-            (me * pf(i + 1, j, k) * sim.u[uAt(g, i + 1, j, k)] - me * pf(i - 1, j, k) * sim.u[uAt(g, i, j, k)] +
-              me * pf(i, j + 1, k) * sim.v[vAt(g, i, j + 1, k)] - me * pf(i, j - 1, k) * sim.v[vAt(g, i, j, k)] +
-              me * pf(i, j, k + 1) * sim.w[wAt(g, i, j, k + 1)] - me * pf(i, j, k - 1) * sim.w[wAt(g, i, j, k)]) / h;
+            (me * pf(i + 1, j, k) * ou(i + 1, j, k) * sim.u[uAt(g, i + 1, j, k)] - me * pf(i - 1, j, k) * ou(i, j, k) * sim.u[uAt(g, i, j, k)] +
+              me * pf(i, j + 1, k) * ov(i, j + 1, k) * sim.v[vAt(g, i, j + 1, k)] - me * pf(i, j - 1, k) * ov(i, j, k) * sim.v[vAt(g, i, j, k)] +
+              me * pf(i, j, k + 1) * ow(i, j, k + 1) * sim.w[wAt(g, i, j, k + 1)] - me * pf(i, j, k - 1) * ow(i, j, k) * sim.w[wAt(g, i, j, k)]) / h;
           continue;
         }
         div[c] =
@@ -2540,9 +2579,11 @@ function project(sim, dt) {
   // With porous cells: each link's weight (the face's), and their sum, open
   // sides counted at the cell's own factor; the ground and solids carry none.
   let beta = null, wsum = null;
-  if (porous) {
+  if (weighted) {
     beta = workArray(sim, "porousBeta", sim.N * 6, Float64Array);
     wsum = workArray(sim, "porousWsum", sim.N, Float64Array);
+    // The face towards direction d from cell (i, j, k), and its open fraction.
+    const faceOpen = (i, j, k, d) => (d === 0 ? ou(i + 1, j, k) : d === 1 ? ou(i, j, k) : d === 2 ? ov(i, j + 1, k) : d === 3 ? ov(i, j, k) : d === 4 ? ow(i, j, k + 1) : ow(i, j, k));
     for (let c = 0; c < sim.N; c += 1) {
       if (sim.kind[c] === SOLID) continue;
       const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
@@ -2553,8 +2594,8 @@ function project(sim, dt) {
         const ii = i + a, jj = j + b, kk = k + e;
         let w = 0;
         if (jj < 0) w = 0;
-        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me;
-        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk);
+        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me * faceOpen(i, j, k, d);
+        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk) * faceOpen(i, j, k, d);
         beta[c * 6 + d] = w;
         ws += w;
       }
@@ -2567,7 +2608,7 @@ function project(sim, dt) {
       for (let q = 0; q < list.length; q += 1) {
         const c = list[q];
         const mask = topo.mask[c];
-        if (porous) {
+        if (weighted) {
           let sum = 0;
           for (let d = 0; d < 6; d += 1) if (mask & (1 << d)) sum += beta[c * 6 + d] * p[c + off[d]];
           const next = (sum - scale * div[c]) / wsum[c];
