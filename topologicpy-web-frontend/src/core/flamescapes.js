@@ -180,6 +180,14 @@ export const DEFAULTS = Object.freeze({
   conservative: 1,
   expansion: 1,
   porousVelocity: 0.5, // velocity multiplier in porous cells
+  // The projection divides the pressure gradient by each face's own density,
+  // the mean of its two cells' (the low-Mach form, div(grad p / rho) =
+  // div u* / dt; calibration plan 13.8, item 4), where it divided by the
+  // ambient's: a door's cold inflow then ran as fast as its hot outflow, and
+  // the exchange through a door between a 600 K box and a cold one read 13 to
+  // 19 % above the orifice formula (tools/calibration/door-exchange.mjs). 0
+  // divides by the ambient density, as before.
+  densityProjection: 1,
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
   diffusivity: 2e-5, // m^2 / s, species at ambient (Eq. 11), scaled by (T/T0)^1.75
@@ -2455,6 +2463,10 @@ export function topology(sim) {
  * Line 33: make the flow divergence-free by red-black Gauss-Seidel on the
  * pressure Poisson equation. Faces against solids carry no flow; the domain's
  * sides are open (pressure zero outside). Faces in porous cells are slowed.
+ * With densityProjection, a face's pressure gradient acts through its own
+ * density rho_f (the mean of its two cells', ambient air outside an open
+ * side): the update is u -= dt (p_n - p_c) / (rho_f h), and the Poisson
+ * equation weighs each link by rho_0 / rho_f, as the porous weights enter it.
  */
 function project(sim, dt) {
   const { grid: g, P } = sim;
@@ -2485,6 +2497,13 @@ function project(sim, dt) {
   let porous = false;
   if (pv < 1) for (let c = 0; c < sim.N && !porous; c += 1) porous = sim.kind[c] === POROUS;
   const pf = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 1 : sim.kind[at(g, i, j, k)] === POROUS ? pv : 1);
+  // Each face's density weight rho_0 / rho_f (densityProjection), the face's
+  // density the mean of its two cells', ambient air outside the domain.
+  const dense = P.densityProjection > 0;
+  const rho0 = sim.rho0;
+  const rd = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? rho0 : sim.rho[at(g, i, j, k)]);
+  const bf = (ra, rb) => (dense ? rho0 / (0.5 * (ra + rb)) : 1);
+  const weighted = porous || dense;
   const div = workArray(sim, "div", sim.N);
   div.fill(0);
   for (let k = 0; k < nz; k += 1) {
@@ -2537,10 +2556,11 @@ function project(sim, dt) {
   const settle = (P.projectionTolerance * sim.rho0 * h) / dt;
   sim.stats.sweeps = 0;
   const o0 = off[0], o1 = off[1], o2 = off[2], o3 = off[3], o4 = off[4], o5 = off[5];
-  // With porous cells: each link's weight (the face's), and their sum, open
-  // sides counted at the cell's own factor; the ground and solids carry none.
+  // With porous cells or face densities: each link's weight (the face's), and
+  // their sum, open sides counted at the cell's own factor; the ground and
+  // solids carry none.
   let beta = null, wsum = null;
-  if (porous) {
+  if (weighted) {
     beta = workArray(sim, "porousBeta", sim.N * 6, Float64Array);
     wsum = workArray(sim, "porousWsum", sim.N, Float64Array);
     for (let c = 0; c < sim.N; c += 1) {
@@ -2553,8 +2573,8 @@ function project(sim, dt) {
         const ii = i + a, jj = j + b, kk = k + e;
         let w = 0;
         if (jj < 0) w = 0;
-        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me;
-        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk);
+        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me * bf(sim.rho[c], rho0);
+        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk) * bf(sim.rho[c], sim.rho[at(g, ii, jj, kk)]);
         beta[c * 6 + d] = w;
         ws += w;
       }
@@ -2567,7 +2587,7 @@ function project(sim, dt) {
       for (let q = 0; q < list.length; q += 1) {
         const c = list[q];
         const mask = topo.mask[c];
-        if (porous) {
+        if (weighted) {
           let sum = 0;
           for (let d = 0; d < 6; d += 1) if (mask & (1 << d)) sum += beta[c * 6 + d] * p[c + off[d]];
           const next = (sum - scale * div[c]) / wsum[c];
@@ -2600,14 +2620,16 @@ function project(sim, dt) {
   const k2 = dt / (sim.rho0 * h);
   const pr = (i, j, k) => (i < 0 || k < 0 || i >= nx || j >= ny || k >= nz || j < 0 ? 0 : p[at(g, i, j, k)]);
   // A face's weight: 1 without porous cells (the scheme as it was), else the
-  // product of its two cells' factors (outside the domain counts 1).
+  // product of its two cells' factors (outside the domain counts 1); its
+  // gradient through its own density with densityProjection.
   const fw = (i0, j0, k0, i1, j1, k1) => (porous ? pf(i0, j0, k0) * pf(i1, j1, k1) : 1);
+  const kf = (i0, j0, k0, i1, j1, k1) => (dense ? k2 * bf(rd(i0, j0, k0), rd(i1, j1, k1)) : k2);
   for (let k = 0; k < nz; k += 1) {
     for (let j = 0; j < ny; j += 1) {
       for (let i = 0; i <= nx; i += 1) {
         if (solid(i - 1, j, k) || solid(i, j, k)) continue;
         const f = uAt(g, i, j, k);
-        if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
+        if (weighted) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - kf(i - 1, j, k, i, j, k) * (pr(i, j, k) - pr(i - 1, j, k)));
         else sim.u[f] -= k2 * (pr(i, j, k) - pr(i - 1, j, k));
       }
     }
@@ -2617,7 +2639,7 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j - 1, k) || solid(i, j, k)) continue;
         const f = vAt(g, i, j, k);
-        if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
+        if (weighted) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - kf(i, j - 1, k, i, j, k) * (pr(i, j, k) - pr(i, j - 1, k)));
         else sim.v[f] -= k2 * (pr(i, j, k) - pr(i, j - 1, k));
       }
     }
@@ -2627,7 +2649,7 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j, k - 1) || solid(i, j, k)) continue;
         const f = wAt(g, i, j, k);
-        if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
+        if (weighted) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - kf(i, j, k - 1, i, j, k) * (pr(i, j, k) - pr(i, j, k - 1)));
         else sim.w[f] -= k2 * (pr(i, j, k) - pr(i, j, k - 1));
       }
     }
