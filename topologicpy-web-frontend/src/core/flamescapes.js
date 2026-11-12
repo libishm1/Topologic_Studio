@@ -210,6 +210,12 @@ export const DEFAULTS = Object.freeze({
   leakageDischarge: 1,
   leakageWall: 0.21e-3,
   leakageFloor: 0.52e-4,
+  // Flame extinction (calibration plan 13.9, item 6, made by 13.13's attempt
+  // 3; flameSustained): the burner's fuel and the gas reaction burn in a cell
+  // only where the mixture there could reach its fuel's critical flame
+  // temperature, FDS's extinction model 2 with FDS's values
+  // (FDS_CRITICAL_FLAME). 0 burns wherever there is oxygen, as before.
+  extinction: 1,
   porousVelocity: 0.5, // velocity multiplier in porous cells
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
@@ -327,7 +333,69 @@ export function stoichiometry(fuel) {
     throw new Error(`A fuel's yields (${(co2 + co + soot + ash).toFixed(3)} kg per kg) exceed the fuel and its oxygen (${(1 + o2).toFixed(3)}).`);
   }
   const h2o = 1 + o2 - co2 - co - soot - ash;
-  return { o2, co2, co, soot, h2o, ash, heat: fuel.heatOfCombustion };
+  return { o2, co2, co, soot, h2o, ash, heat: fuel.heatOfCombustion, cft: criticalFlameTemperature(fuel) };
+}
+
+/**
+ * FDS's critical flame temperatures, C, by fuel (data.f90
+ * LOOKUP_CRITICAL_FLAME_TEMPERATURE, FDS master 5f8f194, 2026-11-11), and
+ * FDS's value for any other fuel, 1427 C.
+ */
+export const FDS_CRITICAL_FLAME = Object.freeze({
+  ACETONE: 1457, ACETYLENE: 1267, BENZENE: 1537, BUTANE: 1557, ETHANE: 1357, ETHANOL: 1397, ETHYLENE: 1337, HYDROGEN: 807,
+  ISOPROPANOL: 1427, METHANE: 1507, METHANOL: 1257, "N-DECANE": 1507, "N-HEPTANE": 1497, "N-HEXANE": 1497, "N-PENTANE": 1487,
+  "N-OCTANE": 1507, PROPANE: 1447, DEFAULT: 1427,
+});
+
+/** A fuel's critical flame temperature, K: its own (criticalFlameTemperature, C), else FDS's for its name, else FDS's default. */
+export function criticalFlameTemperature(fuel) {
+  const own = fuel?.criticalFlameTemperature;
+  const name = typeof fuel?.name === "string" ? fuel.name.toUpperCase() : null;
+  return (own ?? FDS_CRITICAL_FLAME[name] ?? FDS_CRITICAL_FLAME.DEFAULT) + KELVIN;
+}
+
+/**
+ * FDS's flame extinction, its model 2 and default (FDS Technical Reference
+ * Guide, combustion chapter, extinction based on both fuel and oxygen; FDS
+ * master 5f8f194 fire.f90 EXTINCT_2): can fuel mF (kg) of a fuel of
+ * stoichiometry st, entering at Tfuel, burn in cell c? The reactants are the
+ * fuel, the air it would consume (phi, the share of the cell's air its
+ * oxygen needs, at most all of it) and the same share phi of the cell's
+ * other gas (products and diluents; excess fuel is a diluent too); the flame
+ * lives if the heat its burning releases, less the fuel's own warming to the
+ * cell's temperature, can bring their products to the fuel's critical flame
+ * temperature (st.cft) from the cell's temperature, at the solver's constant
+ * specific heats. fuelInGas: the fuel is the cell's own vapour (the gas
+ * reaction), else it comes from outside (a burner). A cell at or above the
+ * critical flame temperature always can; one with no fuel or no oxygen never.
+ */
+export function flameSustained(sim, c, mF, st, Tfuel, fuelInGas) {
+  if (!(sim.P.extinction > 0)) return true;
+  const T = sim.T[c];
+  if (T >= st.cft) return true;
+  const o = c * NS;
+  const mass = sim.rho[c] * sim.V;
+  const mO = sim.Y[o + SPECIES.O2] * mass;
+  if (!(mO > 0) || !(mF > 0)) return false;
+  const phi = Math.min(1, (st.o2 * mF) / mO);
+  const burnt = Math.min(mF, mO / st.o2);
+  // The cell's other gas: its species but its oxygen (and its own fuel, when that is what burns), and the nitrogen beyond its air's.
+  let other = 0, rest = 1;
+  for (let q = 0; q < NS; q += 1) {
+    const y = sim.Y[o + q];
+    rest -= y;
+    if (q === SPECIES.O2 || (fuelInGas && q === SPECIES.FUEL)) continue;
+    other += y * mass * CP[q];
+  }
+  const air = mO / Y_O2_AIR;
+  other += Math.max(0, rest * mass - (air - mO)) * CP_N2;
+  // The products' heat capacity, J/K: the burnt fuel's products, the unburnt fuel, the consumed air's nitrogen, and the share of the rest.
+  const products =
+    burnt * (st.co2 * CP[SPECIES.CO2] + st.co * CP[SPECIES.CO] + st.soot * CP[SPECIES.SOOT] + st.h2o * CP[SPECIES.H2O]) +
+    (mF - burnt) * CP[SPECIES.FUEL] +
+    phi * (air - mO) * CP_N2 +
+    phi * other;
+  return burnt * st.heat - mF * CP[SPECIES.FUEL] * (T - Tfuel) >= products * (st.cft - T);
 }
 
 /**
@@ -1583,7 +1651,7 @@ function chemistry(sim, dt) {
       const yO = sim.Y[c * NS + SPECIES.O2];
       // Clean agent at or above the extinguishing concentration of the
       // vapour's fuel: no flame in the cell (tested only where a flame could be).
-      if (yF > 1e-7 && yO > 1e-6 && !(sys && sys.room[c] && flooded(sim, sys, c))) {
+      if (yF > 1e-7 && yO > 1e-6 && !(sys && sys.room[c] && flooded(sim, sys, c)) && flameSustained(sim, c, yF * sim.rho[c] * sim.V, sim.stoich[sim.fuelVapourKind?.[c] ?? 0], sim.T[c], true)) {
         const mass = sim.rho[c] * sim.V;
         const kindF = sim.fuelVapourKind?.[c] ?? 0;
         const st = sim.stoich[kindF];
@@ -3070,9 +3138,10 @@ function pilot(sim, dt) {
 /**
  * Methane, a prescribed burner's default fuel: 50.0 MJ/kg and 2.72 kg CO2
  * per kg, no CO or soot (Tewarson's table in the SFPE Handbook). Its oxygen
- * is Huggett's, as for every fuel here (stoichiometry).
+ * is Huggett's, as for every fuel here (stoichiometry); its critical flame
+ * temperature FDS's for methane.
  */
-export const METHANE = Object.freeze({ heatOfCombustion: 50.0e6, yields: Object.freeze({ co2: 2.72, co: 0, soot: 0 }) });
+export const METHANE = Object.freeze({ name: "METHANE", heatOfCombustion: 50.0e6, yields: Object.freeze({ co2: 2.72, co: 0, soot: 0 }) });
 
 /**
  * A prescribed heat release, for checking the model against measured tests
@@ -3318,6 +3387,10 @@ function burnInCell(sim, b, c, fuel) {
   const burnt = Math.min(fuel, Math.max(0, (sim.Y[c * NS + SPECIES.O2] * mass) / b.stoich.o2));
   if (!(burnt > 0)) return 0;
   const Ta = sim.P.ambient;
+  // Where the flame cannot reach its critical temperature, the fuel does not
+  // burn here (flameSustained, plan 13.9 item 6): tested with the fuel the
+  // cell would burn; what it cannot take goes on to other cells, not into its mixture.
+  if (!flameSustained(sim, c, burnt, b.stoich, Ta, false)) return 0;
   const excess = mass * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
   addProducts(sim, c, b.stoich, burnt);
   sim.T[c] = Ta + (excess + (1 - b.radiantFraction) * burnt * b.stoich.heat) / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));

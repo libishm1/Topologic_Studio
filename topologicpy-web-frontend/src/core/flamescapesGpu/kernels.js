@@ -178,6 +178,9 @@ export const PARAMS = [
   // also keeps, in `red` after its kappa, the share of its gas it takes in as
   // ambient air at its next update.
   ["leakTermsAt", "u32"], ["leakVentN", "u32"], ["leakVentAt", "u32"], ["leakDivAt", "u32"],
+  // Flame extinction (flamescapes.js flameSustained, plan 13.9 item 6): on,
+  // and the two fuels' critical flame temperatures, K (contents 0, first item 1).
+  ["extinction", "u32"], ["cft0", "f32"], ["cft1", "f32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -911,14 +914,50 @@ fn flameHeight(Q: f32, D: f32) -> f32 {
 }
 
 /**
+ * FDS's flame extinction, its model 2 (the CPU's flameSustained, plan 13.9
+ * item 6): can mF kg of a fuel of stoichiometry st, entering at Tfuel, burn
+ * in cell c? The fuel, the air it would consume (phi, the share of the
+ * cell's air its oxygen needs) and the same share phi of the cell's other
+ * gas must reach the fuel's critical flame temperature cft on the heat its
+ * burning releases, less the fuel's own warming to the cell's temperature.
+ * fuelInGas: the cell's own vapour (the gas reaction), else a burner's.
+ */
+fn flameSustained(c: u32, mF: f32, st: Fuel, cft: f32, Tfuel: f32, fuelInGas: bool) -> bool {
+  if (U.extinction == 0u) { return true; }
+  let T = cf[ix(fT, c)];
+  if (T >= cft) { return true; }
+  let o = c * NS;
+  let mass = cf[ix(fRho, c)] * U.V;
+  let mO = Y[o + 1u] * mass;
+  if (!(mO > 0.0) || !(mF > 0.0)) { return false; }
+  let phi = min(1.0, (st.o2 * mF) / mO);
+  let burnt = min(mF, mO / st.o2);
+  // The cell's other gas: its species but its oxygen (and its own fuel, when that is what burns), and the nitrogen beyond its air's.
+  var other = 0.0;
+  var rest = 1.0;
+  for (var q = 0u; q < NS; q++) {
+    let y = Y[o + q];
+    rest -= y;
+    if (q == 1u || (fuelInGas && q == 0u)) { continue; }
+    other += y * mass * heatCap(q);
+  }
+  let air = mO / Y_O2_AIR;
+  other += max(0.0, rest * mass - (air - mO)) * 1040.0;
+  let products = burnt * (st.co2 * heatCap(2u) + st.co * heatCap(5u) + st.soot * heatCap(4u) + st.h2o * heatCap(3u)) + (mF - burnt) * heatCap(0u) + phi * (air - mO) * 1040.0 + phi * other;
+  return burnt * st.heat - mF * heatCap(0u) * (T - Tfuel) >= products * (cft - T);
+}
+
+/**
  * Burns up to fuel kg of the item's fuel in cell c, as far as the cell's
- * oxygen allows (flamescapes.js burnInCell): its products, and the
- * convective part of its heat into the gas. Returns the kg burnt.
+ * oxygen allows and where its flame can live (flamescapes.js burnInCell):
+ * its products, and the convective part of its heat into the gas. Returns
+ * the kg burnt.
  */
 fn burnIn(c: u32, fuel: f32, st: Fuel) -> f32 {
   let mass = cf[ix(fRho, c)] * U.V;
   let burnt = min(fuel, max(0.0, Y[c * NS + 1u] * mass / st.o2));
   if (!(burnt > 0.0)) { return 0.0; }
+  if (!flameSustained(c, burnt, st, U.cft1, U.ambient, false)) { return 0.0; }
   let excess = mass * mixtureCp(c) * (cf[ix(fT, c)] - U.ambient);
   addProducts(c, st, burnt, false);
   cf[ix(fT, c)] = U.ambient + (excess + (1.0 - U.burnerRf) * burnt * st.heat) / (cf[ix(fRho, c)] * U.V * mixtureCp(c));
@@ -2115,10 +2154,12 @@ fn chemCell(c: u32) -> vec2<f32> {
     let yF = Y[c * NS];
     let yO = Y[c * NS + 1u];
     // Clean agent at or above the vapour's extinguishing concentration: no flame (tested only where a flame could be).
-    if (yF > 1e-7 && yO > 1e-6 && !flooded(c)) {
+    let vk = ci[ix(iVapour, c)];
+    // And no flame where the mixture cannot reach its fuel's critical flame temperature (flameSustained).
+    if (yF > 1e-7 && yO > 1e-6 && !flooded(c) && flameSustained(c, yF * cf[ix(fRho, c)] * U.V, fuelOf(vk), select(U.cft0, U.cft1, vk == 1u), cf[ix(fT, c)], true)) {
       let rho = cf[ix(fRho, c)];
       let mass = rho * U.V;
-      let st = fuelOf(ci[ix(iVapour, c)]);
+      let st = fuelOf(vk);
       // Flame-front particles and embers supersede the cell's temperature when hotter.
       let Teff = max(cf[ix(fT, c)], bitcast<f32>(atomPlain[ix(aFlame, c)]));
       let cF = (rho * yF) / 0.03;

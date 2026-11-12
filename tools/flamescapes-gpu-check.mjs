@@ -44,7 +44,7 @@
  * software adapter (--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader).
  *
  *   node tools/flamescapes-gpu-check.mjs [--headed] [--swiftshader] [--quick]
- *        [--phase agreement|onestep|ensemble|radiation|full|worker|sprinklers|spread|design|leak|systems|walls|soot|zones|timing] [--horizon 120] [--members 6]
+ *        [--phase agreement|onestep|ensemble|radiation|full|worker|sprinklers|spread|design|leak|systems|walls|soot|zones|extinction|timing] [--horizon 120] [--members 6]
  *        [--json out.json] [--url http://localhost:5173] (a running Vite server)
  */
 import { chromium } from "playwright-core";
@@ -1048,6 +1048,71 @@ async function suite({ base, phase, horizon, quick, fireClass, ducts, members: s
     }
   }
 
+  // ---- 7. flame extinction (calibration plan 13.9 item 6, made by 13.13's
+  // attempt 3): the room with its door closed and no leakage, a fast 20 kg
+  // design-fire item burning in it until its air runs short; beside the CPU
+  // run with extinction off, to show the model acts, and that run's own GPU
+  // and one-ulp twin, to tell the vitiated fire's spread from extinction's.
+  if (phase === "all" || phase === "extinction") {
+    const scene = () => {
+      const sc = room(0.25, 200000, closedMeshes);
+      const fire = R.itemBurner(sc.grid, sc.solid, sc.ignition.cell, { alpha: 0.0469, growth: "fast", item: { mass: 20, area: 1 }, fuel: ignitionFuel });
+      const under = new Set(fire.layers.flat());
+      const keep = [];
+      for (let q = 0; q < sc.contents.cells.length; q += 1) if (!under.has(sc.contents.cells[q])) keep.push(q);
+      return { ...sc, contents: { cells: keep.map((q) => sc.contents.cells[q]), masses: keep.map((q) => sc.contents.masses[q]) }, ignition: { ...sc.ignition, designFire: fire.design }, pilot: null, burner: fire };
+    };
+    const opts = { emitAbove: 1e9, embers: false, dt: 0.1, maxParticles: 0, leakage: [] };
+    const cpu = solverOf(scene(), opts), twin = solverOf(scene(), opts), off = solverOf(scene(), { ...opts, extinction: 0 }), twinOff = solverOf(scene(), { ...opts, extinction: 0 });
+    for (const t of [twin, twinOff]) for (let c = 0; c < t.N; c += 1) if (t.kind[c] !== 2) t.T[c] = Math.fround(t.T[c] * (1 + 2 ** -23));
+    const gpu = runner.createSim(solverOf(scene(), opts), {});
+    const gpuOff = runner.createSim(solverOf(scene(), { ...opts, extinction: 0 }), {});
+    out.extinction = { grid: [cpu.grid.nx, cpu.grid.ny, cpu.grid.nz], rows: [] };
+    const reads = quick ? [10, 500, 1000, 1500] : [10, 500, 1000, 1500, 2000, 2500];
+    for (let s = 1; s <= reads[reads.length - 1]; s += 1) {
+      F.step(cpu, 0.1);
+      F.step(twin, 0.1);
+      F.step(off, 0.1);
+      F.step(twinOff, 0.1);
+      gpu.step(0.1);
+      gpuOff.step(0.1);
+      if (!reads.includes(s)) continue;
+      const g = await gpu.readFields(), g0 = await gpuOff.readFields();
+      out.extinction.rows.push({ step: s, ...range(cpu), gpu: compare(cpu, g), twin: compare(cpu, twin), off: compare(cpu, off), gpuOff: compare(off, g0), twinOff: compare(off, twinOff), released: { cpu: cpu.stats.released, twin: twin.stats.released, off: off.stats.released }, pending: { cpu: cpu.burner.pending, off: off.burner.pending }, o2MinOff: range(off).o2Min });
+      log(`extinction step ${s}: released CPU ${(cpu.stats.released / 1e6).toFixed(3)} MJ, off ${(off.stats.released / 1e6).toFixed(3)} MJ; O2 min ${range(cpu).o2Min.toFixed(4)}`);
+    }
+    gpu.destroy();
+    gpuOff.destroy();
+    // ms per step, the full model in the closed room (its pilot fire), extinction off and on (the faster of two each).
+    out.extinction.timing = [];
+    for (const [label, cell, cap] of [["30k", 0.15, 30000], ["200k", 0.05, 200000]]) {
+      const sc = room(cell, cap, closedMeshes);
+      const time = async (o) => {
+        const g2 = runner.createSim(solverOf(sc, { dt: 0.1, ...o }), {});
+        for (let k = 0; k < 5; k += 1) g2.step(0.1);
+        await g2.finish();
+        const n = quick ? 50 : 200;
+        const t0 = performance.now();
+        for (let k = 0; k < n; k += 1) g2.step(0.1);
+        await g2.finish();
+        g2.destroy();
+        return (performance.now() - t0) / n;
+      };
+      const cpuTime = (o) => {
+        const c = solverOf(sc, { dt: 0.1, ...o });
+        F.step(c, 0.1);
+        const n = label === "30k" ? (quick ? 10 : 30) : (quick ? 3 : 6);
+        const t0 = performance.now();
+        for (let k = 0; k < n; k += 1) F.step(c, 0.1);
+        return (performance.now() - t0) / n;
+      };
+      const cpuOff = Math.min(cpuTime({ extinction: 0 }), cpuTime({ extinction: 0 })), cpuOn = Math.min(cpuTime({ extinction: 1 }), cpuTime({ extinction: 1 }));
+      const off1 = await time({ extinction: 0 }), on1 = await time({ extinction: 1 }), off2 = await time({ extinction: 0 }), on2 = await time({ extinction: 1 });
+      out.extinction.timing.push({ label, cells: sc.grid.cells, cpuOff, cpuOn, gpuOff: Math.min(off1, off2), gpuOn: Math.min(on1, on2) });
+      log(`extinction timing ${label}: ${sc.grid.cells} cells, CPU ${cpuOff.toFixed(1)} / ${cpuOn.toFixed(1)} ms, GPU ${Math.min(off1, off2).toFixed(2)} / ${Math.min(on1, on2).toFixed(2)} ms (off / on)`);
+    }
+  }
+
   // ---- 3. ms per step
   if (phase === "all" || phase === "timing") {
     out.timing = [];
@@ -1093,7 +1158,7 @@ async function suite({ base, phase, horizon, quick, fireClass, ducts, members: s
   return out;
 }
 
-const phases = PHASE === "all" ? ["agreement", "onestep", "ensemble", "radiation", "full", "worker", "sprinklers", "design", "systems", "walls", "soot", "zones", "timing"] : [PHASE];
+const phases = PHASE === "all" ? ["agreement", "onestep", "ensemble", "radiation", "full", "worker", "sprinklers", "design", "systems", "walls", "soot", "zones", "extinction", "timing"] : [PHASE];
 const report = {};
 const t0 = Date.now();
 for (const phase of phases) {
@@ -1265,6 +1330,16 @@ if (report.zones) {
     for (const r of z.vent) console.log(`  ${String(r.step).padStart(4)} | ${e(r.gpu.T.max)} / ${e(r.gpu.T.p99)} | ${e(r.gpu.O2.max)} | ${e(r.gpu.rho.max)} | ${f(r.p, 3)} | ${e(r.leakMass)} | ${f(r.TmaxC, 0)}   (twin: ${e(r.twin.T.max)} / ${e(r.twin.T.p99)} | ${e(r.twin.O2.max)} | ${e(r.twin.rho.max)})`);
   }
   for (const r of z.timing || []) console.log(`  ms per step, ${r.label} (${r.cells} cells): CPU ${f(r.cpuOff, 1)} off / ${f(r.cpuSealed, 1)} sealed / ${f(r.cpuOn, 1)} leaky; GPU ${f(r.gpuOff, 2)} off / ${f(r.gpuSealed, 2)} sealed / ${f(r.gpuOn, 2)} leaky`);
+}
+if (report.extinction) {
+  const x = report.extinction;
+  console.log(`\nFlame extinction: the room with its door closed and no leakage, ${x.grid.join("x")} cells, a fast 20 kg design-fire item, radiation and particles off, steps of 0.1 s: |CPU - GPU| beside |CPU - CPU twin| (one ulp warmer), and |CPU - CPU with extinction off|`);
+  console.log("  step | gas T max / p99 GPU; twin; off               | O2 max GPU; twin; off        | released MJ CPU / twin / off | O2 min (by mass) on / off | hottest gas C");
+  for (const r of x.rows) console.log(`  ${String(r.step).padStart(4)} | ${e(r.gpu.T.max)} / ${e(r.gpu.T.p99)}; ${e(r.twin.T.max)} / ${e(r.twin.T.p99)}; ${e(r.off.T.max)} / ${e(r.off.T.p99)} | ${e(r.gpu.O2.max)}; ${e(r.twin.O2.max)}; ${e(r.off.O2.max)} | ${f(r.released.cpu / 1e6, 3)} / ${f(r.released.twin / 1e6, 3)} / ${f(r.released.off / 1e6, 3)} | ${f(r.o2Min, 4)} / ${f(r.o2MinOff, 4)} | ${f(r.TmaxC, 0)}`);
+  console.log("  With extinction off on both paths: |CPU - GPU| beside |CPU - CPU twin|");
+  console.log("  step | gas T max / p99 GPU; twin       | O2 max GPU; twin");
+  for (const r of x.rows) console.log(`  ${String(r.step).padStart(4)} | ${e(r.gpuOff.T.max)} / ${e(r.gpuOff.T.p99)}; ${e(r.twinOff.T.max)} / ${e(r.twinOff.T.p99)} | ${e(r.gpuOff.O2.max)}; ${e(r.twinOff.O2.max)}`);
+  for (const r of x.timing || []) console.log(`  ms per step, ${r.label} (${r.cells} cells): CPU ${f(r.cpuOff, 1)} off / ${f(r.cpuOn, 1)} on; GPU ${f(r.gpuOff, 2)} off / ${f(r.gpuOn, 2)} on`);
 }
 if (report.timing) {
   console.log("\nms per step (full model at the start of the fire; GPU steps queued, then waited for)");
