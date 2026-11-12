@@ -203,3 +203,66 @@ test("13.9 item 6: off, and in fresh air, burners burn as before", () => {
   const off = run(0), on = run(1);
   assert.ok(Math.abs(on / off - 1) < 1e-9, `fresh air: released ${on} with extinction, ${off} without`);
 });
+
+/**
+ * Plan 13.13's attempt 3 for item 6 (rule 1 of 13.12: the first check took
+ * its reference for a mixture the box did not hold; written after two
+ * failures, and so to be weighed). The first check's own case: the 20 kW
+ * methane burner in the sealed box whose walls cool it (their default
+ * convection), no leakage. The reference is each cell's own threshold, from
+ * its temperature and composition at the stop (the second check's, 0 at or
+ * above the critical flame temperature). Passes if (a) the box's
+ * gas-mass-weighted mean oxygen at the stop is within 0.5 % by volume of the
+ * gas-mass-weighted mean of its cells' thresholds; (b) every cell that burned
+ * in the last step that burned is within 0.1 % by volume of its own
+ * threshold; (c) the run differs from the same run with extinction off (the
+ * stop's time or the heat released by then), so that the model is exercised.
+ */
+test("13.13 item 6, attempt 3: the cooled sealed box stops with its oxygen at its cells' own thresholds, and differs from the run without extinction", async () => {
+  const { burnerStep } = await import("./flamescapes.js");
+  const Q = 20e3;
+  const run = (extinction) => {
+    const { sim, open } = shellBox([10, 9, 10], 0.25, (cells) => ({ burner: { cells, hrr: [[0, Q], [1e6, Q]], radiantFraction: 0, rays: 0, fuel: METHANE } }), { extinction });
+    const b = sim.burner, st = b.stoich;
+    const threshold = (c) => {
+      const o = c * NS;
+      if (sim.T[c] >= st.cft) return 0;
+      const y = criticalOxygen(st, sim.T[c], TA, diluent(sim.Y, o));
+      if (!(y > 0)) return 0;
+      return (oxygenByVolume(sim.Y, o) * y) / sim.Y[o + SPECIES.O2];
+    };
+    let stopped = null, lastBurning = [];
+    while (sim.time < 3000 - 1e-9 && !stopped) {
+      // Which cells this step's burner stage burns in: run it on a copy of the gas.
+      const copy = { ...sim, Y: sim.Y.slice(), rho: sim.rho.slice(), T: sim.T.slice(), stats: { ...sim.stats }, zones: sim.zones && { ...sim.zones, source: sim.zones.source.slice() }, burner: { ...b } };
+      burnerStep(copy, DT);
+      const burning = open.filter((c) => copy.Y[c * NS + SPECIES.O2] < sim.Y[c * NS + SPECIES.O2]);
+      step(sim, DT);
+      if (b.flameRate < 0.01 * Q) stopped = { time: sim.time, released: sim.stats.released };
+      else lastBurning = burning;
+    }
+    let m = 0, x = 0, xStar = 0, Tm = 0, Tlo = Infinity, Thi = 0, xlo = Infinity, xhi = 0;
+    for (const c of open) {
+      const w = sim.rho[c] * sim.V, xc = oxygenByVolume(sim.Y, c * NS);
+      m += w;
+      x += w * xc;
+      xStar += w * threshold(c);
+      Tm += w * sim.T[c];
+      Tlo = Math.min(Tlo, sim.T[c]);
+      Thi = Math.max(Thi, sim.T[c]);
+      xlo = Math.min(xlo, xc);
+      xhi = Math.max(xhi, xc);
+    }
+    const worst = lastBurning.reduce((a, c) => Math.max(a, Math.abs(oxygenByVolume(sim.Y, c * NS) - threshold(c))), 0);
+    return { stopped, x: x / m, xStar: xStar / m, T: Tm / m, Tlo, Thi, xlo, xhi, burned: lastBurning.length, worst };
+  };
+  const on = run(1), off = run(0);
+  assert.ok(on.stopped && off.stopped, "both runs stopped");
+  console.log(`attempt 3: with extinction stopped at ${on.stopped.time.toFixed(1)} s, ${(on.stopped.released / 1e6).toFixed(4)} MJ; box ${on.T.toFixed(0)} K (${on.Tlo.toFixed(0)} to ${on.Thi.toFixed(0)} K), O2 ${(100 * on.xlo).toFixed(2)} to ${(100 * on.xhi).toFixed(2)} % by volume`);
+  console.log(`  (a) box O2 ${(100 * on.x).toFixed(3)} % by volume against its cells' mean threshold ${(100 * on.xStar).toFixed(3)} % (${(100 * (on.x - on.xStar)).toFixed(3)} %)`);
+  console.log(`  (b) ${on.burned} cells burned in the last burning step, worst ${(100 * on.worst).toFixed(3)} % by volume from their thresholds`);
+  console.log(`  (c) without extinction stopped at ${off.stopped.time.toFixed(1)} s, ${(off.stopped.released / 1e6).toFixed(4)} MJ; box O2 ${(100 * off.x).toFixed(3)} % by volume`);
+  assert.ok(Math.abs(on.x - on.xStar) <= 0.005, `(a) ${on.x} against ${on.xStar}`);
+  assert.ok(on.burned > 0 && on.worst <= 0.001, `(b) ${on.burned} cells, worst ${on.worst}`);
+  assert.ok(on.stopped.time !== off.stopped.time || on.stopped.released !== off.stopped.released, "(c) the run is the same as without extinction");
+});
