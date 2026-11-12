@@ -141,6 +141,59 @@ test("13.9 item 6: a burner in a sealed box stops when the box's oxygen falls to
   assert.ok(Math.abs(stopped.x - xStar) <= 0.005, `${stopped.x} against ${xStar}`);
 });
 
+/**
+ * Plan 13.10's second check, written after the first failed (and so to be
+ * weighed): (a) the same burner in a sealed box whose walls exchange no heat,
+ * its mean oxygen at the stop within 0.5 % by volume of the analytic value
+ * for the mixture it holds; (b) at the stop, every cell that held fuel and
+ * burned within 0.1 % oxygen by volume of its own threshold, from its own
+ * temperature and composition. The burner's cells that burned in the last
+ * step that burned are those whose oxygen that step's burner stage took.
+ */
+test("13.10 item 6, second check: a uniform sealed box stops at the analytic oxygen, and every burning cell at its own threshold", async () => {
+  const { burnerStep } = await import("./flamescapes.js");
+  const Q = 20e3;
+  const { sim, open } = shellBox([10, 9, 10], 0.25, (cells) => ({ burner: { cells, hrr: [[0, Q], [1e6, Q]], radiantFraction: 0, rays: 0, fuel: METHANE } }), { extinction: 1, wallConvection: 0 });
+  const b = sim.burner, st = b.stoich;
+  /** A cell's threshold by volume (0 where it is at or above the critical flame temperature: it never goes out). */
+  const threshold = (c) => {
+    const o = c * NS;
+    if (sim.T[c] >= st.cft) return 0;
+    const y = criticalOxygen(st, sim.T[c], TA, diluent(sim.Y, o));
+    if (!(y > 0)) return 0;
+    return (oxygenByVolume(sim.Y, o) * y) / sim.Y[o + SPECIES.O2];
+  };
+  let stopped = null, lastBurning = [];
+  while (sim.time < 3000 - 1e-9 && !stopped) {
+    // Which cells this step's burner stage burns in: run it on a copy of the gas.
+    const copy = { ...sim, Y: sim.Y.slice(), rho: sim.rho.slice(), T: sim.T.slice(), stats: { ...sim.stats }, zones: sim.zones && { ...sim.zones, source: sim.zones.source.slice() }, burner: { ...b } };
+    burnerStep(copy, DT);
+    const burning = open.filter((c) => copy.Y[c * NS + SPECIES.O2] < sim.Y[c * NS + SPECIES.O2]);
+    step(sim, DT);
+    if (b.flameRate < 0.01 * Q) stopped = { time: sim.time };
+    else lastBurning = burning;
+  }
+  assert.ok(stopped, "the burner stopped");
+  let m = 0, x = 0, Tm = 0, Tmax = 0;
+  for (const c of open) {
+    const w = sim.rho[c] * sim.V;
+    m += w;
+    x += w * oxygenByVolume(sim.Y, c * NS);
+    Tm += w * sim.T[c];
+    Tmax = Math.max(Tmax, sim.T[c]);
+  }
+  x /= m;
+  Tm /= m;
+  // (a) The box is uniform: the analytic value for its mixture, its cells' mass-weighted mean threshold.
+  let xStar = 0;
+  for (const c of open) xStar += (sim.rho[c] * sim.V * threshold(c)) / m;
+  // (b) Every cell that burned in the last burning step, against its own threshold.
+  const worst = lastBurning.reduce((a, c) => Math.max(a, Math.abs(oxygenByVolume(sim.Y, c * NS) - threshold(c))), 0);
+  console.log(`second check: stopped at ${stopped.time.toFixed(1)} s, box at ${Tm.toFixed(0)} K (hottest ${Tmax.toFixed(0)} K; critical flame temperature ${st.cft.toFixed(0)} K); (a) box O2 ${(100 * x).toFixed(3)} % by volume against ${(100 * xStar).toFixed(3)} %; (b) ${lastBurning.length} cells burned last, worst ${(100 * worst).toFixed(3)} % from their thresholds`);
+  assert.ok(Math.abs(x - xStar) <= 0.005, `(a) ${x} against ${xStar}`);
+  assert.ok(worst <= 0.001, `(b) ${worst}`);
+});
+
 test("13.9 item 6: off, and in fresh air, burners burn as before", () => {
   const run = (extinction) => {
     const { sim } = shellBox([10, 9, 10], 0.25, (cells) => ({ burner: { cells: cells.slice(0, 4), hrr: [[0, 20e3], [1e6, 20e3]], radiantFraction: 0, rays: 0, fuel: METHANE } }), { extinction });
