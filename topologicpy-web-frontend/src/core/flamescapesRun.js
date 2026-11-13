@@ -67,7 +67,9 @@ export function visibility(rhoSoot, C = SIGN_CONSTANT, sigma = SOOT_EXTINCTION) 
  *                           reach (m); fireLoad (J/m^2); contentsFuel, ignitionFuel; item: {mass, area};
  *                           burner: {power (W), duration (s)}; seed;
  *                           ventilation: {terminals: [[x, y, z]] in the viewer frame, flow (m^3/s a terminal)},
- *                           the running ventilation's air terminals (ductsFor)
+ *                           the running ventilation's air terminals (ductsFor);
+ *                           snap: "seal" (the default, voxelize.js occupancy's rule) or "nearest"
+ *                           (every face to its nearest cell plane, snapNearest; plan 13.21, item 9)
  */
 /** How far in plan a fire may stand off a void's box and still be under its atrium (m). */
 const ATRIUM_REACH = 1;
@@ -120,6 +122,7 @@ export function buildScene(geometry, {
   designFire = null,
   ventilation = null,
   seed = 1,
+  snap = "seal",
 } = {}) {
   const tag = (list, material) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material }));
   let meshes = [
@@ -156,7 +159,7 @@ export function buildScene(geometry, {
     clipped = true;
   }
   const fraction = volumeFractions(grid, meshes, { rays: raysFor(grid) });
-  const solid = occupancy(grid, fraction);
+  const solid = occupancy(grid, fraction, { snap, meshes });
   const cells = interiorCells(grid, fraction, { ceiling: 5, layers: 2, solidMask: solid });
   const fuel = interiorFuel(grid, cells, { fireLoad, heatOfCombustion: contentsFuel.heatOfCombustion, spread: 0.3, layers: 2, seed });
 

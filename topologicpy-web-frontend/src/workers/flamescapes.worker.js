@@ -78,6 +78,8 @@ function sceneFor(payload, backend) {
     designFire: payload.designFire ?? null,
     ventilation: payload.ventilation || null,
     seed: payload.seed ?? 1,
+    // The voxeliser's rule (voxelize.js occupancy): "seal" by default, or "nearest" (plan 13.21).
+    snap: payload.snap,
   });
   if (!scene.ignition) throw new Error("The fire origin is not inside the fire grid. Pick it on a floor of the building.");
   // The solver asked for, for the run card (core/solverVersions.js).

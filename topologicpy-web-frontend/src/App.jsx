@@ -1789,6 +1789,8 @@ export default function App() {
       // The solver (core/solverVersions.js): the validated one, or the previous one for comparison.
       solver: settings.flamescapesSolver,
       solverOptions: solverOptionsFor(settings.flamescapesSolver),
+      // The voxeliser's rule (core/voxelize.js occupancy): "seal", or "nearest" (plan 13.21, item 9).
+      snap: settings.flamescapesSnap,
       gpuRate: gpuRateRef.current?.rate ?? null,
       gpuName: gpuRateRef.current?.name ?? null,
     };
@@ -1809,6 +1811,8 @@ export default function App() {
       // Only when not the defaults, so a run with them keeps its kept-run key.
       ...(settings.flamescapesCalibratedGrid ? [["grid", "calibrated"]] : []),
       ...(settings.flamescapesSolver && settings.flamescapesSolver !== "validated" ? [["solver", settings.flamescapesSolver]] : []),
+      // A run made under one voxeliser rule is never reused under the other (plan 13.21, decision 5).
+      ...(settings.flamescapesSnap && settings.flamescapesSnap !== "seal" ? [["snap", settings.flamescapesSnap]] : []),
       settings.flamescapesDoors,
       // The doors closed, so a random or as-built set is part of the run.
       [...shut].sort((a, b) => a - b).join(","),

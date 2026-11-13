@@ -202,6 +202,9 @@ export const DEFAULT_SETTINGS = {
   // The solver (core/solverVersions.js): "validated", or "previous" as the site
   // ran it until 2026-11-12, for continuity and comparison.
   flamescapesSolver: "validated",
+  // The voxeliser's rule (core/voxelize.js occupancy): "seal", the default, or "nearest", every face
+  // to its nearest cell plane (fire-calibration-plan-2026-11-11.md 13.21, item 9). No control yet.
+  flamescapesSnap: "seal",
   // Runs of each fire on the GPU, the first watched and the rest after it with
   // the room a thousandth of a degree warmer each, for the range on the card;
   // 1 for one run. Not on the CPU, where each takes as long as the first.
@@ -334,6 +337,7 @@ export const RUN_SETTINGS = [
   "flamescapesGridPolicy",
   "flamescapesCalibratedGrid",
   "flamescapesSolver",
+  "flamescapesSnap",
   "flamescapesDoors",
   "flamescapesDoorShare",
   "flamescapesDoorSeed",
