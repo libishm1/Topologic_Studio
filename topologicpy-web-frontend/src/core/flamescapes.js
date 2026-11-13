@@ -60,6 +60,9 @@
  *   - A sealed region (a room behind closed doors) is a pressure zone, as in
  *     FDS: it keeps its gas's mass, and its pressure follows that mass and its
  *     heat (pressureZones; plan 13.8 item 5). Open regions stay at ambient.
+ *   - Off by default (subgridVents 0): an opening the grid holds poorly may be
+ *     closed on it and made a vent between its two sides, as a zone model's
+ *     door (ventSetup, ventStep; plan 13.17, items 4 and 3, attempt 2).
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
@@ -210,6 +213,15 @@ export const DEFAULTS = Object.freeze({
   leakageDischarge: 1,
   leakageWall: 0.21e-3,
   leakageFloor: 0.52e-4,
+  // Sub-grid vents (calibration plan 13.17, items 4 and 3, attempt 2;
+  // ventSetup, ventStep): a door or window of scene.openings that spans
+  // fewer than four cells across its narrower side, or whose open area on the
+  // grid is off its true area by more than a tenth, is closed on the grid and
+  // becomes a vent between the gas on its two sides, as a zone model's door
+  // (CFAST's vent flow): a two-way flow from the hydrostatic pressure
+  // difference across it, C_d 0.68 (Prahl and Emmons 1975). 0 voxelises every
+  // opening as before, bit-identical. Off until 13.17's checks pass.
+  subgridVents: 0,
   porousVelocity: 0.5, // velocity multiplier in porous cells
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
@@ -403,6 +415,10 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   // liquid, metal or pack first item: fireClasses.js waterResponse).
   const ownWater = fuels.map((f) => (f?.water?.dry ? 0 : P.moisture));
   for (let c = 0; c < N; c += 1) if (fuelMass[c] > 0) moisture[c] = Math.min(fuelMass[c], P.skinDensity * area[c]) * ownWater[fuelKind[c]];
+  // Sub-grid vents (plan 13.17): the openings the grid holds poorly, closed
+  // on it, each a vent between its two sides; null when off or none.
+  const ventInfo = P.subgridVents > 0 && P.pressureZones > 0 && scene.openings?.length ? ventSetup(scene.openings, grid, kind, { fuelMass, area, moisture }) : null;
+  const vents = ventInfo && ventInfo.list.length ? ventInfo : null;
 
   const T = new Float32Array(N).fill(P.ambient);
   const Ts = new Float32Array(N).fill(P.ambient);
@@ -463,6 +479,11 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // A prescribed heat release (createBurner); null in every app run.
     burner: scene.burner ? createBurner(scene.burner, kind, grid) : null,
     ducts: scene.ducts?.cells?.length ? scene.ducts : null,
+    // Sub-grid vents (ventSetup), null when off or none; their fastest orifice speed of the last step (m/s), for substepsFor.
+    vents,
+    ventSpeed: 0,
+    // The openings kept on the grid, each { index, kind, reason } (ventSetup), when the run has openings and vents on.
+    ventsKept: ventInfo ? ventInfo.kept : null,
     // Open sprinklers (suppression.js createSuppression), set by the run;
     // declared here so every solver has one shape for the engine.
     suppression: null,
@@ -470,7 +491,12 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // (suppressionSystems.js systemsSetup), set by the run; null when off.
     systems: null,
     // Soot's budget (kg): released by burning and pyrolysis, deposited on surfaces, carried out of the domain by its shell.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0 },
+    stats: {
+      hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0,
+      // The vents' tallies (ventStep), with vents only: mass (kg) and enthalpy (J, absolute) each way over all vents, a to b by each vent's own sides;
+      // the largest pressure change the joint solve left (Pa), its largest disagreement of a zone's pressure with its mass (Pa), the transfers capped.
+      ...(vents ? { ventMassAB: 0, ventMassBA: 0, ventEnthalpyAB: 0, ventEnthalpyBA: 0, ventResidual: 0, ventAgree: 0, ventClamped: 0, ventSolves: 0, ventNewton: 0 } : {}),
+    },
   };
 }
 
@@ -648,6 +674,7 @@ export function particleStep(sim, dt) {
   // Move (lines 10 to 14). Embers relax toward the drag-scaled gas velocity
   // and cool by radiation and convection while they burn down.
   const relax = 1 - Math.exp(-dt / 0.5);
+  const vm = sim.vents ? sim.vents.mask : null;
   for (let q = pr.n - 1; q >= 0; q -= 1) {
     const x = pr.x[q * 3], y = pr.x[q * 3 + 1], z = pr.x[q * 3 + 2];
     velocityAt(sim, x, y, z, vel);
@@ -682,7 +709,8 @@ export function particleStep(sim, dt) {
       out = nxp < 0 || nyp < 0 || nzp < 0 || nxp >= g.nx || nyp >= g.ny || nzp >= g.nz;
       if (out) break;
       cell = at(g, Math.floor(nxp), Math.floor(nyp), Math.floor(nzp));
-      if (sim.kind[cell] === SOLID) break;
+      // A vent's closed cells are its opening (plan 13.17): particles cross them.
+      if (sim.kind[cell] === SOLID && !(vm && vm[cell])) break;
     }
     pr.x[q * 3] = nxp;
     pr.x[q * 3 + 1] = nyp;
@@ -694,7 +722,7 @@ export function particleStep(sim, dt) {
     }
     // Boundary handling: flame-front particles stop at solids; embers
     // deposit there (particleToGrid) and are removed.
-    if (sim.kind[cell] === SOLID && pr.kind[q] === 0) removeParticle(pr, q);
+    if (sim.kind[cell] === SOLID && pr.kind[q] === 0 && !(vm && vm[cell])) removeParticle(pr, q);
   }
 }
 
@@ -702,12 +730,13 @@ export function particleStep(sim, dt) {
 function particleToGrid(sim) {
   const { P, grid: g, parts: pr } = sim;
   sim.flame.fill(0);
+  const vm = sim.vents ? sim.vents.mask : null;
   for (let q = pr.n - 1; q >= 0; q -= 1) {
     const cell = at(g, Math.floor(pr.x[q * 3]), Math.floor(pr.x[q * 3 + 1]), Math.floor(pr.x[q * 3 + 2]));
     if (pr.T[q] > sim.flame[cell]) sim.flame[cell] = pr.T[q];
     if (pr.kind[q] !== 1) continue;
     const k = sim.kind[cell];
-    if (k === GAS) continue;
+    if (k === GAS || (vm && vm[cell])) continue;
     // Excess thermal energy m c (T_e - T_s), and the ember's own fuel burnt
     // in place (section 4.8: "a small pyrolysis and combustion").
     const C = solidCapacity(sim, cell);
@@ -928,11 +957,15 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null) {
   const tMax = dir.map((d, a) => (d !== 0 ? (d > 0 ? cell0[a] + 1 - pos[a] : pos[a] - cell0[a]) / Math.abs(d) : Infinity));
   let left = energy;
   let t = 0;
+  // A vent's closed cells are its opening (plan 13.17): rays cross them as clear air.
+  const vm = sim.vents ? sim.vents.mask : null;
+  let lastGas = -1;
   for (let n = 0; n < P.rayReach && left > 1e-9 * energy; n += 1) {
     const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : tMax[1] < tMax[2] ? 1 : 2;
     const length = (tMax[a] - t) * h;
     t = tMax[a];
     const c = at(g, i, j, k);
+    if (vm && sim.kind[c] === GAS) lastGas = c;
     if (sim.kind[c] === GAS && c !== from) {
       // Absorbed by soot along the segment (Section 4.6).
       const tau = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT] * length;
@@ -948,7 +981,7 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null) {
     else k += step[2];
     if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return; // leaves the domain
     const next = at(g, i, j, k);
-    if (sim.kind[next] !== GAS && !(skipOwn && next === from)) {
+    if (sim.kind[next] !== GAS && !(skipOwn && next === from) && !(vm && vm[next])) {
       const rise = left / Math.max(solidCapacity(sim, next), 1e-6);
       const w = sim.wall ? sim.wall.index[next] : -1;
       if (w >= 0 && a === (sim.wall.meta[w] & 3)) {
@@ -966,7 +999,12 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null) {
   // Out of reach (or below the cut-off): what the ray still carries is
   // absorbed in the gas cell it ended in, so no energy is lost.
   if (left > 0 && i >= 0 && j >= 0 && k >= 0 && i < g.nx && j < g.ny && k < g.nz) {
-    const c = at(g, i, j, k);
+    let c = at(g, i, j, k);
+    // Ended in a vent's opening: the gas it last crossed takes the rest.
+    if (vm && vm[c]) {
+      if (lastGas < 0) return;
+      c = lastGas;
+    }
     if (sim.kind[c] === GAS) gasT[c] += left / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
     else solidTs[c] += left / Math.max(solidCapacity(sim, c), 1e-6);
   }
@@ -1768,7 +1806,9 @@ export function healthVerdict(r, released) {
  * same function on both paths, from the same frame reading, so the CPU and
  * the GPU cut their steps alike.
  */
-export function substepsFor(P, h, maxSpeed, dt) {
+export function substepsFor(P, h, maxSpeed, dt, ventSpeed = 0) {
+  // The vents' fastest orifice speed counts as the grid's (sim.ventSpeed; plan 13.17, 10); 0 without vents.
+  if (ventSpeed > maxSpeed) maxSpeed = ventSpeed;
   const byFlow = P.cfl > 0 && maxSpeed > 0 ? Math.ceil((maxSpeed * dt) / (P.cfl * h) - 1e-6) : 1;
   const byForce = P.vorticity > 0 && P.vorticityStep > 0 ? Math.ceil((P.vorticity * dt) / P.vorticityStep - 1e-6) : 1;
   return Math.max(1, Math.min(P.maxSubsteps || 1, Math.max(byFlow, byForce)));
@@ -2288,6 +2328,8 @@ export function deposition(sim, dt) {
   const hc = P.wallConvection;
   // A cell with all six neighbours open (most of them) has no surface.
   const mask = topology(sim).mask;
+  // A vent's closed cells are its opening (plan 13.17): no surface for soot.
+  const vm = sim.vents ? sim.vents.mask : null;
   for (let c = 0; c < sim.N; c += 1) {
     if (kind[c] === SOLID || mask[c] === 63) continue;
     const ys = sim.Y[c * NS + SPECIES.SOOT];
@@ -2296,7 +2338,7 @@ export function deposition(sim, dt) {
     let rate = 0;
     for (let d = 0; d < 6; d += 1) {
       const n = solidNeighbour(sim, i, j, k, d);
-      if (n < 0) continue;
+      if (n < 0 || (vm && vm[n])) continue;
       rate += thermophoreticVelocity(sim.T[c], surfaceTemperature(sim, n, d), sim.rho[c], mixtureCp(sim.Y, c * NS), hc, P);
       // Settling onto the solid below (DIRS[3] is down).
       if (d === 3) rate += settlingVelocity(sim.T[c], P);
@@ -2382,6 +2424,12 @@ function expansionEnd(sim, dt) {
   // Vent leaks in open regions: the gas they let out or the air they drew in (ventLeaks).
   const L = sim.ventLeaks, leak = sim.work.leakDiv;
   if (L && leak) for (let q = 0; q < L.length; q += 1) D[L[q].cell] += leak[q];
+  // Sub-grid vents (plan 13.17, 9): each face cell's sink for the gas it gave and source for the gas it took (ventStep).
+  const SV = sim.vents;
+  if (SV) {
+    for (let f = 0; f < SV.face.length; f += 1) D[SV.face[f]] += SV.div[f];
+    SV.div.fill(0);
+  }
 }
 
 /**
@@ -2498,7 +2546,12 @@ export function zoneState(sim) {
 function leakTerms(sim, cell, list, S) {
   const { P, grid: g } = sim;
   const terms = Array.from({ length: S }, () => []);
+  // The solid cells that close a vent's opening are not wall (plan 13.17, 11).
+  const vm = sim.vents ? sim.vents.mask : null;
   if (Array.isArray(P.leakage)) {
+    // A zone leak with no cell goes to every zone; where vents split one region
+    // into zones, each takes its share of the area (ventLeakShares; plan 13.17, 11).
+    const share = sim.vents ? ventLeakShares(sim, cell, list, S) : null;
     for (const e of P.leakage) {
       const term = leakTerm(P, e);
       if (!term) continue;
@@ -2508,7 +2561,8 @@ function leakTerms(sim, cell, list, S) {
       } else if (e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT") {
         if (Number.isInteger(e.cell)) {
           if (cell[e.cell] >= 0) terms[cell[e.cell]].push(term);
-        } else for (const t of terms) t.push(term);
+        } else if (share) terms.forEach((t, z) => t.push(share[z] === 1 ? term : { ...term, CA: term.CA * share[z] }));
+        else for (const t of terms) t.push(term);
       }
     }
   } else {
@@ -2519,7 +2573,7 @@ function leakTerms(sim, cell, list, S) {
       for (let d = 0; d < 6; d += 1) {
         const dir = DIRS[d];
         const ii = i + dir[0], jj = j + dir[1], kk = k + dir[2];
-        const closed = jj < 0 || (ii >= 0 && kk >= 0 && ii < g.nx && jj < g.ny && kk < g.nz && sim.kind[at(g, ii, jj, kk)] === SOLID);
+        const closed = jj < 0 || (ii >= 0 && kk >= 0 && ii < g.nx && jj < g.ny && kk < g.nz && sim.kind[at(g, ii, jj, kk)] === SOLID && !(vm && vm[at(g, ii, jj, kk)]));
         if (closed) area[cell[c]] += A * (d === 2 || d === 3 ? P.leakageFloor : P.leakageWall);
       }
     }
@@ -2700,7 +2754,28 @@ export function pressureZones(sim, leakDt = 0) {
     G[z] += m;
     K[z] += (m * R_GAS * inv) / cp;
   }
-  for (let z = 0; z < S; z += 1) {
+  // With vents, at the step's end (plan 13.17, 8 and 9): the zones' pressures
+  // found together with their vents' flows and leaks, the vents' transfers
+  // made (their receivers mixed, G and K kept up), each zone's ledger moved
+  // by them; then each zone's pressure from its ledger, as below.
+  if (leakDt > 0 && sim.vents) {
+    for (let z = 0; z < S; z += 1) {
+      Z.mass[z] += Z.source[z];
+      Z.source[z] = 0;
+      Z.inflow[z] = 0;
+      Z.out[z] = 0;
+    }
+    ventStep(sim, Z, G, K, leakDt);
+    for (let z = 0; z < S; z += 1) {
+      const kappa = K[z] / G[z];
+      const scaled = Z.pi[z] * G[z];
+      const lr = Math.log1p((Z.mass[z] - scaled) / scaled) / (1 - kappa);
+      Z.ratio[z] = Math.exp(lr);
+      Z.kappa[z] = Math.exp(kappa * lr);
+      Z.pi[z] *= Z.ratio[z];
+    }
+  }
+  for (let z = 0; z < S && !(leakDt > 0 && sim.vents); z += 1) {
     Z.mass[z] += Z.source[z];
     Z.source[z] = 0;
     Z.inflow[z] = 0;
@@ -2734,6 +2809,799 @@ export function pressureZones(sim, leakDt = 0) {
       sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
     }
   }
+}
+
+// ---------------------------------------------------------- sub-grid vents
+
+/**
+ * Sub-grid vents (calibration plan 13.17, items 4 and 3, attempt 2): an
+ * opening the grid holds poorly becomes a vent between the gas on its two
+ * sides, as a zone model treats a door (CFAST's vent flow), a two-way flow
+ * from the hydrostatic pressure difference across it, moved from the cells on
+ * one side to the cells on the other. Its constants are 13.17's, fixed before
+ * any run of it; none is fitted.
+ */
+export const VENT = Object.freeze({
+  discharge: 0.68, // C_d, Prahl and Emmons (1975), Combustion and Flame 25:369, doi:10.1016/0010-2180(75)90109-1
+  cells: 4, // an opening spanning fewer cells than this across its narrower side is a vent
+  areaShare: 0.1, // so is one whose open area on the grid is off its true area by more than this share
+  band: 1.0, // m: the band reaches this far from the wall's face, and beyond the opening's edges
+  tolerance: 0.01, // Pa: the joint solve stops when no zone's pressure changes by more
+  newton: 8, // the joint solve's Newton steps at most
+  floor: 0.01, // Pa: |dp| in a derivative at least this where dp has one sign over a whole vent (derivative only)
+});
+
+/**
+ * The open cells' connected regions with `kind`'s solids, and which reach an
+ * open side of the domain (any side but the ground), as topology() finds them.
+ */
+function regionsOf(kind, grid) {
+  const { nx, ny, nz } = grid;
+  const N = nx * ny * nz;
+  const region = new Int32Array(N).fill(-1);
+  const open = [];
+  const queue = new Int32Array(N);
+  for (let s = 0; s < N; s += 1) {
+    if (kind[s] === SOLID || region[s] >= 0) continue;
+    const id = open.length;
+    let head = 0, tail = 0, reaches = false;
+    region[s] = id;
+    queue[tail++] = s;
+    while (head < tail) {
+      const c = queue[head++];
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) reaches = true;
+      for (let d = 0; d < 6; d += 1) {
+        const [a, b, e] = DIRS[d];
+        const ii = i + a, jj = j + b, kk = k + e;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+        const n = at(grid, ii, jj, kk);
+        if (kind[n] === SOLID || region[n] >= 0) continue;
+        region[n] = id;
+        queue[tail++] = n;
+      }
+    }
+    open.push(reaches);
+  }
+  return { region, open };
+}
+
+/**
+ * The vents (plan 13.17, steps 1, 2 and 7). Each opening of scene.openings is
+ * a rectangle in a wall one cell thick, in the grid's local frame (m):
+ * { axis: the wall's normal, 0 (x) or 2 (z); plane: a coordinate in the
+ * wall along it; sill, soffit: its bottom and top heights; lo, hi: its side
+ * edges along the wall; kind: "door" or "window" }. An opening is a vent when
+ * it spans fewer than VENT.cells cells across its narrower side, or the grid's
+ * open area through it (the open cells of the wall's column with open cells
+ * on both sides, over the opening and one cell round it) is off its true
+ * area by more than VENT.areaShare of it; any other stays on the grid. A
+ * vent's wall cells (its own open cells and the open through cells round it)
+ * are closed (kind SOLID, their fuel taken out); with every vent closed, a
+ * vent whose two sides are one region or both open is opened again, until
+ * none changes. Each vent row (the opening cut at the grid's row boundaries,
+ * from its true sill to its true soffit) has on each side its face cells (the
+ * side's cells against the wall that the opening covers, weighted by their
+ * shares of its width, the solid ones left out and the rest renormalised) and
+ * its band (the side's open cells of the same region whose centres lie
+ * between one cell and VENT.band from the wall's face, within VENT.band of the
+ * opening's edges along the wall). Changes `kind` and the fuel arrays.
+ */
+function ventSetup(openings, grid, kind, fuel) {
+  const { nx, ny, nz, h, origin } = grid;
+  const n = [nx, ny, nz];
+  const N = nx * ny * nz;
+  const eps = 1e-6;
+  const original = Uint8Array.from(kind);
+  // The regions with every opening on the grid: one region of a test that vents split (ventLeakShares).
+  const parentRegion = regionsOf(kind, grid).region;
+  const cellOf = (axis, ia, j, kl) => (axis === 0 ? ia + nx * (j + ny * kl) : kl + nx * (j + ny * ia));
+  const kept = [];
+  const cand = [];
+  openings.forEach((o, index) => {
+    const kindName = o.kind || "door";
+    const keep = (reason) => kept.push({ index, kind: kindName, reason });
+    const axis = o.axis;
+    if (axis !== 0 && axis !== 2) return keep("not in a wall along a grid axis");
+    const lat = axis === 0 ? 2 : 0;
+    const iw = Math.floor((o.plane - origin[axis]) / h);
+    if (!(iw >= 1 && iw <= n[axis] - 2)) return keep("at the domain's edge");
+    const { sill, soffit, lo, hi } = o;
+    const w = hi - lo, H = soffit - sill;
+    if (!(w > 0 && H > 0)) return keep("empty");
+    const j0 = Math.max(0, Math.floor((sill - origin[1]) / h + eps)), j1 = Math.min(ny - 1, Math.ceil((soffit - origin[1]) / h - eps) - 1);
+    const k0 = Math.max(0, Math.floor((lo - origin[lat]) / h + eps)), k1 = Math.min(n[lat] - 1, Math.ceil((hi - origin[lat]) / h - eps) - 1);
+    if (j1 < j0 || k1 < k0) return keep("outside the grid");
+    const through = [];
+    for (let j = Math.max(0, j0 - 1); j <= Math.min(ny - 1, j1 + 1); j += 1) {
+      for (let kl = Math.max(0, k0 - 1); kl <= Math.min(n[lat] - 1, k1 + 1); kl += 1) {
+        const c = cellOf(axis, iw, j, kl);
+        if (original[c] !== SOLID && original[cellOf(axis, iw - 1, j, kl)] !== SOLID && original[cellOf(axis, iw + 1, j, kl)] !== SOLID) through.push(c);
+      }
+    }
+    const gridArea = through.length * h * h, trueArea = w * H;
+    const narrow = Math.min(w, H) / h < VENT.cells;
+    const off = Math.abs(gridArea - trueArea) > VENT.areaShare * trueArea;
+    if (!narrow && !off) return keep("held by the grid");
+    const rows = [];
+    for (let j = j0; j <= j1; j += 1) {
+      const z1 = Math.max(sill, origin[1] + j * h), z2 = Math.min(soffit, origin[1] + (j + 1) * h);
+      if (!(z2 > z1)) continue;
+      const face = [[], []];
+      for (let s = 0; s < 2; s += 1) {
+        for (let kl = k0; kl <= k1; kl += 1) {
+          const ov = Math.min(hi, origin[lat] + (kl + 1) * h) - Math.max(lo, origin[lat] + kl * h);
+          if (ov > 0) face[s].push([cellOf(axis, iw + (s ? 1 : -1), j, kl), ov / w]);
+        }
+      }
+      rows.push({ j, z1, z2, face });
+    }
+    const closed = new Set(through);
+    for (let j = j0; j <= j1; j += 1) for (let kl = k0; kl <= k1; kl += 1) if (original[cellOf(axis, iw, j, kl)] !== SOLID) closed.add(cellOf(axis, iw, j, kl));
+    cand.push({ index, kind: kindName, axis, lat, iw, sill, soffit, lo, hi, w, rows, closed: Int32Array.from([...closed].sort((a, b) => a - b)), gridArea, trueArea, live: true });
+  });
+  // Close every candidate's cells (a count each, as two openings may share one).
+  const count = new Uint16Array(N);
+  const saved = new Map();
+  const close = (v) => {
+    for (const c of v.closed) {
+      if (count[c]++ > 0) continue;
+      saved.set(c, [fuel.fuelMass[c], fuel.area[c], fuel.moisture[c]]);
+      fuel.fuelMass[c] = 0;
+      fuel.area[c] = 0;
+      fuel.moisture[c] = 0;
+      kind[c] = SOLID;
+    }
+  };
+  const reopen = (v, reason) => {
+    for (const c of v.closed) {
+      if (--count[c] > 0) continue;
+      kind[c] = original[c];
+      [fuel.fuelMass[c], fuel.area[c], fuel.moisture[c]] = saved.get(c);
+    }
+    v.live = false;
+    kept.push({ index: v.index, kind: v.kind, reason });
+  };
+  for (const v of cand) close(v);
+  // A row whose face cells on a side are all solid: the opening stays on the grid.
+  for (const v of cand) {
+    let blocked = false;
+    for (const row of v.rows) {
+      for (let s = 0; s < 2; s += 1) {
+        row.face[s] = row.face[s].filter(([c]) => kind[c] !== SOLID);
+        const sum = row.face[s].reduce((t, [, w]) => t + w, 0);
+        if (!row.face[s].length || !(sum > 0)) blocked = true;
+        else for (const f of row.face[s]) f[1] /= sum;
+      }
+    }
+    if (blocked || !v.rows.length) reopen(v, "a face cell row is solid on one side");
+  }
+  // Step 7's loop: with every vent closed, a vent with one region or two open regions beside it is opened again.
+  let regions = null, passes = 0;
+  for (;;) {
+    passes += 1;
+    regions = regionsOf(kind, grid);
+    let changed = false;
+    for (const v of cand) {
+      if (!v.live) continue;
+      const side = (s) => {
+        let r = -1;
+        for (const row of v.rows) for (const [c] of row.face[s]) {
+          if (r === -1) r = regions.region[c];
+          else if (regions.region[c] !== r) return -2;
+        }
+        return r;
+      };
+      const ra = side(0), rb = side(1);
+      let reason = null;
+      if (ra < 0 || rb < 0) reason = "a side's face cells in two regions";
+      else if (ra === rb) reason = "one region on both sides";
+      else if (regions.open[ra] && regions.open[rb]) reason = "open regions on both sides";
+      if (reason) {
+        reopen(v, reason);
+        changed = true;
+      } else {
+        v.regionA = ra;
+        v.regionB = rb;
+      }
+    }
+    if (!changed) break;
+  }
+  const live = cand.filter((v) => v.live);
+  if (!live.length) return { list: [], kept, passes };
+  // The face cells, numbered once over all vents; the masks of the closed cells.
+  const mask = new Uint8Array(N);
+  const faceIndex = new Map();
+  const faceOf = (c) => {
+    if (!faceIndex.has(c)) faceIndex.set(c, faceIndex.size);
+    return faceIndex.get(c);
+  };
+  const list = live.map((v, id) => {
+    for (const c of v.closed) mask[c] = 1;
+    const R = v.rows.length;
+    const rows = v.rows.map((row) => {
+      const band = [[], []];
+      for (let s = 0; s < 2; s += 1) {
+        const sideRegion = s ? v.regionB : v.regionA;
+        for (let m = 1; (m + 0.5) * h <= VENT.band + eps; m += 1) {
+          const ia = v.iw + (s ? 1 : -1) * (1 + m);
+          if (ia < 0 || ia >= n[v.axis]) break;
+          for (let kl = 0; kl < n[v.lat]; kl += 1) {
+            const lc = origin[v.lat] + (kl + 0.5) * h;
+            if (lc < v.lo - VENT.band - eps || lc > v.hi + VENT.band + eps) continue;
+            const c = cellOf(v.axis, ia, row.j, kl);
+            if (kind[c] !== SOLID && regions.region[c] === sideRegion) band[s].push(c);
+          }
+        }
+      }
+      const faceA = { cells: Int32Array.from(row.face[0], ([c]) => c), idx: Int32Array.from(row.face[0], ([c]) => faceOf(c)), w: Float64Array.from(row.face[0], ([, w]) => w) };
+      const faceB = { cells: Int32Array.from(row.face[1], ([c]) => c), idx: Int32Array.from(row.face[1], ([c]) => faceOf(c)), w: Float64Array.from(row.face[1], ([, w]) => w) };
+      return { j: row.j, z1: row.z1, z2: row.z2, faceA, faceB, bandA: Int32Array.from(band[0]), bandB: Int32Array.from(band[1]) };
+    });
+    const zEnds = new Float64Array(R + 1);
+    rows.forEach((row, r) => {
+      zEnds[r] = row.z1;
+      zEnds[r + 1] = row.z2;
+    });
+    return {
+      id, index: v.index, kind: v.kind, axis: v.axis, iw: v.iw, sill: v.sill, soffit: v.soffit, lo: v.lo, hi: v.hi, w: v.w,
+      gridArea: v.gridArea, trueArea: v.trueArea, closed: v.closed, rows,
+      L: Float64Array.from(rows, (row) => row.z2 - row.z1), zEnds,
+      // Each step's: the rows' band densities (kg/m3), the hydrostatic difference from the sill (Pa) at the rows' ends,
+      // the sides' sill pressures less their zones' (Pa), the sill difference, the pressure difference at the rows' ends,
+      // and each row's flow each way (kg/s, as made).
+      rhoA: new Float64Array(R), rhoB: new Float64Array(R), phi: new Float64Array(R + 1), H: new Float64Array(2), dps: 0, dp: new Float64Array(R + 1),
+      ab: new Float64Array(R), ba: new Float64Array(R),
+      // Totals (kg, J): mass and enthalpy each way, and the heat above ambient each way, sum of m c_p,d (T_d - T_a); transfers capped.
+      massAB: 0, massBA: 0, enthalpyAB: 0, enthalpyBA: 0, heatAB: 0, heatBA: 0, clamped: 0,
+    };
+  });
+  const face = Int32Array.from(faceIndex.keys());
+  const F = face.length;
+  return {
+    list, kept, mask, parentRegion, passes, face,
+    // Each face cell's sink and source (1/s), for expansionEnd.
+    div: new Float64Array(F),
+    // The transfers' scratch: the donors' states before any mixing, and what each face cell gives and takes.
+    snap: { Y: new Float64Array(F * NS), T: new Float64Array(F), cp: new Float64Array(F), rho: new Float64Array(F) },
+    take: { m: new Float64Array(F), Y: new Float64Array(F * NS), H: new Float64Array(F), vol: new Float64Array(F), out: new Float64Array(F) },
+    zd: null, solve: null, residual: 0, agree: 0, newton: 0,
+  };
+}
+
+/**
+ * Each vent's zones and each zone's rows (cached on the zone state Z): the
+ * zone on each vent's side a and b (-1 an open region), each zone's lowest
+ * open row and its cells per row, and the joint solve's arrays.
+ */
+function ventZones(sim, Z) {
+  const V = sim.vents;
+  if (V.zd && V.zd.Z === Z) return V.zd;
+  const g = sim.grid, ny = g.ny, S = Z.pi.length, nv = V.list.length;
+  const za = new Int32Array(nv), zb = new Int32Array(nv);
+  const hasVent = new Uint8Array(S);
+  V.list.forEach((v, q) => {
+    za[q] = Z.cell[v.rows[0].faceA.cells[0]];
+    zb[q] = Z.cell[v.rows[0].faceB.cells[0]];
+    if (za[q] >= 0) hasVent[za[q]] = 1;
+    if (zb[q] >= 0) hasVent[zb[q]] = 1;
+  });
+  const floorRow = new Int32Array(S).fill(ny);
+  const rowCount = new Float64Array(S * ny);
+  for (let q = 0; q < Z.list.length; q += 1) {
+    const c = Z.list[q], z = Z.cell[c], j = Math.floor(c / g.nx) % ny;
+    if (j < floorRow[z]) floorRow[z] = j;
+    rowCount[z * ny + j] += 1;
+  }
+  const f = () => new Float64Array(S);
+  V.zd = { Z, za, zb, hasVent, floorRow, rowCount, rowRho: new Float64Array(S * ny), x: f(), xt: f(), a: f(), kap: f(), M: f(), R: f(), Rt: f(), diag: f(), dx: f(), r: f(), pz: f(), p: f(), Ap: f(), off: new Float64Array(nv) };
+  return V.zd;
+}
+
+const ventScratch = { F: 0, dF: 0 };
+
+/** The mass flow through a slab of height L and width 1 between |dp| q1 and q2 at its ends, for C_d 1 (CFAST's slab form, the exact integral of sqrt(2 rho dp) for a linear dp). */
+function slabFlow(q1, q2, L, rho) {
+  const s1 = Math.sqrt(q1), s2 = Math.sqrt(q2);
+  return s1 + s2 > 0 ? (L * (2 / 3) * Math.sqrt(2 * rho) * (q1 + s1 * s2 + q2)) / (s1 + s2) : 0;
+}
+
+/** slabFlow's derivative in the sill's difference, L sqrt(2 rho) / (sqrt(q1) + sqrt(q2)); |dp| at least VENT.floor where `floor`. */
+function slabSlope(q1, q2, L, rho, floor) {
+  let s1 = Math.sqrt(q1), s2 = Math.sqrt(q2);
+  if (floor || !(s1 + s2 > 0)) {
+    s1 = Math.sqrt(Math.max(q1, VENT.floor));
+    s2 = Math.sqrt(Math.max(q2, VENT.floor));
+  }
+  return (L * Math.sqrt(2 * rho)) / (s1 + s2);
+}
+
+/**
+ * A vent's flows at the sill's pressure difference dps (plan 13.17, 3 to 5):
+ * dp(z) = dps + phi(z), linear on each row; each row cut at its zero, if any
+ * (found exactly by linear interpolation), into slabs of one sign, each
+ * carrying C_d w (z2 - z1) (2/3) sqrt(2 rho_d) (p1 + sqrt(p1 p2) + p2) /
+ * (sqrt(p1) + sqrt(p2)), rho_d the donor's band density in its row. The net
+ * flow a to b and its derivative in dps into ventScratch; with `rows`, each
+ * row's flow each way into v.ab, v.ba and dp at the rows' ends into v.dp.
+ */
+function ventFlows(v, dps, rows = false) {
+  const Rn = v.L.length, phi = v.phi, cw = VENT.discharge * v.w;
+  let pos = false, neg = false;
+  for (let r = 0; r <= Rn; r += 1) {
+    const p = dps + phi[r];
+    if (rows) v.dp[r] = p;
+    if (p > 0) pos = true;
+    else if (p < 0) neg = true;
+  }
+  // One sign over the whole vent (no neutral plane): the derivative's floor.
+  const one = !(pos && neg);
+  let F = 0, dF = 0;
+  for (let r = 0; r < Rn; r += 1) {
+    const L = v.L[r], p1 = dps + phi[r], p2 = dps + phi[r + 1];
+    const ra = v.rhoA[r], rb = v.rhoB[r];
+    let ab = 0, ba = 0;
+    if (p1 >= 0 && p2 >= 0) {
+      ab = slabFlow(p1, p2, L, ra);
+      dF += slabSlope(p1, p2, L, ra, one);
+    } else if (p1 <= 0 && p2 <= 0) {
+      ba = slabFlow(-p1, -p2, L, rb);
+      dF += slabSlope(-p1, -p2, L, rb, one);
+    } else {
+      const l1 = (L * p1) / (p1 - p2), l2 = L - l1;
+      if (p1 > 0) {
+        ab = slabFlow(p1, 0, l1, ra);
+        ba = slabFlow(0, -p2, l2, rb);
+        dF += slabSlope(p1, 0, l1, ra, one) + slabSlope(0, -p2, l2, rb, one);
+      } else {
+        ba = slabFlow(-p1, 0, l1, rb);
+        ab = slabFlow(0, p2, l2, ra);
+        dF += slabSlope(-p1, 0, l1, rb, one) + slabSlope(0, p2, l2, ra, one);
+      }
+    }
+    ab *= cw;
+    ba *= cw;
+    if (rows) {
+      v.ab[r] = ab;
+      v.ba[r] = ba;
+    }
+    F += ab - ba;
+  }
+  ventScratch.F = F;
+  ventScratch.dF = cw * dF;
+  return F;
+}
+
+/** A vent's sill difference at the zones' pressures x (Pa over ambient), its open sides held at theirs: P_a(z_s) - P_b(z_s). */
+function ventSill(v, x, za, zb) {
+  return (za >= 0 ? x[za] + v.H[0] : v.H[0]) - (zb >= 0 ? x[zb] + v.H[1] : v.H[1]);
+}
+
+/** A zone's leaks at its pressure x (Pa over ambient) and mass Mx: the flow out (kg/s, negative in) and its derivative (|x| at least VENT.floor in it). */
+function zoneLeakAt(Z, z, x, Mx, rho0) {
+  let L = 0, dL = 0;
+  const ax = Math.abs(x), af = Math.max(ax, VENT.floor);
+  const rho = x > 0 ? Mx / Z.volume[z] : rho0;
+  for (let q = Z.termStart[z]; q < Z.termStart[z + 1]; q += 1) {
+    if (ax > 0) L += leakFlow(Z.termCA[q], Z.termN[q], Z.termRef[q], ax, rho);
+    dL += (Z.termN[q] * leakFlow(Z.termCA[q], Z.termN[q], Z.termRef[q], af, rho)) / af;
+  }
+  ventScratch.F = x > 0 ? L : -L;
+  ventScratch.dF = dL;
+}
+
+/** The gas law's mass at ambient pressure of cell c (kg) and its kappa weight (kg), as pressureZones sums them into G and K. */
+function cellGK(sim, c, out) {
+  const o = c * NS;
+  let inv = 0, cp = 0, rest = 1;
+  for (let s = 0; s < NS; s += 1) {
+    const y = sim.Y[o + s];
+    inv += y / MOLAR[s];
+    cp += y * CP[s];
+    rest -= y;
+  }
+  inv += Math.max(0, rest) / MOLAR_N2;
+  cp += Math.max(0, rest) * CP_N2;
+  const m = (P_AMBIENT / (R_GAS * sim.T[c] * inv)) * sim.V;
+  out[0] = m;
+  out[1] = (m * R_GAS * inv) / cp;
+}
+const gkOld = [0, 0], gkNew = [0, 0];
+
+/**
+ * The vents at the step's end (plan 13.17, 3 to 10), from pressureZones with
+ * the zones' sums G and K at their present heat and each ledger Z.mass after
+ * the step's sources:
+ *  - each vent row's band densities (each side's band mean, else its face
+ *    cells'), the hydrostatic difference across it from the sill, and each
+ *    side's sill pressure against the ambient's: a zone's p_inf (pi - 1) less
+ *    g times the integral from its lowest row of its rows' mean density less
+ *    ambient air's; an open side's mean projection pressure over its band in
+ *    the sill's row (the step before), taken down to the sill with its band's
+ *    density;
+ *  - the zones' end pressures together (8): Newton's method on
+ *    M_z(x_z) - M_z + dt (sum_v s_vz F_v + L_z(x_z)) = 0, M_z(x) the zone's
+ *    mass at pressure x by item 5's relation at its present heat, each step's
+ *    linear system by conjugate gradients with a diagonal preconditioner, the
+ *    step halved while the residual (its 2-norm) grows, from the last step's
+ *    pressures until no zone's changes by more than VENT.tolerance, at most
+ *    VENT.newton steps;
+ *  - the transfers (9, 10): each row's flow each way over the step, at most
+ *    C_d times the donor face cells' least density times one cell's depth of
+ *    gas across the opening (its orifice speed at most the grid's, h / dt),
+ *    leaves the donor's face cells by their weights and enters the
+ *    receiver's, mixed in at constant pressure with the donors' mass
+ *    fractions and enthalpy; each face cell's sink ln(1 - m / (rho_g V)) / dt
+ *    and source ln(1 + m / (rho_g V)) / dt (rho_g the donors' densities) wait
+ *    in sim.vents.div for expansionEnd; each zone's ledger moves by its
+ *    vents' net transfers, and its leak goes out at its state or comes in at
+ *    the next update, as zoneLeak's.
+ */
+function ventStep(sim, Z, G, K, dt) {
+  const V = sim.vents;
+  const { grid: g, P } = sim;
+  const S = Z.pi.length, ny = g.ny, h = g.h, oy = g.origin[1];
+  const gr = P.gravity, rho0 = sim.rho0, Ta = P.ambient, vol = sim.V;
+  const D = ventZones(sim, Z);
+  const { za, zb, x, xt, a, kap, M, R, Rt, diag, dx, off } = D;
+  const piOf = (c) => {
+    const z = Z.cell[c];
+    return z >= 0 ? Z.pi[z] : 1;
+  };
+  // The zones' mean density per row, for the zones with vents.
+  const rowRho = D.rowRho;
+  rowRho.fill(0);
+  for (let q = 0; q < Z.list.length; q += 1) {
+    const c = Z.list[q], z = Z.cell[c];
+    if (D.hasVent[z]) rowRho[z * ny + (Math.floor(c / g.nx) % ny)] += sim.rho[c] * Z.pi[z];
+  }
+  for (let q = 0; q < rowRho.length; q += 1) if (D.rowCount[q] > 0) rowRho[q] /= D.rowCount[q];
+  const zoneSill = (z, zs) => {
+    let acc = 0;
+    for (let j = D.floorRow[z]; j < ny; j += 1) {
+      const y0 = oy + j * h, seg = Math.min(oy + (j + 1) * h, zs) - y0;
+      if (!(seg > 0)) break;
+      if (D.rowCount[z * ny + j] > 0) acc -= gr * (rowRho[z * ny + j] - rho0) * seg;
+    }
+    return acc;
+  };
+  const sideMean = (band, face, field, pi) => {
+    if (band.length) {
+      let s = 0;
+      for (let q = 0; q < band.length; q += 1) s += field[band[q]] * (pi ? piOf(band[q]) : 1);
+      return s / band.length;
+    }
+    let s = 0;
+    for (let q = 0; q < face.cells.length; q += 1) s += face.w[q] * field[face.cells[q]] * (pi ? piOf(face.cells[q]) : 1);
+    return s;
+  };
+  V.list.forEach((v, q) => {
+    v.rows.forEach((row, r) => {
+      v.rhoA[r] = sideMean(row.bandA, row.faceA, sim.rho, true);
+      v.rhoB[r] = sideMean(row.bandB, row.faceB, sim.rho, true);
+    });
+    v.phi[0] = 0;
+    for (let r = 0; r < v.L.length; r += 1) v.phi[r + 1] = v.phi[r] - gr * (v.rhoA[r] - v.rhoB[r]) * v.L[r];
+    for (let s = 0; s < 2; s += 1) {
+      const z = s ? zb[q] : za[q];
+      if (z >= 0) v.H[s] = zoneSill(z, v.sill);
+      else {
+        const row = v.rows[0];
+        const pbar = sideMean(s ? row.bandB : row.bandA, s ? row.faceB : row.faceA, sim.p, false);
+        const yo = oy + (row.j + 0.5) * h;
+        v.H[s] = pbar - gr * ((s ? v.rhoB[0] : v.rhoA[0]) - rho0) * (v.sill - yo);
+      }
+    }
+  });
+  // The joint solve.
+  for (let z = 0; z < S; z += 1) {
+    kap[z] = K[z] / G[z];
+    a[z] = Math.pow(Z.pi[z], kap[z]) * G[z];
+    M[z] = Z.mass[z];
+    x[z] = P_AMBIENT * (Z.pi[z] - 1);
+  }
+  const nv = V.list.length;
+  const residual = (xs, out, jac) => {
+    let norm = 0;
+    for (let z = 0; z < S; z += 1) {
+      const Mx = a[z] * Math.exp((1 - kap[z]) * Math.log1p(xs[z] / P_AMBIENT));
+      out[z] = Mx - M[z];
+      if (jac) diag[z] = ((1 - kap[z]) * Mx) / (P_AMBIENT + xs[z]);
+      if (Z.termStart[z + 1] > Z.termStart[z]) {
+        zoneLeakAt(Z, z, xs[z], Mx, rho0);
+        out[z] += dt * ventScratch.F;
+        if (jac) diag[z] += dt * ventScratch.dF;
+      }
+    }
+    for (let q = 0; q < nv; q += 1) {
+      const v = V.list[q];
+      const F = ventFlows(v, ventSill(v, xs, za[q], zb[q]));
+      const d = dt * ventScratch.dF;
+      if (za[q] >= 0) {
+        out[za[q]] += dt * F;
+        if (jac) diag[za[q]] += d;
+      }
+      if (zb[q] >= 0) {
+        out[zb[q]] -= dt * F;
+        if (jac) diag[zb[q]] += d;
+      }
+      if (jac) off[q] = za[q] >= 0 && zb[q] >= 0 ? -d : 0;
+    }
+    for (let z = 0; z < S; z += 1) norm += out[z] * out[z];
+    return Math.sqrt(norm);
+  };
+  const apply = (p, out) => {
+    for (let z = 0; z < S; z += 1) out[z] = diag[z] * p[z];
+    for (let q = 0; q < nv; q += 1) {
+      if (!off[q]) continue;
+      out[za[q]] += off[q] * p[zb[q]];
+      out[zb[q]] += off[q] * p[za[q]];
+    }
+  };
+  let norm = residual(x, R, true);
+  let its = 0, change = 0;
+  for (; its < VENT.newton; ) {
+    its += 1;
+    // J dx = -R by conjugate gradients, preconditioned by J's diagonal.
+    const { r, pz, p, Ap } = D;
+    let bb = 0;
+    for (let z = 0; z < S; z += 1) {
+      dx[z] = 0;
+      r[z] = -R[z];
+      pz[z] = r[z] / diag[z];
+      p[z] = pz[z];
+      bb += r[z] * r[z];
+    }
+    let rz = 0;
+    for (let z = 0; z < S; z += 1) rz += r[z] * pz[z];
+    for (let cg = 0; cg < 2 * S + 10 && bb > 0; cg += 1) {
+      apply(p, Ap);
+      let pAp = 0;
+      for (let z = 0; z < S; z += 1) pAp += p[z] * Ap[z];
+      if (!(pAp > 0)) break;
+      const alpha = rz / pAp;
+      let rr = 0;
+      for (let z = 0; z < S; z += 1) {
+        dx[z] += alpha * p[z];
+        r[z] -= alpha * Ap[z];
+        rr += r[z] * r[z];
+      }
+      if (rr <= 1e-24 * bb) break;
+      let rzNew = 0;
+      for (let z = 0; z < S; z += 1) {
+        pz[z] = r[z] / diag[z];
+        rzNew += r[z] * pz[z];
+      }
+      const beta = rzNew / rz;
+      rz = rzNew;
+      for (let z = 0; z < S; z += 1) p[z] = pz[z] + beta * p[z];
+    }
+    // The step, halved while the residual grows.
+    let lambda = 1, trial = 0;
+    for (let half = 0; ; half += 1) {
+      for (let z = 0; z < S; z += 1) xt[z] = x[z] + lambda * dx[z];
+      trial = residual(xt, Rt, false);
+      if (trial <= norm || half >= 30) break;
+      lambda *= 0.5;
+    }
+    change = 0;
+    for (let z = 0; z < S; z += 1) {
+      change = Math.max(change, Math.abs(lambda * dx[z]));
+      x[z] = xt[z];
+    }
+    norm = residual(x, R, true);
+    if (change <= VENT.tolerance) break;
+  }
+  V.residual = change;
+  V.newton = its;
+  sim.stats.ventResidual = Math.max(sim.stats.ventResidual, change);
+  sim.stats.ventNewton += its;
+  sim.stats.ventSolves += 1;
+  // The solve's inputs, for a check by bisection (ventBisection).
+  V.solve = { M: Float64Array.from(M), a: Float64Array.from(a), kap: Float64Array.from(kap), x: Float64Array.from(x), dt, za: Int32Array.from(za), zb: Int32Array.from(zb), leaks: Z.termStart[S] > 0 };
+  // The transfers: the donors' states before any mixing.
+  const F = V.face.length, snap = V.snap, take = V.take;
+  for (let f = 0; f < F; f += 1) {
+    const c = V.face[f], o = c * NS;
+    for (let s = 0; s < NS; s += 1) snap.Y[f * NS + s] = sim.Y[o + s];
+    snap.T[f] = sim.T[c];
+    snap.cp[f] = mixtureCp(sim.Y, o);
+    snap.rho[f] = sim.rho[c] * piOf(c);
+  }
+  take.m.fill(0);
+  take.Y.fill(0);
+  take.H.fill(0);
+  take.vol.fill(0);
+  take.out.fill(0);
+  const cfl = P.cfl > 0 ? Math.min(P.cfl, 1) : 1;
+  const Ym = new Float64Array(NS);
+  let speed = 0;
+  V.list.forEach((v, q) => {
+    v.dps = ventSill(v, x, za[q], zb[q]);
+    ventFlows(v, v.dps, true);
+    for (let r = 0; r < v.L.length; r += 1) {
+      const row = v.rows[r];
+      // The orifice speeds at the row's ends, for the step's length (substepsFor).
+      for (const p of [v.dp[r], v.dp[r + 1]]) {
+        const rd = p > 0 ? v.rhoA[r] : v.rhoB[r];
+        if (p !== 0) speed = Math.max(speed, Math.sqrt((2 * Math.abs(p)) / rd));
+      }
+      for (let dir = 0; dir < 2; dir += 1) {
+        let m = (dir ? v.ba[r] : v.ab[r]) * dt;
+        if (!(m > 0)) continue;
+        const donor = dir ? row.faceB : row.faceA, recv = dir ? row.faceA : row.faceB;
+        let rmin = Infinity;
+        for (let k = 0; k < donor.idx.length; k += 1) rmin = Math.min(rmin, snap.rho[donor.idx[k]]);
+        const cap = VENT.discharge * rmin * cfl * h * v.w * v.L[r];
+        if (m > cap) {
+          m = cap;
+          v.clamped += 1;
+          sim.stats.ventClamped += 1;
+          if (dir) v.ba[r] = m / dt;
+          else v.ab[r] = m / dt;
+        }
+        // The donors' mixture: mass fractions, specific enthalpy, heat above ambient and specific volume, by their weights.
+        Ym.fill(0);
+        let hm = 0, qm = 0, vm = 0;
+        for (let k = 0; k < donor.idx.length; k += 1) {
+          const f = donor.idx[k], wd = donor.w[k];
+          for (let s = 0; s < NS; s += 1) Ym[s] += wd * snap.Y[f * NS + s];
+          hm += wd * snap.cp[f] * snap.T[f];
+          qm += wd * snap.cp[f] * (snap.T[f] - Ta);
+          vm += wd / snap.rho[f];
+          take.out[f] += (wd * m) / snap.rho[f];
+        }
+        for (let k = 0; k < recv.idx.length; k += 1) {
+          const f = recv.idx[k], mr = recv.w[k] * m;
+          take.m[f] += mr;
+          for (let s = 0; s < NS; s += 1) take.Y[f * NS + s] += mr * Ym[s];
+          take.H[f] += mr * hm;
+          take.vol[f] += mr * vm;
+        }
+        const from = dir ? zb[q] : za[q], to = dir ? za[q] : zb[q];
+        if (from >= 0) Z.mass[from] -= m;
+        if (to >= 0) Z.mass[to] += m;
+        if (dir) {
+          v.massBA += m;
+          v.enthalpyBA += m * hm;
+          v.heatBA += m * qm;
+          sim.stats.ventMassBA += m;
+          sim.stats.ventEnthalpyBA += m * hm;
+        } else {
+          v.massAB += m;
+          v.enthalpyAB += m * hm;
+          v.heatAB += m * qm;
+          sim.stats.ventMassAB += m;
+          sim.stats.ventEnthalpyAB += m * hm;
+        }
+      }
+    }
+  });
+  V.speed = speed;
+  sim.ventSpeed = speed;
+  // Each receiver mixes in what it takes at constant pressure (its zone's G and K kept up); each face cell's sink and source.
+  for (let f = 0; f < F; f += 1) {
+    const c = V.face[f], o = c * NS;
+    let div = 0;
+    if (take.out[f] > 0) div += Math.log1p(-take.out[f] / vol) / dt;
+    const mi = take.m[f];
+    if (mi > 0) {
+      const z = Z.cell[c];
+      if (z >= 0) cellGK(sim, c, gkOld);
+      const mc = sim.rho[c] * piOf(c) * vol;
+      const H0 = mc * mixtureCp(sim.Y, o) * sim.T[c];
+      for (let s = 0; s < NS; s += 1) sim.Y[o + s] = (mc * sim.Y[o + s] + take.Y[f * NS + s]) / (mc + mi);
+      sim.T[c] = (H0 + take.H[f]) / ((mc + mi) * mixtureCp(sim.Y, o));
+      if (z >= 0) {
+        cellGK(sim, c, gkNew);
+        G[z] += gkNew[0] - gkOld[0];
+        K[z] += gkNew[1] - gkOld[1];
+      } else sim.rho[c] = gasDensity(sim.T[c], sim.Y, o);
+      div += Math.log1p(take.vol[f] / vol) / dt;
+    }
+    V.div[f] = div;
+  }
+  // The leaks at the solved pressures: out at once, in at the next update (zoneLeak's way).
+  let agree = 0;
+  for (let z = 0; z < S; z += 1) {
+    const Mx = a[z] * Math.exp((1 - kap[z]) * Math.log1p(x[z] / P_AMBIENT));
+    let pending = 0;
+    if (Z.termStart[z + 1] > Z.termStart[z]) {
+      zoneLeakAt(Z, z, x[z], Mx, rho0);
+      const m = ventScratch.F * dt;
+      if (m > 0) {
+        Z.out[z] = m;
+        Z.mass[z] -= m;
+      } else if (m < 0) {
+        Z.inflow[z] = -m / Z.mass[z];
+        pending = -m;
+      }
+    }
+    // The solve's pressure against the one its zone's mass now gives by the same relation (Pa).
+    const xl = P_AMBIENT * (Math.exp(Math.log((Z.mass[z] + pending) / a[z]) / (1 - kap[z])) - 1);
+    agree = Math.max(agree, Math.abs(xl - x[z]));
+  }
+  V.agree = agree;
+  sim.stats.ventAgree = Math.max(sim.stats.ventAgree, agree);
+}
+
+/**
+ * The check of plan 13.17 (g) on a run with one vent and no leaks: the sill
+ * difference the last step's joint solve would give, found instead by
+ * bisection on the mass the vent moves over the step (each side's pressure by
+ * item 5's relation at its mass after it), with the same frozen profiles.
+ * Null when the run has more than one vent or leaks.
+ */
+export function ventBisection(sim) {
+  const V = sim.vents;
+  if (!V || V.list.length !== 1 || !V.solve || V.solve.leaks) return null;
+  const v = V.list[0], s = V.solve;
+  const za = s.za[0], zb = s.zb[0];
+  const xOf = (z, m) => P_AMBIENT * (Math.exp(Math.log(m / s.a[z]) / (1 - s.kap[z])) - 1);
+  const xs = new Float64Array(s.x.length);
+  const sill = (m) => {
+    if (za >= 0) xs[za] = xOf(za, s.M[za] - m);
+    if (zb >= 0) xs[zb] = xOf(zb, s.M[zb] + m);
+    return ventSill(v, xs, za, zb);
+  };
+  // g(m) = F(sill(m)) dt - m falls with m.
+  const g = (m) => ventFlows(v, sill(m)) * s.dt - m;
+  let lim = Infinity;
+  if (za >= 0) lim = Math.min(lim, s.M[za]);
+  if (zb >= 0) lim = Math.min(lim, s.M[zb]);
+  let lo = -0.5 * lim, hi = 0.5 * lim;
+  if (!(g(lo) > 0 && g(hi) < 0)) return null;
+  for (let it = 0; it < 200; it += 1) {
+    const mid = 0.5 * (lo + hi);
+    if (g(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return sill(0.5 * (lo + hi));
+}
+
+/**
+ * Where vents split one region of the run (with every opening on the grid)
+ * into several zones (plan 13.17, 11): each zone's share of a zone leak given
+ * to that region, by its area of faces against solids (a vent's closed cells
+ * not counted), so that the zones' areas add up to the leak's. 1 for a zone
+ * alone in its region.
+ */
+function ventLeakShares(sim, cell, list, S) {
+  const { grid: g } = sim;
+  const V = sim.vents;
+  const parent = new Int32Array(S).fill(-1);
+  const area = new Float64Array(S);
+  for (const c of list) {
+    const z = cell[c];
+    if (parent[z] < 0) parent[z] = V.parentRegion[c];
+    const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+    for (let d = 0; d < 6; d += 1) {
+      const [a, b, e] = DIRS[d];
+      const ii = i + a, jj = j + b, kk = k + e;
+      const n = ii >= 0 && jj >= 0 && kk >= 0 && ii < g.nx && jj < g.ny && kk < g.nz ? at(g, ii, jj, kk) : -1;
+      if (jj < 0 || (n >= 0 && sim.kind[n] === SOLID && !V.mask[n])) area[z] += g.h * g.h;
+    }
+  }
+  const total = new Map(), zones = new Map();
+  for (let z = 0; z < S; z += 1) {
+    total.set(parent[z], (total.get(parent[z]) || 0) + area[z]);
+    zones.set(parent[z], (zones.get(parent[z]) || 0) + 1);
+  }
+  const share = new Float64Array(S);
+  for (let z = 0; z < S; z += 1) {
+    const many = zones.get(parent[z]);
+    share[z] = many === 1 ? 1 : total.get(parent[z]) > 0 ? area[z] / total.get(parent[z]) : 1 / many;
+  }
+  return share;
+}
+
+/** The run's vents and the openings kept on the grid, for a report: counts by kind and the reasons openings stayed on the grid. */
+export function ventSummary(sim) {
+  const V = sim.vents;
+  const reasons = {};
+  for (const k of sim.ventsKept || []) reasons[k.reason] = (reasons[k.reason] || 0) + 1;
+  if (!V) return { vents: 0, kept: sim.ventsKept ? sim.ventsKept.length : null, reasons, zones: sim.zones ? sim.zones.pi.length : 0 };
+  return { vents: V.list.length, doors: V.list.filter((v) => v.kind === "door").length, windows: V.list.filter((v) => v.kind === "window").length, kept: V.kept.length, reasons, zones: sim.zones ? sim.zones.pi.length : 0, passes: V.passes };
 }
 
 const zoneScratch = { G: new Float64Array(0), K: new Float64Array(0) };
@@ -3443,6 +4311,8 @@ export function step(sim, dt = sim.P.dt) {
       const t0 = performance.now();
       fn(sim, dt);
       profile[name] = (profile[name] || 0) + performance.now() - t0;
+      // A check's look at the state after each stage (tools only).
+      sim.onStage?.(name, sim);
     }
   } else {
     for (const [, fn] of STAGES) fn(sim, dt);

@@ -184,6 +184,8 @@ class GpuSim {
    *       temperatures colour its drawn flame; null for none).
    */
   constructor(ctx, sim, { nodeCells = new Int32Array(0), snapMax = 0, slots = 64, speedFrom = null, suppression = null, systems = null, flameFrom = null } = {}) {
+    // Sub-grid vents (flamescapes.js ventSetup, plan 13.17) have no GPU port: a run with them stays on the CPU.
+    if (sim.vents) throw new Error("Sub-grid vents (subgridVents) run on the CPU only: the GPU has no port of them.");
     const { device, kernels } = ctx;
     this.ctx = ctx;
     this.device = device;

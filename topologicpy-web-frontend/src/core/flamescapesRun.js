@@ -821,7 +821,8 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   let speed = 0, mostSubsteps = 1, health = null, frames = K;
   for (let k = 0; k < K; k += 1) {
     const end = (k + 1) * frameSeconds;
-    const substeps = substepsFor(sim.P, sim.grid.h, speed, dt);
+    // The sub-grid vents' fastest orifice speed counts as the grid's (flamescapes.js ventStep; 0 without vents).
+    const substeps = substepsFor(sim.P, sim.grid.h, speed, dt, sim.ventSpeed);
     mostSubsteps = Math.max(mostSubsteps, substeps);
     while (sim.time < end - 1e-9) {
       step(sim, Math.min(dt / substeps, end - sim.time));
