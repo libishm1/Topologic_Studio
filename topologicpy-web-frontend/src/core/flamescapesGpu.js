@@ -405,6 +405,8 @@ class GpuSim {
       sootThDiameter: P.sootThermophoreticDiameter, sootConductivity: P.sootConductivity, depAt: snapAt.dep,
       zonesOn: this.zonesOn ? 1 : 0, redZone: red.zone, zoneSrcAt: red.zoneSrc, zonePartAt: red.zonePart,
       leakTermsAt: io.leakTerms, leakVentN: d.leakVentN, leakVentAt: io.vents, leakDivAt: red.leakDiv,
+      extinction: P.extinction > 0 ? 1 : 0, cft0: sim.stoich[0].cft, cft1: sim.stoich[1].cft,
+      yOI0: sim.stoich[0].yOI, yOI1: sim.stoich[1].yOI, freeBurn: P.freeBurnTemperature + KELVIN,
     });
     this.writeParams();
     this.upload(nodeCells);

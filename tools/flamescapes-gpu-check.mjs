@@ -44,7 +44,7 @@
  * software adapter (--enable-unsafe-webgpu --use-webgpu-adapter=swiftshader).
  *
  *   node tools/flamescapes-gpu-check.mjs [--headed] [--swiftshader] [--quick]
- *        [--phase agreement|onestep|ensemble|radiation|full|worker|sprinklers|spread|design|leak|systems|walls|soot|zones|manyzones|timing] [--horizon 120] [--members 6]
+ *        [--phase agreement|onestep|ensemble|radiation|full|worker|sprinklers|spread|design|leak|systems|walls|soot|zones|manyzones|extinction|timing] [--horizon 120] [--members 6]
  *        [--json out.json] [--url http://localhost:5173] (a running Vite server)
  */
 import { chromium } from "playwright-core";
@@ -1102,6 +1102,98 @@ async function suite({ base, phase, horizon, quick, fireClass, ducts, members: s
     }
   }
 
+  // ---- 7. flame extinction (calibration plan 13.9 item 6; 13.18's attempt
+  // 4, FDS's model 1): the room with its door closed and no leakage, a fast
+  // 20 kg design-fire item burning in it until its air runs short; beside the
+  // CPU run with extinction off, to show the model acts, and that run's own
+  // GPU and one-ulp twin, to tell the vitiated fire's spread from
+  // extinction's. The heat released by each read on each path (the GPU's
+  // frame sums and its item's record). Then the class B pool of the unit
+  // test "every fire class burns" (flamescapes.test.mjs) through runScene on
+  // both paths over its 10 s, extinction on and off.
+  if (phase === "all" || phase === "extinction") {
+    const scene = () => {
+      const sc = room(0.25, 200000, closedMeshes);
+      const fire = R.itemBurner(sc.grid, sc.solid, sc.ignition.cell, { alpha: 0.0469, growth: "fast", item: { mass: 20, area: 1 }, fuel: ignitionFuel });
+      const under = new Set(fire.layers.flat());
+      const keep = [];
+      for (let q = 0; q < sc.contents.cells.length; q += 1) if (!under.has(sc.contents.cells[q])) keep.push(q);
+      return { ...sc, contents: { cells: keep.map((q) => sc.contents.cells[q]), masses: keep.map((q) => sc.contents.masses[q]) }, ignition: { ...sc.ignition, designFire: fire.design }, pilot: null, burner: fire };
+    };
+    const opts = { emitAbove: 1e9, embers: false, dt: 0.1, maxParticles: 0, leakage: [], extinction: 1 };
+    const cpu = solverOf(scene(), opts), twin = solverOf(scene(), opts), off = solverOf(scene(), { ...opts, extinction: 0 }), twinOff = solverOf(scene(), { ...opts, extinction: 0 });
+    for (const t of [twin, twinOff]) for (let c = 0; c < t.N; c += 1) if (t.kind[c] !== 2) t.T[c] = Math.fround(t.T[c] * (1 + 2 ** -23));
+    const gpu = runner.createSim(solverOf(scene(), opts), {});
+    const gpuOff = runner.createSim(solverOf(scene(), { ...opts, extinction: 0 }), {});
+    out.extinction = { grid: [cpu.grid.nx, cpu.grid.ny, cpu.grid.nz], rows: [] };
+    const reads = quick ? [10, 500, 1000, 1500] : [10, 500, 1000, 1500, 2000, 2500];
+    // The GPU's heat released: its frames' sums (the gas reaction) and its item's record, which readFrame keeps.
+    let gasOn = 0, gasOff = 0;
+    for (let s = 1; s <= reads[reads.length - 1]; s += 1) {
+      F.step(cpu, 0.1);
+      F.step(twin, 0.1);
+      F.step(off, 0.1);
+      F.step(twinOff, 0.1);
+      gpu.step(0.1);
+      gpuOff.step(0.1);
+      if (!reads.includes(s)) continue;
+      gasOn += (await gpu.readFrame({ particles: false })).released;
+      gasOff += (await gpuOff.readFrame({ particles: false })).released;
+      const g = await gpu.readFields(), g0 = await gpuOff.readFields();
+      const gpuReleased = { on: gasOn + gpu.sim.burner.released, off: gasOff + gpuOff.sim.burner.released };
+      out.extinction.rows.push({ step: s, ...range(cpu), gpu: compare(cpu, g), twin: compare(cpu, twin), off: compare(cpu, off), gpuOff: compare(off, g0), twinOff: compare(off, twinOff), released: { cpu: cpu.stats.released, twin: twin.stats.released, off: off.stats.released, gpu: gpuReleased.on, gpuOff: gpuReleased.off }, pending: { cpu: cpu.burner.pending, off: off.burner.pending, gpu: gpu.sim.burner.pending, gpuOff: gpuOff.sim.burner.pending }, o2MinOff: range(off).o2Min });
+      log(`extinction step ${s}: released CPU ${(cpu.stats.released / 1e6).toFixed(3)} MJ, GPU ${(gpuReleased.on / 1e6).toFixed(3)} MJ; off CPU ${(off.stats.released / 1e6).toFixed(3)} MJ, GPU ${(gpuReleased.off / 1e6).toFixed(3)} MJ; O2 min ${range(cpu).o2Min.toFixed(4)}`);
+    }
+    gpu.destroy();
+    gpuOff.destroy();
+    // The class B pool: the unit test's room, scene and run, on both paths.
+    {
+      const { contentsFuel: cf, ignitionFuel: inf, item } = (await import(base + "fireClasses.js")).fuelsFor("B");
+      const geometry = { walls: meshes.slice(2), floors: [meshes[0]], roofs: [meshes[1]], stairs: [], obstacles: [] };
+      const pool = () => R.buildScene(geometry, { fire: [2.5, 0.75, 2], maxCells: 20000, minCell: 0.3, maxCell: 0.3, contentsFuel: cf, ignitionFuel: inf, item });
+      out.extinction.pool = [];
+      for (const extinction of [1, 0]) {
+        const row = { extinction };
+        // No CPU fallback on the GPU path: a scene the GPU does not cover must fail here, not compare the CPU with itself.
+        for (const [name, fn] of [["cpu", (sc, o) => R.runScene(sc, o)], ["gpu", (sc, o) => runner.runScene(sc, { ...o, cpuFallback: false })]]) {
+          const r = await fn(pool(), { nodes: Float32Array.from([2.5, 0.75, 2]), horizon: 10, frameSeconds: 5, particles: 0, solverOptions: { extinction } });
+          let q = 0;
+          row[name] = { released: r.stats.released, byFrame: Array.from(r.hrr, (kw) => (q += kw * 5e3)) };
+        }
+        out.extinction.pool.push(row);
+        log(`extinction pool (class B), extinction ${extinction}: released CPU ${(row.cpu.released / 1e3).toFixed(1)} kJ, GPU ${(row.gpu.released / 1e3).toFixed(1)} kJ`);
+      }
+    }
+    // ms per step, the full model in the closed room (its pilot fire), extinction off and on (the faster of two each).
+    out.extinction.timing = [];
+    for (const [label, cell, cap] of [["30k", 0.15, 30000], ["200k", 0.05, 200000]]) {
+      const sc = room(cell, cap, closedMeshes);
+      const time = async (o) => {
+        const g2 = runner.createSim(solverOf(sc, { dt: 0.1, ...o }), {});
+        for (let k = 0; k < 5; k += 1) g2.step(0.1);
+        await g2.finish();
+        const n = quick ? 50 : 200;
+        const t0 = performance.now();
+        for (let k = 0; k < n; k += 1) g2.step(0.1);
+        await g2.finish();
+        g2.destroy();
+        return (performance.now() - t0) / n;
+      };
+      const cpuTime = (o) => {
+        const c = solverOf(sc, { dt: 0.1, ...o });
+        F.step(c, 0.1);
+        const n = label === "30k" ? (quick ? 10 : 30) : (quick ? 3 : 6);
+        const t0 = performance.now();
+        for (let k = 0; k < n; k += 1) F.step(c, 0.1);
+        return (performance.now() - t0) / n;
+      };
+      const cpuOff = Math.min(cpuTime({ extinction: 0 }), cpuTime({ extinction: 0 })), cpuOn = Math.min(cpuTime({ extinction: 1 }), cpuTime({ extinction: 1 }));
+      const off1 = await time({ extinction: 0 }), on1 = await time({ extinction: 1 }), off2 = await time({ extinction: 0 }), on2 = await time({ extinction: 1 });
+      out.extinction.timing.push({ label, cells: sc.grid.cells, cpuOff, cpuOn, gpuOff: Math.min(off1, off2), gpuOn: Math.min(on1, on2) });
+      log(`extinction timing ${label}: ${sc.grid.cells} cells, CPU ${cpuOff.toFixed(1)} / ${cpuOn.toFixed(1)} ms, GPU ${Math.min(off1, off2).toFixed(2)} / ${Math.min(on1, on2).toFixed(2)} ms (off / on)`);
+    }
+  }
+
   // ---- 3. ms per step
   if (phase === "all" || phase === "timing") {
     out.timing = [];
@@ -1147,7 +1239,7 @@ async function suite({ base, phase, horizon, quick, fireClass, ducts, members: s
   return out;
 }
 
-const phases = PHASE === "all" ? ["agreement", "onestep", "ensemble", "radiation", "full", "worker", "sprinklers", "design", "systems", "walls", "soot", "zones", "manyzones", "timing"] : [PHASE];
+const phases = PHASE === "all" ? ["agreement", "onestep", "ensemble", "radiation", "full", "worker", "sprinklers", "design", "systems", "walls", "soot", "zones", "manyzones", "extinction", "timing"] : [PHASE];
 const report = {};
 const t0 = Date.now();
 for (const phase of phases) {
@@ -1328,6 +1420,20 @@ if (report.manyzones) {
     console.log("  step | zones | gas T max / p99 GPU; twin                 | O2 max GPU; twin   | zone pressure rel GPU; twin (largest excess) | zone mass rel GPU; twin | wall nodes max GPU; twin | soot deposited g CPU / GPU / twin | hottest gas C");
     for (const r of run.rows) console.log(`  ${String(r.step).padStart(4)} | ${String(r.zones).padStart(5)} | ${e(r.gpu.T.max)} / ${e(r.gpu.T.p99)}; ${e(r.twin.T.max)} / ${e(r.twin.T.p99)} | ${e(r.gpu.O2.max)}; ${e(r.twin.O2.max)} | ${e(r.pi.rel)}; ${e(r.pi.twinRel)} (${e(r.pi.excess)}) | ${e(r.mass.rel)}; ${e(r.mass.twinRel)} (zone ${r.mass.worst}; let out ${e(r.mass.leak)} kg) | ${e(r.nodes.max)}; ${e(r.twinNodes.max)} | ${f(1e3 * r.soot.cpu, 3)} / ${f(1e3 * (r.soot.gpu ?? NaN), 3)} / ${f(1e3 * r.soot.twin, 3)} | ${f(r.TmaxC, 0)} (released ${f(r.released / 1e3, 1)} kJ, radiated ${f((r.radiated ?? 0) / 1e3, 1)} kJ)`);
   }
+}
+if (report.extinction) {
+  const x = report.extinction;
+  console.log(`\nFlame extinction: the room with its door closed and no leakage, ${x.grid.join("x")} cells, a fast 20 kg design-fire item, radiation and particles off, steps of 0.1 s: |CPU - GPU| beside |CPU - CPU twin| (one ulp warmer), and |CPU - CPU with extinction off|`);
+  console.log("  step | gas T max / p99 GPU; twin; off               | O2 max GPU; twin; off        | released MJ CPU / twin / off | O2 min (by mass) on / off | hottest gas C");
+  for (const r of x.rows) console.log(`  ${String(r.step).padStart(4)} | ${e(r.gpu.T.max)} / ${e(r.gpu.T.p99)}; ${e(r.twin.T.max)} / ${e(r.twin.T.p99)}; ${e(r.off.T.max)} / ${e(r.off.T.p99)} | ${e(r.gpu.O2.max)}; ${e(r.twin.O2.max)}; ${e(r.off.O2.max)} | ${f(r.released.cpu / 1e6, 3)} / ${f(r.released.twin / 1e6, 3)} / ${f(r.released.off / 1e6, 3)} | ${f(r.o2Min, 4)} / ${f(r.o2MinOff, 4)} | ${f(r.TmaxC, 0)}`);
+  console.log("  With extinction off on both paths: |CPU - GPU| beside |CPU - CPU twin|");
+  console.log("  step | gas T max / p99 GPU; twin       | O2 max GPU; twin");
+  for (const r of x.rows) console.log(`  ${String(r.step).padStart(4)} | ${e(r.gpuOff.T.max)} / ${e(r.gpuOff.T.p99)}; ${e(r.twinOff.T.max)} / ${e(r.twinOff.T.p99)} | ${e(r.gpuOff.O2.max)}; ${e(r.twinOff.O2.max)}`);
+  console.log("  Heat released, GPU over CPU (plan 13.18: within 0.95 to 1.05 at each read, on and off)");
+  console.log("  step | on: CPU MJ / GPU MJ / ratio  | off: CPU MJ / GPU MJ / ratio");
+  for (const r of x.rows) console.log(`  ${String(r.step).padStart(4)} | ${f(r.released.cpu / 1e6, 4)} / ${f(r.released.gpu / 1e6, 4)} / ${f(r.released.gpu / r.released.cpu, 4)} | ${f(r.released.off / 1e6, 4)} / ${f(r.released.gpuOff / 1e6, 4)} / ${f(r.released.gpuOff / r.released.off, 4)}`);
+  for (const r of x.pool || []) console.log(`  class B pool, extinction ${r.extinction ? "on" : "off"}: released by each 5 s frame CPU ${r.cpu.byFrame.map((q) => f(q / 1e3, 1)).join(", ")} kJ, GPU ${r.gpu.byFrame.map((q) => f(q / 1e3, 1)).join(", ")} kJ (ratio ${r.gpu.byFrame.map((q, k) => f(q / r.cpu.byFrame[k], 4)).join(", ")}); totals CPU ${f(r.cpu.released / 1e3, 1)} kJ, GPU ${f(r.gpu.released / 1e3, 1)} kJ (ratio ${f(r.gpu.released / r.cpu.released, 4)})`);
+  for (const r of x.timing || []) console.log(`  ms per step, ${r.label} (${r.cells} cells): CPU ${f(r.cpuOff, 1)} off / ${f(r.cpuOn, 1)} on; GPU ${f(r.gpuOff, 2)} off / ${f(r.gpuOn, 2)} on`);
 }
 if (report.timing) {
   console.log("\nms per step (full model at the start of the fire; GPU steps queued, then waited for)");

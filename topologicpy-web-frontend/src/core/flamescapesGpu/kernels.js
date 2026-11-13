@@ -178,6 +178,10 @@ export const PARAMS = [
   // also keeps, in `red` after its kappa, the share of its gas it takes in as
   // ambient air at its next update.
   ["leakTermsAt", "u32"], ["leakVentN", "u32"], ["leakVentAt", "u32"], ["leakDivAt", "u32"],
+  // Flame extinction (flamescapes.js flameSustained, plan 13.9 item 6): on;
+  // the two fuels' critical flame temperatures, K, and oxygen indices, by
+  // mass (contents 0, first item 1); the free-burn temperature, K.
+  ["extinction", "u32"], ["cft0", "f32"], ["cft1", "f32"], ["yOI0", "f32"], ["yOI1", "f32"], ["freeBurn", "f32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -911,14 +915,30 @@ fn flameHeight(Q: f32, D: f32) -> f32 {
 }
 
 /**
+ * FDS's flame extinction, its model 1 (the CPU's flameSustained, plan 13.9
+ * item 6): does cell c's flame live, of a fuel whose critical flame
+ * temperature is cft (K) and oxygen index yOI (by mass)? Below the
+ * free-burn temperature it is put out when the cell's oxygen mass fraction
+ * is below yOI (cft - T) / (cft - ambient); both comparisons strict.
+ */
+fn flameSustained(c: u32, cft: f32, yOI: f32) -> bool {
+  if (U.extinction == 0u) { return true; }
+  let T = cf[ix(fT, c)];
+  if (!(T < U.freeBurn)) { return true; }
+  return !(Y[c * NS + 1u] < (yOI * (cft - T)) / (cft - U.ambient));
+}
+
+/**
  * Burns up to fuel kg of the item's fuel in cell c, as far as the cell's
- * oxygen allows (flamescapes.js burnInCell): its products, and the
- * convective part of its heat into the gas. Returns the kg burnt.
+ * oxygen allows and where its flame lives (flamescapes.js burnInCell): its
+ * products, and the convective part of its heat into the gas. Returns the
+ * kg burnt.
  */
 fn burnIn(c: u32, fuel: f32, st: Fuel) -> f32 {
   let mass = cf[ix(fRho, c)] * U.V;
   let burnt = min(fuel, max(0.0, Y[c * NS + 1u] * mass / st.o2));
   if (!(burnt > 0.0)) { return 0.0; }
+  if (!flameSustained(c, U.cft1, U.yOI1)) { return 0.0; }
   let excess = mass * mixtureCp(c) * (cf[ix(fT, c)] - U.ambient);
   addProducts(c, st, burnt, false);
   cf[ix(fT, c)] = U.ambient + (excess + (1.0 - U.burnerRf) * burnt * st.heat) / (cf[ix(fRho, c)] * U.V * mixtureCp(c));
@@ -2115,10 +2135,12 @@ fn chemCell(c: u32) -> vec2<f32> {
     let yF = Y[c * NS];
     let yO = Y[c * NS + 1u];
     // Clean agent at or above the vapour's extinguishing concentration: no flame (tested only where a flame could be).
-    if (yF > 1e-7 && yO > 1e-6 && !flooded(c)) {
+    let vk = ci[ix(iVapour, c)];
+    // And no flame where the cell's oxygen is below the vapour's limit (flameSustained).
+    if (yF > 1e-7 && yO > 1e-6 && !flooded(c) && flameSustained(c, select(U.cft0, U.cft1, vk == 1u), select(U.yOI0, U.yOI1, vk == 1u))) {
       let rho = cf[ix(fRho, c)];
       let mass = rho * U.V;
-      let st = fuelOf(ci[ix(iVapour, c)]);
+      let st = fuelOf(vk);
       // Flame-front particles and embers supersede the cell's temperature when hotter.
       let Teff = max(cf[ix(fT, c)], bitcast<f32>(atomPlain[ix(aFlame, c)]));
       let cF = (rho * yF) / 0.03;

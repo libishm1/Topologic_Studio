@@ -210,6 +210,15 @@ export const DEFAULTS = Object.freeze({
   leakageDischarge: 1,
   leakageWall: 0.21e-3,
   leakageFloor: 0.52e-4,
+  // Flame extinction (calibration plan 13.9, item 6; 13.18's attempt 4,
+  // flameSustained): the burner's fuel and the gas reaction burn in a cell
+  // only where its oxygen is above its fuel's limit at its temperature,
+  // FDS's extinction model 1 with FDS's values (FDS_LOWER_OXYGEN_LIMIT,
+  // FDS_CRITICAL_FLAME). 0 burns wherever there is oxygen, as before; off
+  // until the item is made. freeBurnTemperature: C, FDS's FREE_BURN_TEMPERATURE,
+  // at or above which a cell's flame is never put out.
+  extinction: 0,
+  freeBurnTemperature: 600,
   porousVelocity: 0.5, // velocity multiplier in porous cells
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
@@ -327,7 +336,70 @@ export function stoichiometry(fuel) {
     throw new Error(`A fuel's yields (${(co2 + co + soot + ash).toFixed(3)} kg per kg) exceed the fuel and its oxygen (${(1 + o2).toFixed(3)}).`);
   }
   const h2o = 1 + o2 - co2 - co - soot - ash;
-  return { o2, co2, co, soot, h2o, ash, heat: fuel.heatOfCombustion };
+  return { o2, co2, co, soot, h2o, ash, heat: fuel.heatOfCombustion, cft: criticalFlameTemperature(fuel), yOI: oxygenIndex(fuel) };
+}
+
+/**
+ * FDS's critical flame temperatures, C, by fuel (data.f90
+ * LOOKUP_CRITICAL_FLAME_TEMPERATURE, FDS master 5f8f194, 2026-11-11, the same
+ * at 10c758f), and FDS's value for any other fuel, 1427 C.
+ */
+export const FDS_CRITICAL_FLAME = Object.freeze({
+  ACETONE: 1457, ACETYLENE: 1267, BENZENE: 1537, BUTANE: 1557, ETHANE: 1357, ETHANOL: 1397, ETHYLENE: 1337, HYDROGEN: 807,
+  ISOPROPANOL: 1427, METHANE: 1507, METHANOL: 1257, "N-DECANE": 1507, "N-HEPTANE": 1497, "N-HEXANE": 1497, "N-PENTANE": 1487,
+  "N-OCTANE": 1507, PROPANE: 1447, DEFAULT: 1427,
+});
+
+/**
+ * FDS's lower oxygen limits (its oxygen index), volume fractions, by fuel
+ * (data.f90 LOOKUP_LOWER_OXYGEN_LIMIT, FDS master 10c758f, 2026-11-12), and
+ * FDS's value for any other fuel, 0.135.
+ */
+export const FDS_LOWER_OXYGEN_LIMIT = Object.freeze({
+  ACETONE: 0.129, ACETYLENE: 0.085, BENZENE: 0.133, BUTANE: 0.134, ETHANE: 0.118, ETHANOL: 0.126, ETHYLENE: 0.105, HYDROGEN: 0.054,
+  ISOPROPANOL: 0.128, METHANE: 0.139, METHANOL: 0.111, "N-DECANE": 0.135, "N-HEPTANE": 0.134, "N-HEXANE": 0.134, "N-PENTANE": 0.134,
+  "N-OCTANE": 0.134, PROPANE: 0.127, DEFAULT: 0.135,
+});
+
+const fuelName = (fuel) => (typeof fuel?.name === "string" ? fuel.name.toUpperCase() : null);
+
+/** A fuel's critical flame temperature, K: its own (criticalFlameTemperature, C), else FDS's for its name, else FDS's default. */
+export function criticalFlameTemperature(fuel) {
+  return (fuel?.criticalFlameTemperature ?? FDS_CRITICAL_FLAME[fuelName(fuel)] ?? FDS_CRITICAL_FLAME.DEFAULT) + KELVIN;
+}
+
+/** A fuel's lower oxygen limit, by volume: its own (lowerOxygenLimit), else FDS's for its name, else FDS's default. */
+export function lowerOxygenLimit(fuel) {
+  return fuel?.lowerOxygenLimit ?? FDS_LOWER_OXYGEN_LIMIT[fuelName(fuel)] ?? FDS_LOWER_OXYGEN_LIMIT.DEFAULT;
+}
+
+/**
+ * A fuel's oxygen index as a mass fraction, Y_OI: oxygen's in a mixture of
+ * oxygen and nitrogen at its lower oxygen limit by volume (FDS read.f90,
+ * Y_O2_MIN; Technical Reference Guide, combustion chapter), with this
+ * solver's molar masses, so that its limit at ambient in air is the fuel's
+ * own in this solver's gas.
+ */
+function oxygenIndex(fuel) {
+  const x = lowerOxygenLimit(fuel);
+  return (x * MOLAR[SPECIES.O2]) / (x * MOLAR[SPECIES.O2] + (1 - x) * MOLAR_N2);
+}
+
+/**
+ * FDS's flame extinction, its model 1, the default of its default mode
+ * (VLES; FDS master 10c758f fire.f90 EXTINCT_1; plan 13.18): is cell c's
+ * flame of a fuel of stoichiometry st put out? Below the free-burn
+ * temperature, it is when the cell's oxygen mass fraction (over all its gas,
+ * its fuel vapour included) is below Y_OI (T_OI - T) / (T_OI - T_ambient),
+ * T the cell's temperature, T_OI the fuel's critical flame temperature
+ * (st.cft) and Y_OI its oxygen index (st.yOI). Both comparisons strict, as
+ * FDS's. True when the flame lives, and always when extinction is off.
+ */
+export function flameSustained(sim, c, st) {
+  if (!(sim.P.extinction > 0)) return true;
+  const T = sim.T[c];
+  if (!(T < sim.P.freeBurnTemperature + KELVIN)) return true;
+  return !(sim.Y[c * NS + SPECIES.O2] < (st.yOI * (st.cft - T)) / (st.cft - sim.P.ambient));
 }
 
 /**
@@ -1582,8 +1654,9 @@ function chemistry(sim, dt) {
       const yF = sim.Y[c * NS + SPECIES.FUEL];
       const yO = sim.Y[c * NS + SPECIES.O2];
       // Clean agent at or above the extinguishing concentration of the
-      // vapour's fuel: no flame in the cell (tested only where a flame could be).
-      if (yF > 1e-7 && yO > 1e-6 && !(sys && sys.room[c] && flooded(sim, sys, c))) {
+      // vapour's fuel: no flame in the cell (tested only where a flame could
+      // be); nor where its oxygen is below the vapour's limit (flameSustained).
+      if (yF > 1e-7 && yO > 1e-6 && !(sys && sys.room[c] && flooded(sim, sys, c)) && flameSustained(sim, c, sim.stoich[sim.fuelVapourKind?.[c] ?? 0])) {
         const mass = sim.rho[c] * sim.V;
         const kindF = sim.fuelVapourKind?.[c] ?? 0;
         const st = sim.stoich[kindF];
@@ -3070,9 +3143,10 @@ function pilot(sim, dt) {
 /**
  * Methane, a prescribed burner's default fuel: 50.0 MJ/kg and 2.72 kg CO2
  * per kg, no CO or soot (Tewarson's table in the SFPE Handbook). Its oxygen
- * is Huggett's, as for every fuel here (stoichiometry).
+ * is Huggett's, as for every fuel here (stoichiometry); its critical flame
+ * temperature and lower oxygen limit FDS's for methane.
  */
-export const METHANE = Object.freeze({ heatOfCombustion: 50.0e6, yields: Object.freeze({ co2: 2.72, co: 0, soot: 0 }) });
+export const METHANE = Object.freeze({ name: "METHANE", heatOfCombustion: 50.0e6, yields: Object.freeze({ co2: 2.72, co: 0, soot: 0 }) });
 
 /**
  * A prescribed heat release, for checking the model against measured tests
@@ -3317,6 +3391,10 @@ function burnInCell(sim, b, c, fuel) {
   const mass = sim.rho[c] * sim.V;
   const burnt = Math.min(fuel, Math.max(0, (sim.Y[c * NS + SPECIES.O2] * mass) / b.stoich.o2));
   if (!(burnt > 0)) return 0;
+  // Where the cell's oxygen is below the fuel's limit at its temperature,
+  // the fuel does not burn here (flameSustained, plan 13.9 item 6): what it
+  // cannot take goes on to other cells, not into its mixture.
+  if (!flameSustained(sim, c, b.stoich)) return 0;
   const Ta = sim.P.ambient;
   const excess = mass * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
   addProducts(sim, c, b.stoich, burnt);
