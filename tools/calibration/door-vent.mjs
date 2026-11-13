@@ -45,6 +45,17 @@
  * stats.ventClamped.
  *
  *   node tools/calibration/door-vent.mjs [--checks abc,e,f,g] [--hot 400,600] [--widths 0.4,0.5,0.6] [--cells 0.27,0.34] [--solver key=value,...] [--json out.json]
+ *
+ * First run (2026-11-13, solver 2948f2d): fails. (c) closes to 1e-5 % and
+ * the solve matches a bisection within 4e-7 Pa, but (a) is +11.6 to +17.6 %
+ * in every 600 K case (-0.5 to +3.9 % at 400 K), (d) is off by 37 to 52 %
+ * (hot box) and -18 to -34 % (cold box) of the larger way's heat in every
+ * case, and (g)'s zones' pressures disagree with their masses by up to 217 Pa
+ * (the first step's capped transfers) and 1.9 to 2.6 Pa on other steps.
+ * On 0.2 m cells, Emmons on the vent's own band rows by volume balance is
+ * within 2.1 % of the reference; at the vent's own sill difference it is
+ * +3.8 to +17.6 %: the profiles are close, the joint solve's sill difference
+ * is not.
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
