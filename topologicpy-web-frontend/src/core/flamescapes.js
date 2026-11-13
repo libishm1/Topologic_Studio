@@ -218,6 +218,18 @@ export const DEFAULTS = Object.freeze({
   emitAbove: 500, // K: surfaces and gas cooler than this do not cast rays
   rays: 8, // per emitting cell and step
   rayReach: 40, // cells
+  // Radiation from the gas's CO2 and H2O (calibration plan 13.19, item 8;
+  // radiationBands): the weighted sum of gray gases of Bordbar, Wecel and
+  // Hyppanen (2014) as FDS 6.11.1 codes it (WSGG), four gray gases and a
+  // window carried along each ray, the soot added to every one. With it a gas
+  // cell emits once it is `gasEmitRise` above ambient (not above emitAbove),
+  // its rays start anywhere in it and its own gas absorbs them, a ray runs
+  // until it meets a solid or leaves the grid (not rayReach), and a burner
+  // with a radiant fraction silences the cells it burns in, so its radiant
+  // part is counted once. 0 keeps the gas transparent but for its soot, as
+  // before, bit for bit.
+  gasRadiation: 0,
+  gasEmitRise: 10, // K
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -470,7 +482,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // (suppressionSystems.js systemsSetup), set by the run; null when off.
     systems: null,
     // Soot's budget (kg): released by burning and pyrolysis, deposited on surfaces, carried out of the domain by its shell.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0 },
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.gasRadiation > 0 ? BAND_STATS : {}) },
   };
 }
 
@@ -795,8 +807,12 @@ function solidCapacity(sim, c) {
  * --phase spread). The rays' directions come from each cell's own stream of
  * the step (cellStream), as the GPU draws them, so both paths cast the same
  * rays and differ only by float32 round-off.
+ *
+ * With gasRadiation on, radiationBands runs instead. Exported so that a
+ * check can run the stage alone (tools/gas-radiation-check.mjs).
  */
-function radiation(sim, dt) {
+export function radiation(sim, dt) {
+  if (sim.P.gasRadiation > 0) return radiationBands(sim, dt);
   const { P, grid: g } = sim;
   const h = g.h;
   const A = h * h;
@@ -969,6 +985,616 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null) {
     const c = at(g, i, j, k);
     if (sim.kind[c] === GAS) gasT[c] += left / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
     else solidTs[c] += left / Math.max(solidCapacity(sim, c), 1e-6);
+  }
+}
+
+// ------------------------------------------------ radiation from the gas
+
+/**
+ * The weighted sum of gray gases (WSGG) of Bordbar, Wecel and Hyppanen (2014,
+ * Combustion and Flame 161, 2435 to 2445, doi:10.1016/j.combustflame.2014.03.013)
+ * for CO2 and H2O, as FDS 6.11.1 codes its WSGG_MODEL (Source/radi.f90, tag
+ * FDS-6.11.1, commit ff928db: MAKE_WSGG_ARRAYS 3223 to 3270, KAPPA_WSGG 5010
+ * to 5049, A_WSGG 5054 to 5105; calibration plan 13.19, item 8). Its 170
+ * numbers as radi.f90 writes them, the window's two zeros included
+ * (tools/gas-radiation-check.mjs compares them with that file digit for
+ * digit); j is the gray gas, 0 to 3, and 4 the window:
+ *   b1, b2    the weights' polynomials in T / 1200 K, b[j * 5 + m] for the
+ *             power m: b1 where X_H2O / X_CO2 < 0.01 (CO2 alone), b2 where it
+ *             is above 4 (H2O alone);
+ *   c         the mixture's, c[(j * 5 + m) * 5 + n] for the power m of
+ *             T / 1200 K and n of the molar ratio (FDS's WSGG_C_ARRAY(j, m, n));
+ *   kp1, kp2  the gray gases' absorption coefficients per atmosphere of CO2
+ *             and H2O (atm^-1 m^-1) at the same two ends;
+ *   d         the mixture's, d[j * 5 + n] for the power n of the molar ratio.
+ */
+export const WSGG = Object.freeze({
+  b1: Object.freeze([
+    8.425766E-1, -1.442229E+0, 1.286974E+0, -5.202712E-1, 7.581559E-2,
+    -3.023864E-2, 5.264245E-1, -6.209696E-1, 2.704755E-1, -4.090690E-2,
+    1.070243E-1, -1.989596E-1, 3.101602E-1, -1.737230E-1, 3.081180E-2,
+    3.108972E-2, 1.981489E-1, -2.543676E-1, 1.061331E-1, -1.498231E-2,
+  ]),
+  b2: Object.freeze([
+    7.129509E-1, -1.378353E+0, 1.555028E+0, -6.636291E-1, 9.773674E-2,
+    1.589917E-1, 5.635578E-2, 2.666874E-1, -2.040335E-1, 3.742408E-2,
+    -1.196373E-1, 1.349665E+0, -1.544797E+0, 6.397595E-1, -9.153650E-2,
+    3.078250E-1, -6.003555E-1, 4.441261E-1, -1.468813E-1, 1.824702E-2,
+  ]),
+  c: Object.freeze([
+    0.7412956, -0.5244441, 0.5822860, -0.2096994, 0.0242031,
+    -0.9412652, 0.2799577, -0.7672319, 0.3204027, -0.0391017,
+    0.8531866, 0.0823075, 0.5289430, -0.2468463, 0.0310940,
+    -0.3342806, 0.1474987, -0.4160689, 0.1697627, -0.0204066,
+    0.0431436, -0.0688622, 0.1109773, -0.0420861, 0.0049188,
+    0.1552073, -0.4862117, 0.3668088, -0.1055508, 0.0105857,
+    0.6755648, 1.4092710, -1.3834490, 0.4575210, -0.0501976,
+    -1.1253940, -0.5913199, 0.9085441, -0.3334201, 0.0384236,
+    0.6040543, -0.0553385, -0.1733014, 0.0791608, -0.0098934,
+    -0.1105453, 0.0464663, -0.0016129, -0.0035398, 0.0006121,
+    0.2550242, 0.3805403, -0.4249709, 0.1429446, -0.0157408,
+    -0.6065428, 0.3494024, 0.1853509, -0.1013694, 0.0130244,
+    0.8123855, -1.1020090, 0.4046178, -0.0811822, 0.0062981,
+    -0.4532290, 0.6784475, -0.3432603, 0.0883088, -0.0084152,
+    0.0869309, -0.1306996, 0.0741446, -0.0202929, 0.0020110,
+    -0.0345199, 0.2656726, -0.1225365, 0.0300151, -0.0028205,
+    0.4112046, -0.5728350, 0.2924490, -0.0798076, 0.0079966,
+    -0.5055995, 0.4579559, -0.2616436, 0.0764841, -0.0079084,
+    0.2317509, -0.1656759, 0.1052608, -0.0321935, 0.0033870,
+    -0.0375491, 0.0229520, -0.0160047, 0.0050463, -0.0005364,
+  ]),
+  kp1: Object.freeze([3.388079E-2, 4.544269E-1, 4.680226, 1.038439E2, 0.]),
+  kp2: Object.freeze([7.703541E-2, 8.242941E-1, 6.854761, 6.593653E1, 0.]),
+  d: Object.freeze([
+    0.0340429, 0.0652305, -0.0463685, 0.0138684, -0.0014450,
+    0.3509457, 0.7465138, -0.5293090, 0.1594423, -0.0166326,
+    4.5707400, 2.1680670, -1.4989010, 0.4917165, -0.0542999,
+    109.81690, -50.923590, 23.432360, -5.1638920, 0.4393889,
+  ]),
+});
+
+/** FDS's TWENTY_EPSILON_EB (prec.f90 40): a mole fraction no larger counts as none, and it keeps the molar ratio finite. */
+const TWENTY_EPSILON = 20 * Number.EPSILON;
+/** FDS's standard pressure, Pa (cons.f90 370): the absorbing gases' pressure is in its atmospheres. */
+const P_STP = 101325;
+
+/**
+ * k_j, gray gas j's absorption coefficient per atmosphere of CO2 and H2O
+ * (atm^-1 m^-1), at the molar ratio Mr = X_H2O / X_CO2: FDS's KAPPA_WSGG
+ * without its partial pressure, in its order (radi.f90 5010 to 5049). The
+ * window's (j = 4) is 0.
+ */
+export function wsggKappa(Mr, j) {
+  const W = WSGG;
+  if (Mr < 0.01) return W.kp1[j];
+  if (Mr > 4) return W.kp2[j];
+  if (j === 4) return 0;
+  let s = 0;
+  for (let n = 0; n <= 4; n += 1) s += W.d[j * 5 + n] * Mr ** n;
+  return s;
+}
+
+/**
+ * a_j, gray gas j's weight at temperature T (K) and molar ratio Mr: FDS's
+ * A_WSGG, in its order (radi.f90 5054 to 5105). The window's (j = 4) is 1 less
+ * the four others'. No temperature is clamped, as in FDS.
+ */
+export function wsggWeight(T, Mr, j) {
+  if (j === 4) {
+    let s = 0;
+    for (let m = 0; m < 4; m += 1) s += wsggWeight(T, Mr, m);
+    return 1 - s;
+  }
+  const W = WSGG;
+  const t = T / 1200;
+  let s = 0;
+  if (Mr < 0.01) {
+    for (let m = 0; m <= 4; m += 1) s += W.b1[j * 5 + m] * t ** m;
+  } else if (Mr > 4) {
+    for (let m = 0; m <= 4; m += 1) s += W.b2[j * 5 + m] * t ** m;
+  } else {
+    for (let m = 0; m <= 4; m += 1) {
+      let sc = 0;
+      for (let n = 0; n <= 4; n += 1) sc += W.c[(j * 5 + m) * 5 + n] * Mr ** n;
+      s += sc * t ** m;
+    }
+  }
+  return s;
+}
+
+const powT = new Float64Array(5);
+const powU = new Float64Array(5);
+const powMr = new Float64Array(5);
+
+/**
+ * The five weights at two temperatures T and U for one molar ratio, into aT
+ * and aU: wsggWeight's numbers bit for bit (the same products summed in the
+ * same order), the ratio's polynomials worked once for both.
+ */
+function wsggWeights(T, U, Mr, aT, aU) {
+  const W = WSGG;
+  const t = T / 1200, u = U / 1200;
+  for (let m = 0; m <= 4; m += 1) {
+    powT[m] = t ** m;
+    powU[m] = u ** m;
+  }
+  const end = Mr < 0.01 ? W.b1 : Mr > 4 ? W.b2 : null;
+  if (!end) for (let n = 0; n <= 4; n += 1) powMr[n] = Mr ** n;
+  let sumT = 0, sumU = 0;
+  for (let j = 0; j < 4; j += 1) {
+    let a = 0, b = 0;
+    for (let m = 0; m <= 4; m += 1) {
+      let s;
+      if (end) s = end[j * 5 + m];
+      else {
+        s = 0;
+        for (let n = 0; n <= 4; n += 1) s += W.c[(j * 5 + m) * 5 + n] * powMr[n];
+      }
+      a += s * powT[m];
+      b += s * powU[m];
+    }
+    aT[j] = a;
+    aU[j] = b;
+    sumT += a;
+    sumU += b;
+  }
+  aT[4] = 1 - sumT;
+  aU[4] = 1 - sumU;
+}
+
+/** A cell's mole fractions of CO2 and H2O into out[0] and out[1], as the equation of state takes them (gasDensity: n_k = Y_k / M_k, nitrogen the rest). */
+function absorbingFractions(Y, o, out) {
+  let inv = 0;
+  let rest = 1;
+  for (let s = 0; s < NS; s += 1) {
+    const y = Y[o + s];
+    inv += y / MOLAR[s];
+    rest -= y;
+  }
+  inv += Math.max(0, rest) / MOLAR_N2;
+  out[0] = Y[o + SPECIES.CO2] / MOLAR[SPECIES.CO2] / inv;
+  out[1] = Y[o + SPECIES.H2O] / MOLAR[SPECIES.H2O] / inv;
+  return out;
+}
+
+const fractions = new Float64Array(2);
+
+/**
+ * Item 8's first pass (calibration plan 13.19, point 1), at the stage's start:
+ * each open cell's molar ratio Mr = X_H2O / (X_CO2 + TWENTY_EPSILON) into the
+ * work array bandMr, and its four gray gases' absorption coefficients, m^-1
+ * without the soot, k_j(Mr) p_a, into bandKappa (four a cell), which it
+ * returns. p_a = p (X_H2O + X_CO2) / P_STP, the absorbing gases' pressure in
+ * atmospheres at P_AMBIENT, the one pressure the equation of state takes
+ * (FDS takes its zone's). With neither gas both are 0, as KAPPA_WSGG has it.
+ */
+function gasBands(sim) {
+  const { N, kind, Y } = sim;
+  const W = WSGG;
+  const mr = workArray(sim, "bandMr", N, Float64Array);
+  const kappa = workArray(sim, "bandKappa", 4 * N, Float64Array);
+  for (let c = 0; c < N; c += 1) {
+    if (kind[c] === SOLID) continue;
+    absorbingFractions(Y, c * NS, fractions);
+    const xc = fractions[0], xw = fractions[1];
+    const ratio = xw / (xc + TWENTY_EPSILON);
+    mr[c] = ratio;
+    const k = 4 * c;
+    if (xw <= TWENTY_EPSILON && xc <= TWENTY_EPSILON) {
+      kappa[k] = kappa[k + 1] = kappa[k + 2] = kappa[k + 3] = 0;
+      continue;
+    }
+    const pa = (P_AMBIENT * (xw + xc)) / P_STP;
+    if (ratio < 0.01 || ratio > 4) {
+      const end = ratio < 0.01 ? W.kp1 : W.kp2;
+      for (let j = 0; j < 4; j += 1) kappa[k + j] = end[j] * pa;
+    } else {
+      for (let n = 0; n <= 4; n += 1) powMr[n] = ratio ** n;
+      for (let j = 0; j < 4; j += 1) {
+        let s = 0;
+        for (let n = 0; n <= 4; n += 1) s += W.d[j * 5 + n] * powMr[n];
+        kappa[k + j] = s * pa;
+      }
+    }
+  }
+  return kappa;
+}
+
+/**
+ * Item 8's tallies (calibration plan 13.19, points 5 and 8 to 10, and the
+ * coordinator's decision 7), J unless a count; a solver has them only with
+ * gasRadiation on:
+ *   radiatedOut       what rays carry out through the grid's sides, the burner's included
+ *   radFloor          what gas cells no more than gasEmitRise above ambient would have emitted
+ *   flameSilenced     what cells a burner with a radiant fraction burnt in would have emitted
+ *   radNegative       the gas's bands that came out negative and were not emitted
+ *   radCapped         what the cap of half a gas cell's heat above ambient held back
+ *   radShareNegative  what a surface's or a burner's negative band shares would have carried (set to 0, the rest scaled)
+ *   surfaceFloor      what surfaces between gasEmitRise above ambient and emitAbove would have emitted
+ *   radEmitters, radRays, radCrossings   gas cells that cast rays, rays cast, cells the rays crossed (counts)
+ */
+export const BAND_STATS = Object.freeze({ radiatedOut: 0, radFloor: 0, flameSilenced: 0, radNegative: 0, radCapped: 0, radShareNegative: 0, surfaceFloor: 0, radEmitters: 0, radRays: 0, radCrossings: 0 });
+
+const bandA = new Float64Array(5);
+const bandB = new Float64Array(5);
+const bandE = new Float64Array(5);
+const bandRay = new Float64Array(5);
+
+/**
+ * A surface's band shares at its face's temperature T over ambient Ta, with
+ * the molar ratio of the gas across the face (calibration plan 13.19, point
+ * 8): w_j = [a_j(T, Mr) T^4 - a_j(Ta, Mr) Ta^4] / (T^4 - Ta^4), which sum to 1,
+ * as FDS weights a wall's emission by a_j at its temperature and its
+ * neighbour's ratio. A negative share is set to 0 and the rest scaled to keep
+ * the sum; returns the negative shares' total.
+ */
+function surfaceShares(T, Ta, Mr, out) {
+  wsggWeights(T, Ta, Mr, bandA, bandB);
+  const T4 = T ** 4, Ta4 = Ta ** 4, d = T4 - Ta4;
+  let sum = 0, negative = 0;
+  for (let b = 0; b < 5; b += 1) {
+    const v = (bandA[b] * T4 - bandB[b] * Ta4) / d;
+    if (v > 0) {
+      out[b] = v;
+      sum += v;
+    } else {
+      out[b] = 0;
+      negative -= v;
+    }
+  }
+  if (negative > 0) for (let b = 0; b < 5; b += 1) out[b] /= sum;
+  return negative;
+}
+
+/**
+ * What wall w's faces between `floor` and emitAbove would emit (J, by
+ * wallEmit's rule, nothing taken: item 8's stats.surfaceFloor), and each
+ * face's temperature as wallEmit reads it, into faceT. Called before wallEmit
+ * takes its heat.
+ */
+function wallFloor(sim, w, c, dt, floor, faceT) {
+  const { P, grid: g } = sim;
+  const W = sim.wall, n = W.n;
+  const o = w * n;
+  const A = g.h * g.h, side = wallSide(sim, w);
+  const axis = W.meta[w] & 3, s = W.meta[w] >> 2;
+  const total = W.heat[s] * A;
+  const Ta = P.ambient, Ta4 = Ta ** 4;
+  const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+  let all = 0;
+  for (let d = 0; d < 6; d += 1) {
+    const end = d >> 1 === axis;
+    const q = d & 1 ? 0 : n - 1;
+    const Tf = end ? W.T[o + q] : sim.Ts[c];
+    faceT[d] = Tf;
+    if (!(Tf > floor) || Tf > P.emitAbove) continue;
+    const dir = DIRS[d];
+    const ii = i + dir[0], jj = j + dir[1], kk = k + dir[2];
+    if (!(ii < 0 || jj < 0 || kk < 0 || ii >= g.nx || jj >= g.ny || kk >= g.nz || sim.kind[at(g, ii, jj, kk)] === GAS)) continue;
+    const cap = end ? W.C[s * n + q] * A : total;
+    const e = Math.min(sim.eps[c] * SIGMA * (Tf ** 4 - Ta4) * (end ? A : side) * dt, 0.5 * cap * (Tf - Ta));
+    if (e > 0) all += e;
+  }
+  return all;
+}
+
+/** The molar ratio of the gas across face d of cell (i, j, k), 0 beyond the grid's side (item 8, point 8). */
+function faceRatio(sim, mr, i, j, k, d) {
+  const g = sim.grid;
+  const ii = i + DIRS[d][0], jj = j + DIRS[d][1], kk = k + DIRS[d][2];
+  if (ii < 0 || jj < 0 || kk < 0 || ii >= g.nx || jj >= g.ny || kk >= g.nz) return 0;
+  return mr[at(g, ii, jj, kk)];
+}
+
+/** Adds item 8's deposits (joules: dep.T, dep.Ts and the walls' ends) to the cells, by each one's heat capacity. */
+function applyBands(sim, dep) {
+  for (let c = 0; c < sim.N; c += 1) {
+    if (dep.T[c]) sim.T[c] += dep.T[c] / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
+    if (dep.Ts[c]) sim.Ts[c] += dep.Ts[c] / Math.max(solidCapacity(sim, c), 1e-6);
+  }
+  const W = sim.wall;
+  if (W) {
+    for (let q = 0; q < W.cells.length; q += 1) {
+      if (dep.lo[q]) wallEnd(sim, q, W.cells[q], 0, dep.lo[q] / Math.max(solidCapacity(sim, W.cells[q]), 1e-6));
+      if (dep.hi[q]) wallEnd(sim, q, W.cells[q], 1, dep.hi[q] / Math.max(solidCapacity(sim, W.cells[q]), 1e-6));
+    }
+  }
+}
+
+/**
+ * The radiation stage with the gas's bands (gasRadiation on; calibration plan
+ * 13.19, item 8): radiation's, with five energies on every ray, WSGG's four
+ * gray gases and its window, each with the soot's coefficient added
+ * (sootAbsorption Y_soot, unchanged), as FDS adds its soot to every band.
+ *   - A gas cell emits in band j, over the step, E_j = 4 kappa_j sigma
+ *     [a_j(T, Mr) T^4 - a_j(Ta, Mr) Ta^4] V dt: FDS's band source less what
+ *     the same gas would emit at ambient temperature, so a domain at ambient
+ *     emits nothing whatever its gas. A band that comes out negative emits
+ *     nothing (stats.radNegative); a cell gives at most half its heat above
+ *     ambient, its bands scaled alike (stats.radCapped); it emits only once
+ *     gasEmitRise above ambient, and what the cells below that would have
+ *     emitted is counted, with no rays (stats.radFloor). With no CO2 and no
+ *     H2O the bands share the soot's coefficient and their weights sum to 1:
+ *     the soot's own terms.
+ *   - Its rays start at points drawn uniformly in it (three more draws from
+ *     its stream, x, y and z, after the two for the direction), and its own
+ *     gas absorbs them like any other cell's (marchBands). From its centre and
+ *     skipping it, a band with kappa h of 2 to 4 (CO2 and H2O's strongest)
+ *     put several times the wall flux of a deep layer out (the plan's hand
+ *     calculation).
+ *   - A surface emits as before, above emitAbove, from its centre, shared
+ *     among the bands by surfaceShares at the temperature of the face its ray
+ *     leaves by and the molar ratio of the gas across it (a porous cell's own;
+ *     0 beyond the grid). What surfaces between gasEmitRise above ambient and
+ *     emitAbove would emit is counted, with no rays (stats.surfaceFloor): a
+ *     wall in that range takes the gas's radiation and returns none.
+ *   - A cell a burner with a radiant fraction burnt in this step neither
+ *     emits nor absorbs (burnerBands; stats.flameSilenced).
+ * The deposits are joules, added once every cell has emitted. A check reads
+ * them in sim.work before they are added (bandGas, bandSolid, bandWallLo,
+ * bandWallHi), with the step's emission by band (bandEmit: the gas's five,
+ * then the surfaces') and by gas cell (bandCellEmit).
+ */
+function radiationBands(sim, dt) {
+  const { P, grid: g } = sim;
+  const h = g.h;
+  const A = h * h;
+  const Ta = P.ambient;
+  const Ta4 = Ta ** 4;
+  const floor = Ta + P.gasEmitRise;
+  const st = sim.stats;
+  const W = sim.wall;
+  const kappa = gasBands(sim);
+  const mr = sim.work.bandMr;
+  const dep = {
+    T: workArray(sim, "bandGas", sim.N, Float64Array).fill(0),
+    Ts: workArray(sim, "bandSolid", sim.N, Float64Array).fill(0),
+    lo: W ? workArray(sim, "bandWallLo", W.cells.length, Float64Array).fill(0) : null,
+    hi: W ? workArray(sim, "bandWallHi", W.cells.length, Float64Array).fill(0) : null,
+  };
+  const emit = workArray(sim, "bandEmit", 10, Float64Array).fill(0);
+  const cellEmit = workArray(sim, "bandCellEmit", sim.N, Float64Array).fill(0);
+  // The cells a burner burnt in this step (burnerBands), if any.
+  const flame = sim.work.bandFlame || null, mark = sim.steps + 1;
+  const dir = [0, 0, 0];
+  const faceE = [0, 0, 0, 0, 0, 0], faceT = [0, 0, 0, 0, 0, 0];
+  const band = bandE, ray = bandRay;
+  let stream = 0;
+  const draw = () => {
+    stream = pcgHash(stream);
+    return (stream >>> 8) / 16777216;
+  };
+  for (let c = 0; c < sim.N; c += 1) {
+    const kc = sim.kind[c];
+    if (kc === GAS) {
+      const T = sim.T[c];
+      if (!(T > Ta)) continue;
+      const o = c * NS, q = 4 * c;
+      const ks = P.sootAbsorption * sim.Y[o + SPECIES.SOOT];
+      if (!(ks > 0) && !(kappa[q] + kappa[q + 1] + kappa[q + 2] + kappa[q + 3] > 0)) continue;
+      const Cg = sim.rho[c] * mixtureCp(sim.Y, o) * sim.V;
+      wsggWeights(T, Ta, mr[c], bandA, bandB);
+      const T4 = T ** 4;
+      let E = 0, negative = 0;
+      for (let b = 0; b < 5; b += 1) {
+        const e = 4 * ((b < 4 ? kappa[q + b] : 0) + ks) * SIGMA * (bandA[b] * T4 - bandB[b] * Ta4) * sim.V * dt;
+        if (e > 0) {
+          band[b] = e;
+          E += e;
+        } else {
+          band[b] = 0;
+          negative -= e;
+        }
+      }
+      // Never more than half the heat above ambient in one step, every band scaled alike.
+      const cap = 0.5 * Cg * (T - Ta);
+      let capped = 0;
+      if (E > cap) {
+        const s = cap / E;
+        capped = E;
+        E = 0;
+        for (let b = 0; b < 5; b += 1) {
+          band[b] *= s;
+          E += band[b];
+        }
+        capped -= E;
+      }
+      if (flame !== null && flame[c] === mark) {
+        // A burner's flame: its radiant part is the burner's own (burnerCast).
+        if (T > floor) st.flameSilenced += E;
+        continue;
+      }
+      if (!(T > floor)) {
+        st.radFloor += E;
+        continue;
+      }
+      st.radNegative += negative;
+      st.radCapped += capped;
+      if (!(E > 0)) continue;
+      sim.T[c] -= E / Cg;
+      st.radiated += E;
+      st.radEmitters += 1;
+      cellEmit[c] = E;
+      for (let b = 0; b < 5; b += 1) emit[b] += band[b];
+      const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+      // The cell's own stream of the step (salt 2), as radiation draws it.
+      stream = cellStream(c, sim.steps, 2, P.seed);
+      for (let r = 0; r < P.rays; r += 1) {
+        const zc = 2 * draw() - 1;
+        const phi = 2 * Math.PI * draw();
+        const s = Math.sqrt(1 - zc * zc);
+        dir[0] = s * Math.cos(phi);
+        dir[1] = zc;
+        dir[2] = s * Math.sin(phi);
+        const x = i + draw(), y = j + draw(), z = k + draw();
+        for (let b = 0; b < 5; b += 1) ray[b] = band[b] / P.rays;
+        marchBands(sim, x, y, z, dir, ray, c, false, dep, kappa, flame, mark);
+      }
+      continue;
+    }
+    // A surface: as radiation's, with its bands.
+    let emitted = 0, Tsurf = 0;
+    const w = W ? W.index[c] : -1;
+    if (w >= 0) {
+      st.surfaceFloor += wallFloor(sim, w, c, dt, floor, faceT);
+      emitted = wallEmit(sim, w, c, dt, faceE);
+      if (!(emitted > 0)) continue;
+    } else {
+      const Ts = sim.Ts[c];
+      const hot = Ts > P.emitAbove;
+      if (!hot && !(Ts > floor)) continue;
+      // Eq. 16 over the cell's faces open to gas.
+      const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+      let open = 0;
+      for (const [a, b, d] of DIRS) {
+        const ii = i + a, jj = j + b, kk = k + d;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= g.nx || jj >= g.ny || kk >= g.nz || sim.kind[at(g, ii, jj, kk)] === GAS) open += 1;
+      }
+      if (!open) continue;
+      const surface = kc === POROUS ? Math.max(sim.area[c], A) : A * open;
+      emitted = sim.eps[c] * SIGMA * (Ts ** 4 - Ta4) * surface * dt;
+      // Never emit more than half the heat above ambient in one step.
+      emitted = Math.min(emitted, 0.5 * solidCapacity(sim, c) * (Ts - P.ambient));
+      if (!hot) {
+        if (emitted > 0) st.surfaceFloor += emitted;
+        continue;
+      }
+      if (emitted <= 0) continue;
+      sim.Ts[c] -= emitted / solidCapacity(sim, c);
+      Tsurf = Ts;
+    }
+    st.radiated += emitted;
+    const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+    const share = emitted / P.rays;
+    const faces = openFaces(sim, i, j, k);
+    stream = cellStream(c, sim.steps, 2, P.seed);
+    for (let r = 0; r < P.rays; r += 1) {
+      const zc = 2 * draw() - 1;
+      const phi = 2 * Math.PI * draw();
+      const s = Math.sqrt(1 - zc * zc);
+      dir[0] = s * Math.cos(phi);
+      dir[1] = zc;
+      dir[2] = s * Math.sin(phi);
+      let f = 0;
+      if (w >= 0) {
+        let u = draw() * emitted;
+        for (const d of faces) {
+          if (!(faceE[d] > 0)) continue;
+          f = d;
+          u -= faceE[d];
+          if (u < 0) break;
+        }
+      } else f = faces[Math.min(Math.floor(draw() * faces.length), faces.length - 1)];
+      const n = DIRS[f];
+      for (let d = 0; d < 3; d += 1) dir[d] += n[d];
+      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+      for (let d = 0; d < 3; d += 1) dir[d] /= len;
+      const negative = surfaceShares(w >= 0 ? faceT[f] : Tsurf, Ta, kc === POROUS ? mr[c] : faceRatio(sim, mr, i, j, k, f), ray);
+      if (negative > 0) st.radShareNegative += negative * share;
+      for (let b = 0; b < 5; b += 1) {
+        ray[b] *= share;
+        emit[5 + b] += ray[b];
+      }
+      marchBands(sim, i + 0.5, j + 0.5, k + 0.5, dir, ray, c, true, dep, kappa, flame, mark);
+    }
+  }
+  applyBands(sim, dep);
+}
+
+/**
+ * March one ray of five band energies e (changed in place) cell by cell
+ * (Amanatides-Woo) from (x, y, z), in cell units (item 8, point 7). In every
+ * gas cell it crosses for a length l, its own included, band j loses
+ * e_j (1 - exp(-kappa_j l)), kappa_j that cell's gray gas's coefficient
+ * (bandKappa) plus its soot's, and the cell takes the sum; a cell a burner
+ * burnt in this step (flame[c] === mark) is transparent. The first solid or
+ * porous cell it meets (but the one that cast it, fromSolid) takes what is
+ * left, a one-dimensional wall reached along its normal on the end it
+ * crossed. It runs until then, or until it leaves the grid (what it carries
+ * out counts in stats.radiatedOut), with no reach limit: cut at rayReach, the
+ * window would heat gas that cannot absorb it. Below 1e-9 of what it set out
+ * with, the last cell that absorbed takes the rest. Deposits are joules, into
+ * dep.
+ */
+function marchBands(sim, x, y, z, dir, e, from, fromSolid, dep, kappa, flame, mark) {
+  const { P, grid: g } = sim;
+  const { nx, ny, nz, h } = g;
+  const st = sim.stats;
+  const soot = P.sootAbsorption;
+  let i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  const dx = dir[0], dy = dir[1], dz = dir[2];
+  const si = dx > 0 ? 1 : -1, sj = dy > 0 ? 1 : -1, sk = dz > 0 ? 1 : -1;
+  const di = dx !== 0 ? Math.abs(1 / dx) : Infinity, dj = dy !== 0 ? Math.abs(1 / dy) : Infinity, dk = dz !== 0 ? Math.abs(1 / dz) : Infinity;
+  let ti = dx !== 0 ? (dx > 0 ? i + 1 - x : x - i) / Math.abs(dx) : Infinity;
+  let tj = dy !== 0 ? (dy > 0 ? j + 1 - y : y - j) / Math.abs(dy) : Infinity;
+  let tk = dz !== 0 ? (dz > 0 ? k + 1 - z : z - k) / Math.abs(dz) : Infinity;
+  let left = e[0] + e[1] + e[2] + e[3] + e[4];
+  if (!(left > 0)) return;
+  const stop = 1e-9 * left;
+  let t = 0, last = -1, crossed = 0;
+  st.radRays += 1;
+  for (let n = 0; n < nx + ny + nz && left >= stop; n += 1) {
+    const a = ti < tj ? (ti < tk ? 0 : 2) : tj < tk ? 1 : 2;
+    const tNext = a === 0 ? ti : a === 1 ? tj : tk;
+    const length = (tNext - t) * h;
+    t = tNext;
+    const c = i + nx * (j + ny * k);
+    crossed += 1;
+    if (sim.kind[c] === GAS && !(flame !== null && flame[c] === mark)) {
+      const ks = soot * sim.Y[c * NS + SPECIES.SOOT];
+      const q = 4 * c;
+      let taken = 0;
+      for (let b = 0; b < 5; b += 1) {
+        const tau = ((b < 4 ? kappa[q + b] : 0) + ks) * length;
+        if (tau > 0) {
+          const part = e[b] * (1 - Math.exp(-tau));
+          e[b] -= part;
+          taken += part;
+        }
+      }
+      if (taken > 0) {
+        dep.T[c] += taken;
+        last = c;
+        left = e[0] + e[1] + e[2] + e[3] + e[4];
+      }
+    }
+    if (a === 0) {
+      ti += di;
+      i += si;
+    } else if (a === 1) {
+      tj += dj;
+      j += sj;
+    } else {
+      tk += dk;
+      k += sk;
+    }
+    if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) {
+      st.radiatedOut += left;
+      st.radCrossings += crossed;
+      return;
+    }
+    const next = i + nx * (j + ny * k);
+    if (sim.kind[next] !== GAS && !(fromSolid && next === from)) {
+      const w = sim.wall ? sim.wall.index[next] : -1;
+      if (w >= 0 && a === (sim.wall.meta[w] & 3)) {
+        // A one-dimensional wall reached along its normal takes the ray on the
+        // face it crossed: its low end when the ray runs up the axis.
+        if (a === 0 ? si > 0 : a === 1 ? sj > 0 : sk > 0) dep.lo[w] += left;
+        else dep.hi[w] += left;
+      } else dep.Ts[next] += left;
+      st.radCrossings += crossed;
+      return;
+    }
+  }
+  st.radCrossings += crossed;
+  // Below the cut-off: the last cell that absorbed takes the rest, so no energy is lost.
+  if (left > 0) {
+    if (last >= 0) dep.T[last] += left;
+    else if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) {
+      const c = i + nx * (j + ny * k);
+      if (sim.kind[c] === GAS) dep.T[c] += left;
+      else dep.Ts[c] += left;
+    }
   }
 }
 
@@ -3321,7 +3947,93 @@ function burnInCell(sim, b, c, fuel) {
   const excess = mass * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
   addProducts(sim, c, b.stoich, burnt);
   sim.T[c] = Ta + (excess + (1 - b.radiantFraction) * burnt * b.stoich.heat) / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+  if (b.bands) burntBands(sim, b, c, burnt);
   return burnt;
+}
+
+/**
+ * Item 8 for a burner with a radiant fraction (calibration plan 13.19, point
+ * 9), at the start of its step. FDS puts all of a reaction's heat into its
+ * gas and corrects the flaming cells' emission so that their net emission is
+ * the radiant fraction of their heat. Here the burner casts that fraction
+ * itself, so the cells it burns in this step neither emit nor absorb in the
+ * step's radiation (marked in sim.work.bandFlame with the step's number plus
+ * 1, burntBands), which also ends the double count of a sooty fuel's flame
+ * cells; and its rays carry their bands by the heat-weighted mean of a_j(T,
+ * Mr) over those cells, each taken after its burning, as FDS shares its
+ * source among its bands by each flaming cell's a_j. Clears the step's
+ * deposits and bands that a check reads (burnerCast).
+ */
+function burnerBands(sim, b) {
+  b.bands ||= { sum: new Float64Array(5), weight: 0 };
+  b.bands.sum.fill(0);
+  b.bands.weight = 0;
+  workArray(sim, "bandFlame", sim.N, Int32Array);
+  workArray(sim, "burnerEmit", 5, Float64Array).fill(0);
+  workArray(sim, "burnerGas", sim.N, Float64Array).fill(0);
+  workArray(sim, "burnerSolid", sim.N, Float64Array).fill(0);
+  if (sim.wall) {
+    workArray(sim, "burnerWallLo", sim.wall.cells.length, Float64Array).fill(0);
+    workArray(sim, "burnerWallHi", sim.wall.cells.length, Float64Array).fill(0);
+  }
+}
+
+/** A burner burnt `burnt` kg in cell c (item 8): it marks the cell, and adds the cell's weights after its burning, by the fuel burnt. */
+function burntBands(sim, b, c, burnt) {
+  sim.work.bandFlame[c] = sim.steps + 1;
+  absorbingFractions(sim.Y, c * NS, fractions);
+  const T = sim.T[c];
+  wsggWeights(T, T, fractions[1] / (fractions[0] + TWENTY_EPSILON), bandA, bandB);
+  for (let j = 0; j < 5; j += 1) b.bands.sum[j] += burnt * bandA[j];
+  b.bands.weight += burnt;
+}
+
+/**
+ * The burner's radiant part along its rays with item 8 on: five bands, shared
+ * by burntBands' mean weights (a negative share set to 0 and the rest
+ * scaled, stats.radShareNegative), each ray from the axis cell's centre
+ * through marchBands, the cells it burnt in transparent. Its deposits
+ * (joules) are added once all its rays have run. A check reads them in
+ * sim.work (burnerGas, burnerSolid, burnerWallLo, burnerWallHi) with the
+ * bands cast (burnerEmit).
+ */
+function burnerCast(sim, b, radiant, cos, sin) {
+  const st = sim.stats;
+  const rays = b.dirs.length / 3;
+  const share = bandE;
+  let sum = 0, negative = 0;
+  for (let j = 0; j < 5; j += 1) {
+    const v = b.bands.sum[j] / b.bands.weight;
+    if (v > 0) {
+      share[j] = v;
+      sum += v;
+    } else {
+      share[j] = 0;
+      negative -= v;
+    }
+  }
+  if (negative > 0) {
+    for (let j = 0; j < 5; j += 1) share[j] /= sum;
+    st.radShareNegative += negative * radiant;
+  }
+  const kappa = gasBands(sim);
+  const W = sim.wall;
+  const dep = { T: sim.work.burnerGas, Ts: sim.work.burnerSolid, lo: W ? sim.work.burnerWallLo : null, hi: W ? sim.work.burnerWallHi : null };
+  const emit = sim.work.burnerEmit;
+  const flame = sim.work.bandFlame, mark = sim.steps + 1;
+  const each = radiant / rays;
+  for (let r = 0; r < rays; r += 1) {
+    const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+    b.dir[0] = cos * x - sin * z;
+    b.dir[1] = b.dirs[r * 3 + 1];
+    b.dir[2] = sin * x + cos * z;
+    for (let j = 0; j < 5; j += 1) {
+      bandRay[j] = each * share[j];
+      emit[j] += bandRay[j];
+    }
+    marchBands(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, bandRay, b.axis, false, dep, kappa, flame, mark);
+  }
+  applyBands(sim, dep);
 }
 
 /**
@@ -3338,6 +4050,8 @@ function burnInCell(sim, b, c, fuel) {
  */
 export function burnerStep(sim, dt) {
   const b = sim.burner;
+  // Item 8: its flame cells silenced and its rays in bands (burnerBands).
+  if (sim.P.gasRadiation > 0 && b.radiantFraction > 0) burnerBands(sim, b);
   const E = burnerHeat(b, sim.time, sim.time + dt) + b.pending;
   b.flameCells = 0;
   if (!(E > 0)) return;
@@ -3366,14 +4080,17 @@ export function burnerStep(sim, dt) {
     // so the radiant heat spreads over the surfaces without random numbers.
     b.turn += Math.PI * (3 - Math.sqrt(5));
     const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
-    for (let r = 0; r < rays; r += 1) {
-      const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
-      b.dir[0] = cos * x - sin * z;
-      b.dir[1] = b.dirs[r * 3 + 1];
-      b.dir[2] = sin * x + cos * z;
-      march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+    if (b.bands) burnerCast(sim, b, radiant, cos, sin);
+    else {
+      for (let r = 0; r < rays; r += 1) {
+        const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+        b.dir[0] = cos * x - sin * z;
+        b.dir[1] = b.dirs[r * 3 + 1];
+        b.dir[2] = sin * x + cos * z;
+        march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+      }
     }
-  }
+  } else if (b.bands && radiant > 0) sim.stats.radiatedOut += radiant; // no rays: it leaves the domain
   b.released += burnt;
   b.convective += convective;
   b.radiant += radiant;
