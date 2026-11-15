@@ -199,6 +199,12 @@ export const PARAMS = [
   // whose emitting faces are all at or below emitAbove (surfaceWarmRays; else
   // `rays`).
   ["surfaceFloor", "f32"], ["surfaceWarmRays", "u32"],
+  // Gas a source adds pushes out the gas it displaces (flamescapes.js
+  // sourceExpansion, plan 16.19 item 16): 1 only with the item and the
+  // expansion on. The step then clears the D field before the burner, each
+  // changeGas adds its ln(1 + dn/n) to its cell's D, and expandBefore adds
+  // the heat's term to what is there.
+  ["sourceExpansion", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -843,6 +849,20 @@ fn changeGas(c: u32, d0: array<f32, 6>) {
   }
   total += max(0.0, n2);
   if (!(total > 0.0)) { return; }
+  // Item 16 (the CPU's moleChange, plan 16.19 points 2, 3 and 9): before the
+  // writes, the cell's moles and those the change adds (d clamped as above),
+  // and ln(1 + dn/n) into its own D, which the step cleared and expandEnd
+  // reads. One thread owns the cell, so no atomic is needed.
+  if (U.sourceExpansion != 0u) {
+    var n = max(0.0, n2) / 0.028;
+    var dn = 0.0;
+    for (var q = 0u; q < NS; q++) {
+      let m = Y[o + q] * mass;
+      n += m / molar(q);
+      dn += select(d[q], -m, m + d[q] < 0.0) / molar(q);
+    }
+    if (dn != 0.0 && n > 0.0 && dn > -n) { cf[ix(fD, c)] += lnOnePlus(dn / n); }
+  }
   for (var q = 0u; q < NS; q++) { Y[o + q] = s[q] / total; }
   cf[ix(fRho, c)] = total / U.V;
   // A pressure zone's gas gains or loses only what its cells' species do (the CPU's per-zone source).
@@ -1659,6 +1679,8 @@ ${perCell("transportEnd", `
  */
 ${perCell("expandBefore", `
   if (kindOf(c) == SOLID) { cf[ix(fD, c)] = 0.0; return; }
+  // Item 16 (plan 16.19 point 9): the burner's source moles are in D already, so it gains the heat's term.
+  if (U.sourceExpansion != 0u) { cf[ix(fD, c)] += log(cf[ix(fT, c)] / snap[U.expandAt + c]); return; }
   cf[ix(fD, c)] = log(cf[ix(fT, c)] / snap[U.expandAt + c]);`)}
 ${perCell("expandEnd", `
   if (kindOf(c) == SOLID) { return; }

@@ -69,6 +69,15 @@
  *     lumped solid or a one-dimensional wall emits from 10 K above ambient,
  *     not from 500 K (surfaceFloorOf), and what it omits below that floor,
  *     what the cap holds back and the stage's float32 round-off are counted.
+ *   - With sourceExpansion (plan 16.19 item 16, read with the coordinator's
+ *     decisions 16.20; off by default), the gas a source adds pushes out the
+ *     gas it displaces: every change a source makes to a gas cell's moles
+ *     (changeGas: the burner, the contents, gas-phase combustion, the spray,
+ *     soot deposition) adds ln(1 + dn/n) to the cell's expansion
+ *     (moleChange, expansionEnd), as heat adds ln(T1/T0), FDS's mass-source
+ *     term in its divergence. Before, the gas law's reset of the density
+ *     deleted the moles a source added in an open region, with their heat,
+ *     and filled what a sink took from nowhere.
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
@@ -191,6 +200,17 @@ export const DEFAULTS = Object.freeze({
   // place. 0 restores the paper's transport.
   conservative: 1,
   expansion: 1,
+  // Gas a source adds pushes out the gas it displaces (calibration plan
+  // 16.19, item 16, with the coordinator's decisions 16.20; changeGas,
+  // moleChange, expansionEnd): with `expansion`, each change a source makes
+  // to a gas cell's moles (the burner, the contents, gas-phase combustion,
+  // the spray, soot deposition) adds ln(1 + dn/n) to the cell's expansion,
+  // as heat adds ln(T1/T0), so the flow carries out the volume the moles take
+  // at constant pressure (FDS's mass-source term). 0 asks no volume of them,
+  // as before: in an open region the gas law's reset of the density then
+  // deleted the gas a source added, with its heat, and filled what a sink
+  // took from nowhere. Off until its checks pass and the user agrees.
+  sourceExpansion: 0,
   // A pressure for each sealed region (calibration plan 13.8, item 5;
   // pressureZones), as FDS's pressure zones: a region no open side reaches
   // keeps its gas's mass, and its pressure follows that mass and its heat.
@@ -475,6 +495,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     p: new Float32Array(N),
     // Soot each open cell has lost to the solid surfaces beside it (kg, deposition), when deposition is on.
     sootDeposit: P.sootDeposition > 0 ? new Float32Array(N) : null,
+    // Item 16 (plan 16.19 point 8): each cell's ln of the volume ratio its sources' moles asked this step (changeGas),
+    // which expansionEnd puts into the expansion; only with sourceExpansion and expansion, null otherwise.
+    sourceExpand: P.sourceExpansion > 0 && P.expansion > 0 ? new Float64Array(N) : null,
     flame: new Float32Array(N), // hottest flame-front or ember temperature in a cell this step
     burning: new Uint8Array(N), // combustion took place in the cell this step
     ignitedAt: new Float32Array(N).fill(Infinity),
@@ -508,7 +531,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}) },
+    // With sourceExpansion and expansion (plan 16.19 point 7): the moles the sources' changes added (mol), and the volume
+    // their moles asked the flow to carry out of open regions (m^3).
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0 } : {}) },
   };
 }
 
@@ -1827,6 +1852,13 @@ function chemistry(sim, dt) {
 }
 
 /**
+ * The chemistry stage alone, for the checks (tools/source-expansion-check.mjs,
+ * calibration plan 16.19 point 8; item 15, plan 16.16 point 9, exports the
+ * same for its own); no run calls it.
+ */
+export const chemistryStage = chemistry;
+
+/**
  * The sprinklers' spray (suppression.js; sprinkler-physics-2026-11-07.md
  * 7.2): down each column under an open head, a share of the water left
  * evaporates in each cell, 1 - exp(-eta (T - T_boil) h), at most what cools
@@ -2001,12 +2033,49 @@ export function cellSpeed(sim, c) {
 const scratch = new Float64Array(NS);
 
 /**
+ * Item 16 (calibration plan 16.19 point 2): the moles of a gas cell of `mass`
+ * kg and mass fractions Y (NS from `offset`, nitrogen the rest), n = sum_q
+ * m_q / M_q + max(0, m_N2) / M_N2 with m_q = Y_q mass, and the moles a
+ * change `delta` (kg of each species) adds, dn = sum_q d_q / M_q, with
+ * d_q = delta_q, or -m_q where m_q + delta_q < 0 (changeGas's clamp).
+ * Nitrogen does not change; dn is summed from the changes, so it keeps its
+ * precision where dn << n. Writes { n, dn } into `out` and returns it. A
+ * pure function, which changeGas calls and the checks test.
+ */
+export function moleChange(mass, Y, offset, delta, out = { n: 0, dn: 0 }) {
+  let n2 = mass, n = 0, dn = 0;
+  for (let q = 0; q < NS; q += 1) {
+    const m = Y[offset + q] * mass;
+    n2 -= m;
+    n += m / MOLAR[q];
+    dn += (m + delta[q] < 0 ? -m : delta[q]) / MOLAR[q];
+  }
+  out.n = n + Math.max(0, n2) / MOLAR_N2;
+  out.dn = dn;
+  return out;
+}
+
+const moles = { n: 0, dn: 0 };
+
+/**
  * Change a gas cell's species masses by `delta` (kg each), nitrogen kept,
- * and renormalise: Y_k = m_k / sum m, rho = sum m / V.
+ * and renormalise: Y_k = m_k / sum m, rho = sum m / V. With sourceExpansion
+ * (item 16, plan 16.19 points 2 and 3), before its writes, the change's
+ * volume ratio at constant pressure and temperature, ln(1 + dn/n)
+ * (moleChange), is added to the cell's sourceExpand for expansionEnd.
  */
 export function changeGas(sim, c, delta) {
   const o = c * NS;
   const mass = sim.rho[c] * sim.V;
+  const A = sim.sourceExpand;
+  if (A) {
+    moleChange(mass, sim.Y, o, delta, moles);
+    // A change that empties the cell (n + dn = 0) is not made below and asks nothing.
+    if (moles.dn !== 0 && moles.n > 0 && moles.dn > -moles.n) {
+      A[c] += Math.log1p(moles.dn / moles.n);
+      sim.stats.sourceMoles += moles.dn;
+    }
+  }
   let n2 = mass;
   let total = 0;
   for (let q = 0; q < NS; q += 1) {
@@ -2634,7 +2703,9 @@ function expansionEnd(sim, dt) {
   if (!(sim.P.expansion > 0)) return;
   const { nx, ny, nz } = sim.grid;
   const D = sim.work.expand, T1 = sim.work.expandT1;
-  for (let c = 0; c < sim.N; c += 1) {
+  // Item 16 (plan 16.19 point 4): with sourceExpansion, the same, each cell's source moles added (sourceExpansionEnd).
+  if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
+  else for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
     if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
@@ -2644,6 +2715,45 @@ function expansionEnd(sim, dt) {
   const L = sim.ventLeaks, leak = sim.work.leakDiv;
   if (L && leak) for (let q = 0; q < L.length; q += 1) D[L[q].cell] += leak[q];
 }
+
+/**
+ * Item 16 (calibration plan 16.19 points 4 and 7): expansionEnd's loop with
+ * the sources' moles. An open cell outside the domain's shell whose A (the
+ * sum of its changes' ln(1 + dn/n) since the last expansionEnd, changeGas)
+ * is not 0 takes D = (D + ln(T/T1) + A) / dt, the ln of its gas's volume
+ * ratio over the step's sources, the moles and the heat together; one whose
+ * A is 0 takes expansionEnd's own line. The shell's cells are held at 0, as
+ * now. Then A is cleared, so every change counts once, in the step whose
+ * expansionEnd follows it. Tallies: stats.sourceVolume, the sum of V A over
+ * the open cells outside sealed regions and the shell (what the flow is asked
+ * to carry out of open regions).
+ */
+function sourceExpansionEnd(sim, dt, D, T1) {
+  const { nx, ny, nz } = sim.grid;
+  const A = sim.sourceExpand;
+  const { region, sealed } = topology(sim);
+  let volume = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    const a = A[c];
+    if (a !== 0) A[c] = 0;
+    if (sim.kind[c] === SOLID) continue;
+    const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+    if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
+    else if (a !== 0) {
+      D[c] = (D[c] + Math.log(sim.T[c] / T1[c]) + a) / dt;
+      if (!(region[c] >= 0 && sealed[region[c]])) volume += sim.V * a;
+    } else D[c] = (D[c] + Math.log(sim.T[c] / T1[c])) / dt;
+  }
+  sim.stats.sourceVolume += volume;
+}
+
+/**
+ * The expansion's four stages alone, for the checks
+ * (tools/source-expansion-check.mjs, calibration plan 16.19 point 8); no run
+ * calls them: expansionStart, expansionBeforeAdvect, expansionAfterAdvect and
+ * expansionEnd, as step runs them.
+ */
+export const expansionStages = Object.freeze({ expansionStart, expansionBeforeAdvect, expansionAfterAdvect, expansionEnd });
 
 /**
  * Line 31: the equation of state for every open cell, a pressure zone's at
