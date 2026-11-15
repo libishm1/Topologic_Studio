@@ -44,7 +44,18 @@
  *     runs on the CPU solver instead.
  */
 
-import { DEFAULTS, NS, burnerHeat, createSolver, healthReadings, healthVerdict, substepsFor, surfaceFloorOf, topology, ventLeakList, warmRaysOf, zoneState } from "./flamescapes.js";
+import { DEFAULTS, NS, burnerHeat, createSolver, healthReadings, healthVerdict, porousRateTable, substepsFor, surfaceFloorOf, topology, ventLeakList, warmRaysOf, zoneState } from "./flamescapes.js";
+
+/**
+ * Item 19's uniforms for a step dt (plan 16.31, point 9): on or off, and the
+ * factors of a face beside one or two porous cells, from porousRateTable's
+ * float64 values (rounded once to float32 as they are stored).
+ */
+function porousRateParams(P, dt) {
+  if (!(P.porousRate > 0)) return { porousRate: 0, porousE1: 1, porousE2: 1, porousPhi1: 1, porousPhi2: 1 };
+  const { e, phi } = porousRateTable(P.porousVelocity, dt);
+  return { porousRate: 1, porousE1: e[1], porousE2: e[2], porousPhi1: phi[1], porousPhi2: phi[2] };
+}
 import {
   KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
@@ -418,6 +429,7 @@ class GpuSim {
       // Surfaces emit from just above ambient (flamescapes.js surfaceFloorOf, plan 13.26 item 11): theta with the item on, else
       // emitAbove (every comparison as before); and a warm surface's rays, `rays` unless surfaceWarmRays acts.
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),
+      ...porousRateParams(P, P.dt),
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -631,6 +643,8 @@ class GpuSim {
     // oxygen, where there is oxygen, and tallies what burnt (kernels.js burner).
     const burnerE = this.burner ? burnerHeat(this.burner, this.time, this.time + dt) : 0;
     this.setParams({ dt, stepNo: this.stepBase + this.stepCount, slot, settle, time: this.time, burnerHeat: burnerE });
+    // Item 19: this step's porous factors (plan 16.31, point 9).
+    if (P.porousRate > 0) this.setParams(porousRateParams(P, dt));
     this.writeParams();
     // Each flooded or foamed room's state for this step (the CPU's chemistry computes the same at its start).
     if (this.systems) device.queue.writeBuffer(buf.sys, this.sysAt.state * 4, this.systems.update(this.time));
