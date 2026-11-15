@@ -119,7 +119,9 @@
  * 16. The ledger then records, beside `released`, the item's two tallies
  * (16.19 point 7): the moles the sources' changes added (sourceMoles, mol)
  * and the volume their moles asked the flow to carry out of open regions
- * (sourceVolume, m^3), to six significant figures. They enter no statistic.
+ * (sourceVolume, m^3), and (plan 16.24 point 14) the volume of those moles
+ * that the logarithm leaves to the density reset (sourceShortfall, m^3), to
+ * six significant figures. They enter no statistic.
  */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
@@ -452,8 +454,9 @@ async function runCase(c) {
   // surfaces emitting from just above ambient (plan 13.26, item 11), also beside `radiated` what
   // surfaces below their floor would have emitted, what the cap held back, and the stage's float32
   // round-off (MJ to six significant figures). With the gas a source adds pushing out the gas it
-  // displaces (plan 16.19, item 16), also beside `released` the moles the sources added (mol) and the
-  // volume their moles asked of the flow in open regions (m^3), to six significant figures. It reads
+  // displaces (plan 16.19, item 16), also beside `released` the moles the sources added (mol), the
+  // volume their moles asked of the flow in open regions (m^3) and the volume the logarithm leaves to
+  // the density reset (m^3, plan 16.24 point 14), to six significant figures. It reads
   // the state after a step and changes none;
   // null where the pinned solver keeps no such count.
   const ledger = [];
@@ -481,7 +484,7 @@ async function runCase(c) {
         for (let cc = 0; cc < sim.N; cc += 1) if (sim.inertC[cc] > 0) walls += sim.inertC[cc] * (sim.Ts[cc] - Ta);
         const st = sim.stats;
         const floorTallies = c.surfaceEmitFloor ? { surfaceFloor: MJs(st.surfaceFloor), surfaceCapped: MJs(st.surfaceCapped), radRoundoff: st.radRoundoff ? { own: MJs(st.radRoundoff.own), deposits: MJs(st.radRoundoff.deposits) } : null } : {};
-        const sourceTallies = c.sourceExpansion ? { sourceMoles: Number.isFinite(st.sourceMoles) ? +st.sourceMoles.toPrecision(6) : null, sourceVolume: Number.isFinite(st.sourceVolume) ? +st.sourceVolume.toPrecision(6) : null } : {};
+        const sourceTallies = c.sourceExpansion ? { sourceMoles: Number.isFinite(st.sourceMoles) ? +st.sourceMoles.toPrecision(6) : null, sourceVolume: Number.isFinite(st.sourceVolume) ? +st.sourceVolume.toPrecision(6) : null, sourceShortfall: Number.isFinite(st.sourceShortfall) ? +st.sourceShortfall.toPrecision(6) : null } : {};
         ledger.push({ t: end, released: MJ(st.released), ...sourceTallies, radiated: MJ(st.radiated), ...floorTallies, gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leakKg: Number.isFinite(st.leakMass) ? +st.leakMass.toFixed(4) : null, leak: MJ(st.leakEnthalpy), radiatedOut: MJ(st.radiatedOut), surfaceRays: Number.isFinite(st.surfaceRays) ? st.surfaceRays : null, surfaceCrossings: Number.isFinite(st.surfaceCrossings) ? st.surfaceCrossings : null });
       } catch {
         // A diagnosis only: a run is never lost to it.

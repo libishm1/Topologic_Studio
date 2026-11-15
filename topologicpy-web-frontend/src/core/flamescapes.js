@@ -532,8 +532,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
     // With sourceExpansion and expansion (plan 16.19 point 7): the moles the sources' changes added (mol), and the volume
-    // their moles asked the flow to carry out of open regions (m^3).
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0 } : {}) },
+    // their moles asked the flow to carry out of open regions (m^3); and (plan 16.24 point 14) the volume of those moles
+    // that the logarithm leaves to the density reset, sourceShortfall (m^3).
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}) },
   };
 }
 
@@ -2726,13 +2727,16 @@ function expansionEnd(sim, dt) {
  * now. Then A is cleared, so every change counts once, in the step whose
  * expansionEnd follows it. Tallies: stats.sourceVolume, the sum of V A over
  * the open cells outside sealed regions and the shell (what the flow is asked
- * to carry out of open regions).
+ * to carry out of open regions); and stats.sourceShortfall (plan 16.24 point
+ * 14), the sum over the same cells of V (e^A - 1 - A): the volume the moles
+ * take at constant pressure, V (e^A - 1), less what the flow is asked, which
+ * the density reset still deletes.
  */
 function sourceExpansionEnd(sim, dt, D, T1) {
   const { nx, ny, nz } = sim.grid;
   const A = sim.sourceExpand;
   const { region, sealed } = topology(sim);
-  let volume = 0;
+  let volume = 0, shortfall = 0;
   for (let c = 0; c < sim.N; c += 1) {
     const a = A[c];
     if (a !== 0) A[c] = 0;
@@ -2741,10 +2745,14 @@ function sourceExpansionEnd(sim, dt, D, T1) {
     if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
     else if (a !== 0) {
       D[c] = (D[c] + Math.log(sim.T[c] / T1[c]) + a) / dt;
-      if (!(region[c] >= 0 && sealed[region[c]])) volume += sim.V * a;
+      if (!(region[c] >= 0 && sealed[region[c]])) {
+        volume += sim.V * a;
+        shortfall += sim.V * (Math.expm1(a) - a);
+      }
     } else D[c] = (D[c] + Math.log(sim.T[c] / T1[c])) / dt;
   }
   sim.stats.sourceVolume += volume;
+  sim.stats.sourceShortfall += shortfall;
 }
 
 /**
