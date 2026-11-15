@@ -3776,5 +3776,6 @@ export function step(sim, dt = sim.P.dt) {
   return sim;
 }
 
-// For tools/burnout-heat-check.mjs (plan 16.33): one chemistry stage, and a solid's heat capacity. No run calls them.
-export { chemistry as chemistryStage, solidCapacity };
+// For tools/burnout-heat-check.mjs (plan 16.33): one chemistry stage, a solid's heat capacity, and the stage list (read only,
+// for the report of conduct's two orders beside (c)2, 16.38). No run calls them.
+export { chemistry as chemistryStage, solidCapacity, STAGES };
