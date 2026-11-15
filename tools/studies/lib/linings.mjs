@@ -5,8 +5,13 @@
  * an inert material of the solver (flamescapes.js createSolver's `inert` list:
  * rho kg/m^3, c J/(kg K), k W/(m K), eps, and `layers` from the exposed face).
  *
- * Thermal only. A timber lining here stores and conducts heat; it never
- * pyrolyses, ignites or adds fuel (that is plan item 13, drafted apart).
+ * Thermal only by default. A timber lining here stores and conducts heat; it
+ * never pyrolyses, ignites or adds fuel. With resolveLinings's `timber`
+ * option (plan item 13, 16.11 and 16.12), each softwood layer becomes item
+ * 13's reference timber (flamescapes.js TIMBER_SOUTHERN_PINE: southern pine,
+ * every constant from Tran and White 1992, its timber record and grading),
+ * and a material holding one goes to MATERIAL.WOOD's slot, 3 (16.12,
+ * decision 9); the run then sets the solver's timberLinings.
  *
  * The solver holds MATERIALS (5) volume-fraction slots a cell, so a run maps
  * its elements to at most five distinct materials (resolveLinings). With no
@@ -22,8 +27,8 @@
  * element's own thickness in its volume fractions, so here rho is the areal
  * mass over the element's layers' total thickness.
  */
-import { INERT } from "../../../topologicpy-web-frontend/src/core/flamescapes.js";
-import { MATERIALS } from "../../../topologicpy-web-frontend/src/core/voxelize.js";
+import { INERT, TIMBER_MAX_THICKNESS, TIMBER_SOUTHERN_PINE, timberLayer } from "../../../topologicpy-web-frontend/src/core/flamescapes.js";
+import { MATERIAL, MATERIALS } from "../../../topologicpy-web-frontend/src/core/voxelize.js";
 
 /**
  * The lining materials at about 20 C: rho kg/m^3, c J/(kg K), k W/(m K), eps.
@@ -163,6 +168,13 @@ export const NAME_RULES = [
   ["softwood", /timber|wood|softwood|pine|spruce|(?:^|[^a-z])fir(?![a-z])|holz|(?:^|[^a-z])tre(?![a-z])|hout|bois|lumber|plywood|osb|clt|glulam|lvl/i],
 ];
 
+/**
+ * Item 13's reference timber as a lining (16.11, 16.12, decision 1): southern
+ * pine, every constant from Tran and White (1992), with its timber record and
+ * grading. In resolveLinings's timber mode a softwood layer becomes it.
+ */
+export const TIMBER_LINING = Object.freeze({ name: "timber", label: "timber, item 13's southern pine (Tran and White 1992)", rho: TIMBER_SOUTHERN_PINE.rho, c: TIMBER_SOUTHERN_PINE.c, k: TIMBER_SOUTHERN_PINE.k, eps: TIMBER_SOUTHERN_PINE.eps, stretch: TIMBER_SOUTHERN_PINE.stretch, timber: TIMBER_SOUTHERN_PINE.timber });
+
 /** The LININGS key for a material name, or null. */
 export function liningForName(name) {
   const s = String(name || "");
@@ -175,12 +187,15 @@ export function liningForName(name) {
  * One inert material from layers [{key, thickness (m)}], first layer the
  * exposed one: the harness's lumping with rho over the layers' thickness
  * (see the file's head). A single layer gives that material, with its layer.
+ * With `timber` (item 13), each softwood layer is TIMBER_LINING's, carrying
+ * its grading and timber record.
  */
-export function layered(layers, label = null) {
+export function layered(layers, label = null, { timber = false } = {}) {
   const parts = layers.map((l) => {
     const m = LININGS[l.key];
     if (!m) throw new Error(`Unknown lining material: ${l.key} (known: ${Object.keys(LININGS).join(", ")})`);
     if (!(l.thickness > 0)) throw new Error(`A layer of ${l.key} needs a positive thickness (m)`);
+    if (timber && l.key === "softwood") return { ...TIMBER_LINING, ...timberLayer(l.thickness) };
     return { ...m, thickness: l.thickness };
   });
   const thickness = parts.reduce((a, l) => a + l.thickness, 0);
@@ -192,19 +207,19 @@ export function layered(layers, label = null) {
     c: arealHeat / arealMass,
     k: parts[0].k,
     eps: parts[0].eps,
-    layers: parts.map((l) => ({ thickness: l.thickness, rho: l.rho, c: l.c, k: l.k })),
+    layers: parts.map((l) => (l.timber ? timberLayer(l.thickness) : { thickness: l.thickness, rho: l.rho, c: l.c, k: l.k })),
   };
 }
 
-/** A lining spec (a key, {key}, {layers: [[key, thickness], ...]}) as an inert material. */
-export function materialFromSpec(spec) {
+/** A lining spec (a key, {key}, {layers: [[key, thickness], ...]}) as an inert material; `opts` as layered's. */
+export function materialFromSpec(spec, opts = undefined) {
   if (typeof spec === "string") {
     const m = LININGS[spec];
     if (!m) throw new Error(`Unknown lining material: ${spec} (known: ${Object.keys(LININGS).join(", ")})`);
     return { name: m.name, rho: m.rho, c: m.c, k: m.k, eps: m.eps };
   }
-  if (spec?.layers) return layered(spec.layers.map((l) => (Array.isArray(l) ? { key: l[0], thickness: l[1] } : l)), spec.name || null);
-  if (spec?.key) return materialFromSpec(spec.key);
+  if (spec?.layers) return layered(spec.layers.map((l) => (Array.isArray(l) ? { key: l[0], thickness: l[1] } : l)), spec.name || null, opts);
+  if (spec?.key) return materialFromSpec(spec.key, opts);
   throw new Error(`A lining is a material name or {layers: [[name, thickness m], ...]}: ${JSON.stringify(spec)}`);
 }
 
@@ -213,7 +228,7 @@ export function materialFromSpec(spec) {
  * material, or null when its name maps to nothing. A layer set gives its
  * layers by name; a layer whose name maps to nothing is stone, and said.
  */
-export function materialFromIfc(m, notes = null) {
+export function materialFromIfc(m, notes = null, opts = undefined) {
   if (!m) return null;
   if (m.kind === "layerSet" && m.layers?.length) {
     const layers = m.layers.filter((l) => l.thickness > 0).map((l) => {
@@ -221,7 +236,7 @@ export function materialFromIfc(m, notes = null) {
       if (!key) notes?.add(`layer "${l.name}" of "${m.name}": no lining matches its name, taken as stone`);
       return { key: key || "stone", thickness: l.thickness };
     });
-    if (layers.length) return layered(layers, m.name ? `${m.name} (IFC layer set)` : null);
+    if (layers.length) return layered(layers, m.name ? `${m.name} (IFC layer set)` : null, opts);
   }
   for (const name of [m.name, ...(m.materials || [])]) {
     const key = liningForName(name);
@@ -243,8 +258,9 @@ const GROUPS = ["walls", "floors", "roofs", "ceilings", "stairs", "obstacles", "
  * slots: [{slot, name, elements}], notes: [...]}, or null when `spec` is
  * empty (the run then passes neither, and every element is stone as before).
  */
-export function resolveLinings(spec, materials = new Map()) {
+export function resolveLinings(spec, materials = new Map(), { timber = false } = {}) {
   if (spec == null || spec === false) return null;
+  if (timber) return resolveTimberLinings(spec, materials);
   const bySpec = typeof spec === "string" ? { "*": spec } : spec;
   for (const key of Object.keys(bySpec)) if (key !== "*" && !GROUPS.includes(key)) throw new Error(`Unknown element group in linings: ${key} (groups: ${GROUPS.join(", ")}, or "*")`);
   const notes = new Set();
@@ -267,6 +283,84 @@ export function resolveLinings(spec, materials = new Map()) {
     const rule = bySpec[group] ?? bySpec["*"] ?? "stone";
     if (rule === "ifc") return materialFromIfc(materials.get(itemId), notes) || stone();
     if (!fixed.has(group)) fixed.set(group, materialFromSpec(rule));
+    return fixed.get(group);
+  };
+  const cache = new Map();
+  const materialOf = (mesh, group) => {
+    const key = `${group}:${mesh.itemId ?? ""}`;
+    if (!cache.has(key)) {
+      const slot = slotFor(resolveFor(group, mesh.itemId));
+      cache.set(key, slot);
+    }
+    const slot = cache.get(key);
+    if (mesh.itemId != null) counts[slot].add(mesh.itemId);
+    return slot;
+  };
+  return {
+    materialOf,
+    inert,
+    slots: () => inert.map((m, slot) => ({ slot, name: m.name, rho: +m.rho.toFixed(3), c: +m.c.toFixed(3), k: m.k, eps: m.eps, layers: m.layers || null, elements: counts[slot].size })),
+    notes: () => [...notes],
+  };
+}
+
+/**
+ * resolveLinings with item 13 (its `timber` option; plan 16.11, 16.12): each
+ * softwood layer is TIMBER_LINING's (layered's `timber`), a material holding
+ * one takes MATERIAL.WOOD's slot, 3 (16.12, decision 9; one such material a
+ * run), and the others take slots 0, 1, 2 and 4 in the order met, unused slots
+ * below the highest holding stone (no element is given them). Softwood with no
+ * layers stays lumped and thermal only, as the solver's item takes the end
+ * layers of one-dimensional walls; a timber layer over TIMBER_MAX_THICKNESS
+ * stays inert (the solver lists it). Both are said in the notes.
+ */
+function resolveTimberLinings(spec, materials) {
+  const bySpec = typeof spec === "string" ? { "*": spec } : spec;
+  for (const key of Object.keys(bySpec)) if (key !== "*" && !GROUPS.includes(key)) throw new Error(`Unknown element group in linings: ${key} (groups: ${GROUPS.join(", ")}, or "*")`);
+  const opts = { timber: true };
+  const notes = new Set(["timber mode (item 13): every softwood layer is the reference timber, southern pine after Tran and White (1992), in the WOOD slot (3)"]);
+  const inert = [];
+  const used = [];
+  const counts = [];
+  const slotOf = new Map(); // signature -> slot
+  const place = (slot, mat) => {
+    for (let q = 0; q < slot; q += 1) {
+      if (inert[q]) continue;
+      inert[q] = { ...materialFromSpec("stone"), name: "stone (a slot no element takes)" };
+      counts[q] = new Set();
+    }
+    inert[slot] = mat;
+    counts[slot] = new Set();
+    used[slot] = true;
+  };
+  const slotFor = (mat) => {
+    const signature = JSON.stringify([mat.rho, mat.c, mat.k, mat.eps, mat.layers || null]);
+    if (!slotOf.has(signature)) {
+      const timberLayers = (mat.layers || []).filter((l) => l.timber);
+      if (timberLayers.length) {
+        if (used[MATERIAL.WOOD]) throw new Error("Timber linings: a run holds one timber material, in MATERIAL.WOOD's slot (3); this one asks for two");
+        for (const l of timberLayers) if (l.thickness > TIMBER_MAX_THICKNESS) notes.add(`a timber layer of ${+(l.thickness * 1000).toFixed(1)} mm in "${mat.name}" is over ${TIMBER_MAX_THICKNESS * 1000} mm: it stays inert (16.12, decision 8)`);
+        slotOf.set(signature, MATERIAL.WOOD);
+        place(MATERIAL.WOOD, mat);
+      } else {
+        const slot = [0, 1, 2, 4].find((q) => !used[q] && q < MATERIALS);
+        if (slot == null) throw new Error(`A run with timber can hold at most ${MATERIALS - 1} other lining materials; this one asks for more`);
+        slotOf.set(signature, slot);
+        place(slot, mat);
+      }
+    }
+    return slotOf.get(signature);
+  };
+  const stone = () => materialFromSpec("stone");
+  const lumpedSoftwood = (m) => {
+    if (m?.name === "softwood" || /^softwood /.test(m?.name || "")) notes.add("softwood with no layers stays lumped and thermal only (item 13 takes the end layers of one-dimensional walls)");
+    return m;
+  };
+  const fixed = new Map(); // group -> material for a group given a material
+  const resolveFor = (group, itemId) => {
+    const rule = bySpec[group] ?? bySpec["*"] ?? "stone";
+    if (rule === "ifc") return lumpedSoftwood(materialFromIfc(materials.get(itemId), notes, opts)) || stone();
+    if (!fixed.has(group)) fixed.set(group, lumpedSoftwood(materialFromSpec(rule, opts)));
     return fixed.get(group);
   };
   const cache = new Map();

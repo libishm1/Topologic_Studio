@@ -12,7 +12,11 @@
  *       no contents;
  *   (c) the smoke layer at named points (lib/layer.mjs, the harness's trees
  *       and its Janssens and Tran reduction).
- * It changes no physics: a timber lining is thermal only.
+ * It changes no physics: a timber lining is thermal only, unless a variant
+ * sets `timber` (item 13, plan 16.11 and 16.12): then each softwood layer is
+ * item 13's reference timber (southern pine, lib/linings.mjs TIMBER_LINING)
+ * in MATERIAL.WOOD's slot, and the solver's timberLinings is on, so a
+ * one-dimensional wall's timber face pyrolyses, ignites and adds its fuel.
  *
  *   node tools/studies/materials-study.mjs model.ifc variants.json --out DIR
  *        [--jobs N (1 to 8, default 1)] [--only REGEX] [--horizon S]
@@ -44,7 +48,12 @@
  *     openOn: "estimate" | "late"}: heads laid out per room by NFPA 13
  *     (sprinklers.js layoutRooms; "activation" by default, so no water);
  *   seed 1 (the spread contents' draw; the solver's seed is 1, as the app's);
- *   solver {}: extra solver options (none by default).
+ *   solver {}: extra solver options (none by default);
+ *   timber: true turns item 13 on (see above; unset, the run is as before:
+ *     softwood thermal only). Its result then carries `timber`: the timber
+ *     faces, those past onset and the first onset, the timber pyrolysed, sent
+ *     out of the grid, its endotherm and its vapour's heat released, and any
+ *     timber layer refused for its thickness; its ledger, the same tallies.
  *
  * Output: DIR/<id>.json per variant (the layer height against time and the
  * time it first falls below the threshold per point, the head-height gas
@@ -178,8 +187,8 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
   };
   if (!["open", "closed"].includes(v.doors)) throw new Error(`doors: "open" or "closed", not ${v.doors}`);
 
-  // (a) linings
-  const linings = resolveLinings(v.linings, geo.materials || new Map());
+  // (a) linings; with `timber`, item 13's (lib/linings.mjs resolveTimberLinings)
+  const linings = v.timber ? resolveLinings(v.linings, geo.materials || new Map(), { timber: true }) : resolveLinings(v.linings, geo.materials || new Map());
   // (b) contents
   let contents = null, items = null;
   if (v.furniture === "on") {
@@ -230,7 +239,9 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
   const frames = Math.max(1, Math.round(v.horizon / v.frameSeconds));
   const every = Math.max(1, Math.round(frames / 10));
   const MJ = (x) => (Number.isFinite(x) ? +(x / 1e6).toFixed(4) : null);
+  let lastSim = null;
   const inspect = (sim, { k, time, reading }) => {
+    lastSim = sim;
     layers.record(sim.T, time);
     if ((k + 1) % every !== 0 && k + 1 !== frames) return;
     const Ta = sim.P.ambient;
@@ -240,8 +251,14 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
       fuel += sim.fuelMass[c];
     }
     const st = sim.stats;
-    ledger.push({ t: time, released: MJ(st.released), burner: MJ(sim.burner?.released), pilot: MJ(st.pilotHeat), radiated: MJ(st.radiated), gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leak: MJ(st.leakEnthalpy), leakKg: +st.leakMass.toFixed(4), fuelLeftKg: +fuel.toFixed(3) });
+    ledger.push({ t: time, released: MJ(st.released), burner: MJ(sim.burner?.released), pilot: MJ(st.pilotHeat), radiated: MJ(st.radiated), gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leak: MJ(st.leakEnthalpy), leakKg: +st.leakMass.toFixed(4), fuelLeftKg: +fuel.toFixed(3), ...(v.timber ? timberTallies(sim) : {}) });
   };
+  // Item 13's tallies (a variant with `timber`), MJ and kg.
+  function timberTallies(sim) {
+    const st = sim.stats, TB = sim.wall?.timber;
+    const onsets = TB ? Array.from(TB.charAt).filter((x) => x < Infinity) : [];
+    return { timberFaces: TB ? TB.faces : 0, timberOnset: onsets.length, timberFirstOnset: onsets.length ? +Math.min(...onsets).toFixed(2) : null, timberPyrolysedKg: +(st.timberPyrolysed ?? 0).toFixed(4), timberOutKg: +(st.timberOut ?? 0).toFixed(4), timberEndotherm: MJ(st.timberEndotherm ?? 0), timberReleased: MJ(st.timberReleased ?? 0) };
+  }
 
   const built = performance.now();
   const out = R.runScene(scene, {
@@ -254,7 +271,7 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
     particles: 0,
     smoke: false,
     sprinklers,
-    solverOptions: { ...(linings ? { inert: linings.inert } : {}), ...(v.solver || {}) },
+    solverOptions: { ...(linings ? { inert: linings.inert } : {}), ...(v.timber ? { timberLinings: 1 } : {}), ...(v.solver || {}) },
     inspect,
   });
   const ran = performance.now();
@@ -285,6 +302,7 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
     head: points.map((p, q) => ({ id: p.id, at: p.at.map((x) => +x.toFixed(3)), height: HEAD, T: perPoint(out.T, q), visibility: perPoint(out.vis, q) })),
     sprinklers: out.sprinklers ? { mode: out.sprinklers.mode, heads: heads.length, onGrid: heads.filter((h) => h.onGrid).length, firstEstimate: firstOf("estimate"), firstLate: firstOf("late"), all: heads } : null,
     ledger,
+    ...(v.timber ? { timber: { ...(lastSim ? timberTallies(lastSim) : {}), timberLinings: lastSim?.P.timberLinings ?? null, refused: lastSim?.wall?.timberRefused ?? [], onsetsBy30s: lastSim?.wall?.timber ? Array.from(lastSim.wall.timber.charAt).reduce((acc, x) => { if (x < Infinity) acc[Math.floor(x / 30)] = (acc[Math.floor(x / 30)] || 0) + 1; return acc; }, Array(Math.ceil(v.horizon / 30)).fill(0)) : [], ...(lastSim ? {} : { note: "no frame was read" }) } } : {}),
     timing: { setupS: +((built - t0) / 1000).toFixed(2), runS: +((ran - built) / 1000).toFixed(2) },
   };
 }
