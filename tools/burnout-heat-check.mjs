@@ -285,9 +285,36 @@ function roomMeshes(Vm) {
 
 // ------------------------------------------------------------ (b)2 the app's runs, CPU
 
+/** flamescapes.js step, stage by stage (STAGES), calling before(name) ahead of each stage: (b)2 reads the state the particle stage reads, after the pilot and the burner. */
+function stepStages(sim, dt, before) {
+  if (sim.P.pressureZones > 0 && sim.zones === undefined) F.zoneState(sim);
+  for (const [name, fn] of F.STAGES) {
+    before?.(name);
+    fn(sim, dt);
+  }
+  let maxT = sim.P.ambient;
+  for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] !== F.SOLID && sim.T[c] > maxT) maxT = sim.T[c];
+  sim.stats.maxT = maxT;
+  sim.time += dt;
+  sim.steps += 1;
+  return sim;
+}
+
 function checkB2() {
   console.log(`\n(b)2 The app's runs, CPU, ${STEPS} fixed steps of ${DT} s, radiation and particles on, embers off`);
   const rows = [];
+  // The tool's stage-by-stage step must be flamescapes.js's step: 150 steps of the room, item on, both ways, every field.
+  {
+    const mk = () => F.createSolver(R.buildScene(roomMeshes(V), { upAxis: "y", fire: [2.5, 0, 2.0], maxCells: 400000, contentsFuel: CLASS_A, ignitionFuel: CLASS_A, ventilation: null, seed: SEEDS[0] }), { contentsFuel: CLASS_A, ignitionFuel: CLASS_A, dt: DT, burnoutHeat: 1 });
+    const a = mk(), b = mk();
+    for (let s = 0; s < 150; s += 1) {
+      F.step(a, DT);
+      stepStages(b, DT);
+    }
+    const diff = sameFields(a, b);
+    reported("b2", `the tool's stage-by-stage step against flamescapes.js step, 150 steps: ${diff.length ? `differ in ${diff.join(", ")}` : "bit-identical in every field"}`);
+    if (diff.length) throw new Error("(b)2: the tool's stepping departs from flamescapes.js step");
+  }
   for (const seed of SEEDS) {
     for (const scene of ["solver", "design"]) {
       for (const on of [1, 0]) {
@@ -296,38 +323,48 @@ function checkB2() {
         const pilotCells = new Set(sim.pilot?.temperature ? sim.pilot.cells : []);
         let gasBad = 0, gasBadFirst = null, spawnBad = 0, spawnBadFirst = null, spawned = 0, hotSteps = 0, hotMax = 0, hotSpawned = 0;
         for (let s = 1; s <= STEPS; s += 1) {
-          // The particle stage of this step reads the state the last step left.
-          const pilotOn = sim.pilot && sim.time < sim.pilot.duration;
-          if (on) {
-            for (let c = 0; c < sim.N; c += 1) {
-              if (sim.kind[c] !== 0 || (pilotOn && pilotCells.has(c))) continue;
-              if (!Object.is(sim.Ts[c], TA32)) { gasBad += 1; gasBadFirst ??= { step: s, c, Ts: sim.Ts[c] }; }
+          let expect = null;
+          stepStages(sim, DT, (name) => {
+            if (name === "particles") {
+              // The state the particle stage reads: after the pilot (and the burner).
+              const pilotOn = sim.pilot && sim.time < sim.pilot.duration;
+              if (on) {
+                for (let c = 0; c < sim.N; c += 1) {
+                  if (sim.kind[c] !== 0 || (pilotOn && pilotCells.has(c))) continue;
+                  if (!Object.is(sim.Ts[c], TA32)) { gasBad += 1; gasBadFirst ??= { step: s, c, Ts: sim.Ts[c] }; }
+                }
+              }
+              expect = new Set();
+              for (let c = 0; c < sim.N; c += 1) {
+                if (!sim.burning[c]) continue;
+                const sc2 = on ? (sim.kind[c] !== 0 && F.solidCapacity(sim, c) > 0 ? sim.Ts[c] : TA32) : sim.Ts[c];
+                expect.add(Math.fround(Math.max(sim.T[c], sc2)));
+              }
+            } else if (name === "radiation") {
+              // Just after the particle stage: the particles it spawned (age dt), and every flame-front particle's temperature.
+              const pr = sim.parts;
+              let hot = false;
+              for (let q = 0; q < pr.n; q += 1) {
+                if (pr.kind[q] !== 0) continue;
+                const fresh = pr.age[q] < 1.5 * DT;
+                if (pr.T[q] > 1e4) {
+                  hot = true;
+                  hotMax = Math.max(hotMax, pr.T[q]);
+                  if (fresh) hotSpawned += 1;
+                }
+                if (!fresh) continue;
+                spawned += 1;
+                if (!expect.has(pr.T[q])) { spawnBad += 1; spawnBadFirst ??= { step: s, T: pr.T[q] }; }
+              }
+              if (hot) hotSteps += 1;
             }
-          }
-          const expect = new Set();
-          for (let c = 0; c < sim.N; c += 1) {
-            if (!sim.burning[c]) continue;
-            const sc2 = on ? (sim.kind[c] !== 0 && F.solidCapacity(sim, c) > 0 ? sim.Ts[c] : TA32) : sim.Ts[c];
-            expect.add(Math.fround(Math.max(sim.T[c], sc2)));
-          }
-          F.step(sim, DT);
-          const pr = sim.parts;
-          let hot = false;
-          for (let q = 0; q < pr.n; q += 1) {
-            if (pr.kind[q] !== 0) continue;
-            const fresh = pr.age[q] < 1.5 * DT;
-            if (pr.T[q] > 1e4) { hot = true; hotMax = Math.max(hotMax, pr.T[q]); if (fresh) hotSpawned += 1; }
-            if (!fresh) continue;
-            spawned += 1;
-            if (!expect.has(pr.T[q])) { spawnBad += 1; spawnBadFirst ??= { step: s, T: pr.T[q] }; }
-          }
-          if (hot) hotSteps += 1;
+          });
         }
         const row = { seed, scene, on, gasBad, gasBadFirst, spawned, spawnBad, spawnBadFirst, hotSteps, hotSpawned, hotMax, burnouts: sim.stats.burnouts ?? null, burnoutHeat: sim.stats.burnoutHeat ?? null, released: sim.stats.released };
         rows.push(row);
         if (on) {
           verdict("b2", gasBad === 0, `seed ${seed}, ${scene}: every gas cell's T_s = float32(T_a) at every particle stage of ${STEPS} (${gasBad} found otherwise${gasBadFirst ? `, first ${JSON.stringify(gasBadFirst)}` : ""}); ${row.burnouts} cells turned gas, ${(row.burnoutHeat ?? 0).toFixed(2)} J to their gas`);
-          verdict("b2", spawnBad === 0, `seed ${seed}, ${scene}: every flame-front particle spawned (${spawned} seen after their step) carries max(T, s(c)) of a burning cell at its stage (${spawnBad} otherwise${spawnBadFirst ? `, first ${JSON.stringify(spawnBadFirst)}` : ""})`);
+          verdict("b2", spawnBad === 0, `seed ${seed}, ${scene}: every flame-front particle spawned (${spawned}, read just after the particle stage) carries max(T, s(c)) of a burning cell at its stage (${spawnBad} otherwise${spawnBadFirst ? `, first ${JSON.stringify(spawnBadFirst)}` : ""})`);
         }
         reported("b2", `seed ${seed}, ${scene}, ${on ? "on" : "off"}: steps holding a particle above 1e4 K ${hotSteps}, fresh ones ${hotSpawned}, hottest ${ex(hotMax)} K; released ${(row.released / 1e6).toFixed(3)} MJ`);
       }
@@ -492,7 +529,9 @@ async function gpuSuite({ base, builder, statesSrc, roomSrc, cloneSrc, cases, do
     };
     const flameTemps = (temps, kinds) => { const t = []; for (let q = 0; q < kinds.length; q += 1) if (kinds[q] === 0) t.push(temps[q]); return t; };
     for (const st of states) {
-      const r = { id: st.id, cells: st.cells, noCapacity: !!st.noCapacity, steps: st.sim.steps };
+      // With a burner (the design fire) the pilot stage changes its cells' T before the particle stage, which no host can read on the GPU:
+      // there the sources are not known exactly, and the judged part is that no particle carries the cells' T_s.
+      const r = { id: st.id, cells: st.cells, noCapacity: !!st.noCapacity, steps: st.sim.steps, burner: !!st.sim.burner };
       const particles = st.sim.P.maxParticles > 0;
       const cpuState = { 1: cloneSim(st.sim, 1), 0: cloneSim(st.sim, 0) };
       for (const on of [1, 0]) {
@@ -509,7 +548,7 @@ async function gpuSuite({ base, builder, statesSrc, roomSrc, cloneSrc, cases, do
           const c1t = flameTemps(Array.from(cpu.parts.T.subarray(0, cpu.parts.n)), Array.from(cpu.parts.kind.subarray(0, cpu.parts.n)));
           const g1t = flameTemps(Array.from(fr1.particles.temps), Array.from(fr1.particles.kinds));
           // Step 1's particle stage read the shared state: S0 on both paths.
-          res.step1 = { cpuOutside: c1t.filter((t) => !S0.has(t)).length, gpuOutside: g1t.filter((t) => !S0.has(t)).length, cpuHot: c1t.filter((t) => t > 1e4).length, gpuHot: g1t.filter((t) => t > 1e4).length, n: [c1t.length, g1t.length] };
+          res.step1 = { cpuOutside: c1t.filter((t) => !S0.has(t)).length, gpuOutside: g1t.filter((t) => !S0.has(t)).length, cpuHot: c1t.filter((t) => t > 1e4).length, gpuHot: g1t.filter((t) => t > 1e4).length, n: [c1t.length, g1t.length], atTs: st.cells.map((c) => ({ c, Ts: st.sim.Ts[c], T: st.sim.T[c], cpu: st.sim.Ts[c] !== st.sim.T[c] ? c1t.filter((t) => t === st.sim.Ts[c]).length : null, gpu: st.sim.Ts[c] !== st.sim.T[c] ? g1t.filter((t) => t === st.sim.Ts[c]).length : null, cpuAtT: c1t.filter((t) => t === st.sim.T[c]).length, gpuAtT: g1t.filter((t) => t === st.sim.T[c]).length })) };
           // One more step: the sources are each path's own state after step 1.
           const Sc = sources(cpu, { T: cpu.T, Ts: cpu.Ts, kind: cpu.kind, fuelMass: cpu.fuelMass, moisture: cpu.moisture }, c1t);
           const Sg = sources(cpu, { T: g1.T, Ts: g1.Ts, kind: g1.kind, fuelMass: g1.fuelMass, moisture: g1.moisture }, g1t);
@@ -538,11 +577,13 @@ async function runPage(payload) {
     if (url.pathname === "/" || url.pathname === "/check.html") return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><meta charset=utf-8><title>Burn-out heat check</title>");
     const file = path.resolve(FRONTEND, "." + decodeURIComponent(url.pathname));
     if (!file.startsWith(FRONTEND)) return res.writeHead(403).end();
+    let body;
     try {
-      res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" }).end(await readFile(file));
+      body = await readFile(file);
     } catch {
-      res.writeHead(404).end();
+      return res.writeHead(404).end();
     }
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "cache-control": "no-store" }).end(body);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -624,7 +665,11 @@ async function checkC(doC1, doC2) {
           if (!st.noCapacity) verdict("c2", x.ok, `${st.id}, burnt-out cell ${c}, ${f}: D_CPU ${ex(x.dc)}, D_GPU ${ex(x.dg)} K, ${ex(x.d)} against ${ex(x.tol)} K`);
         }
       }
-      if (on.step1) {
+      if (on.step1 && st.burner) {
+        const atTs = (s) => [...s.step1.atTs.map((a) => (a.cpu ?? 0) + (a.gpu ?? 0)), ...s.step2.atCellT.map((a) => (a.cpuAtTs ?? 0) + (a.gpuAtTs ?? 0))].reduce((x, y) => x + y, 0);
+        verdict("c2", atTs(on) === 0, `${st.id}, on: flame-front particles at the cells' T_s after steps 1 and 2, both paths: ${atTs(on)}; at the cells' stored T after step 1: ${JSON.stringify(on.step1.atTs.map((a) => [a.c, a.cpuAtT, a.gpuAtT]))} (with the burner, the sources' T are not all readable on the GPU: 'a value no source gives' is reported, CPU ${on.step1.cpuOutside} and ${on.step2.cpuOutside}, GPU ${on.step1.gpuOutside} and ${on.step2.gpuOutside})`);
+        reported("c2", `${st.id}: particles above 1e4 K after steps 1 and 2, on: CPU ${on.step1.cpuHot}, ${on.step2.cpuHot}; GPU ${on.step1.gpuHot}, ${on.step2.gpuHot}. Off: CPU ${off.step1.cpuHot}, ${off.step2.cpuHot}; GPU ${off.step1.gpuHot}, ${off.step2.gpuHot}; off, at the cells' T_s after steps 1 and 2: ${atTs(off)}`);
+      } else if (on.step1) {
         verdict("c2", on.step1.cpuOutside === 0 && on.step1.gpuOutside === 0 && on.step2.cpuOutside === 0 && on.step2.gpuOutside === 0, `${st.id}, on: flame-front particles carrying a value no source gives, after step 1: CPU ${on.step1.cpuOutside} of ${on.step1.n[0]}, GPU ${on.step1.gpuOutside} of ${on.step1.n[1]}; after step 2: CPU ${on.step2.cpuOutside} of ${on.step2.n[0]}, GPU ${on.step2.gpuOutside} of ${on.step2.n[1]}; at the cells' stored T after step 2: ${JSON.stringify(on.step2.atCellT.map((a) => [a.c, a.cpu, a.gpu]))}`);
         reported("c2", `${st.id}: particles above 1e4 K after steps 1 and 2, on: CPU ${on.step1.cpuHot}, ${on.step2.cpuHot}; GPU ${on.step1.gpuHot}, ${on.step2.gpuHot}. Off: CPU ${off.step1.cpuHot}, ${off.step2.cpuHot}; GPU ${off.step1.gpuHot}, ${off.step2.gpuHot}; off, at the cells' T_s after step 2: ${JSON.stringify(off.step2.atCellT.map((a) => [a.c, a.cpuAtTs, a.gpuAtTs]))}`);
       }
