@@ -26,46 +26,125 @@ import { INERT } from "../../../topologicpy-web-frontend/src/core/flamescapes.js
 import { MATERIALS } from "../../../topologicpy-web-frontend/src/core/voxelize.js";
 
 /**
- * The lining materials. Sources (each value as stated there; the
- * standards' values were transcribed from memory of the cited clauses and
- * should be checked against the documents before publication; gypsum and
- * concrete are the FDS validation inputs this repository's harness reads):
+ * The lining materials at about 20 C: rho kg/m^3, c J/(kg K), k W/(m K), eps.
+ * Each value was checked against the source named for it (plan 17.5,
+ * 2026-11-15). Where the sources read disagree, the entry gives their range
+ * and why its value was taken. A value whose source could not be read was
+ * replaced by one from a source that was read. Sources:
+ *
+ *   [G85] Gross, D. (1985). Data sources for parameters used in predictive
+ *         modeling of fire growth and smoke spread. NBSIR 85-3223, National
+ *         Bureau of Standards. doi:10.6028/NBS.IR.85-3223. Table 2 (each
+ *         material from 20 C, pp. 9 to 16), Table 3 (room temperature, p. 21),
+ *         Table 4 (total normal emissivity, p. 22).
+ *   [P88] Peacock, R. D., Davis, S. and Lee, B. T. (1988). An experimental
+ *         data set for the accuracy assessment of room fire models. NBSIR
+ *         88-3752. doi:10.6028/NBS.IR.88-3752. Table 2, p. 98.
+ *   [C92] Portier, R. W., Reneke, P. A., Jones, W. W. and Peacock, R. D.
+ *         (1992). A user's guide for CFAST version 1.6. NISTIR 4985.
+ *         doi:10.6028/NIST.IR.4985. Appendix C, the thermal database
+ *         THERMAL.DF, pp. 97 and 98.
+ *   [FDS] McGrattan, K. et al. Fire Dynamics Simulator User's Guide. NIST SP
+ *         1019, 6th ed. (FDS 6.9.1). doi:10.6028/NIST.SP.1019. Table 23.15,
+ *         p. 413: MATL EMISSIVITY defaults to 0.9.
+ *   [N10] Phan, L. T., McAllister, T. P., Gross, J. L. and Hurley, M. J.
+ *         (eds) (2010). Best practice guidelines for structural fire
+ *         resistance design of concrete and steel buildings. NIST TN 1681.
+ *         doi:10.6028/NIST.TN.1681. Section 5.2.1, pp. 122 to 127 (EN
+ *         1993-1-2's steel properties).
+ *   [J14] Vassart, O., Zhao, B., Cajot, L.-G., Robert, F., Meyer, U. and
+ *         Frangi, A. (2014). Eurocodes: Background & Applications. Structural
+ *         fire design. Worked examples. JRC, EUR 26698 EN. doi:10.2788/85432
+ *         (a DOI of the EU Publications Office, not Crossref).
+ *   [I08] ISO 16293-1:2008, Glass in building, basic soda lime silicate
+ *         glass products, Part 1, Table 1 (read in the publisher's open
+ *         preview).
+ *   [R85] Rubin, M. (1985). Optical properties of soda lime silica glasses.
+ *         Solar Energy Materials 12(4), 275-288.
+ *         doi:10.1016/0165-1633(85)90052-8. Its abstract (LBL-13572): the
+ *         hemispherical total emissivity is 0.837 at 20 C.
  *
  *   stone      the solver's own default (flamescapes.js INERT[0]: the
  *              Flamescapes paper's Table 4 class, emissivity the solver's).
- *   gypsum     FDS validation inputs, MATL 'GYPSUM' of the WTC and UL FSRI
- *              cases (firemodels/fds Validation; tools/calibration/data/wtc.json,
- *              fsri.json): rho 790, c 0.90 kJ/(kg K), k 0.16, eps 0.9.
- *   concrete   FDS validation inputs, MATL 'CONCRETE' of the ATF Corridors,
- *              UL FSRI and UL/NIST cases (tools/calibration/data/atf.json,
- *              fsri.json, ulnist.json): rho 2280, c 1.04, k 1.8, eps 0.9.
- *   brick      Drysdale, An Introduction to Fire Dynamics, 3rd ed. (2011),
- *              Table 2.1, "brick (common)": k 0.69, rho 1600, c 840. Table 2.1
- *              gives no emissivity: 0.9, as the solver's stone and the FDS
- *              inputs' non-metallic surfaces (an assumption).
- *   glass      EN 572-1:2012, Table 1, soda lime silicate glass: rho 2500,
- *              c 720, k 1.0, corrected emissivity 0.837.
- *   steel      EN 1993-1-2:2005, carbon steel at 20 C: rho 7850 (3.2.2),
- *              c 425 + 0.773 T - 1.69e-3 T^2 + 2.22e-6 T^3 = 440 (3.4.1.2),
- *              k 54 - 0.0333 T = 53.3 (3.4.1.3), eps 0.7 (2.2 (2)).
- *   softwood   EN 1995-1-2:2004, Annex B, at 20 C: c 1530 (Table B.1), k 0.12
- *              (Table B.2); rho 420, the mean density of strength class C24
- *              (EN 338:2016, Table 1); eps 0.8, EN 1991-1-2:2002 3.1 (6)'s
- *              value where a material part gives none.
- *   mineralWool EN ISO 10456:2007, Table 3: mineral wool, c 1030, density 10 to
- *              200 (here 100, a stone wool slab); k 0.04, a declared value
- *              typical of EN 13162 products (0.030 to 0.045; a product declares
- *              its own); eps 0.9 (an assumption, as brick).
+ *              Not part of this check.
+ *   gypsum     790, 900, 0.16, 0.9: [C92] p. 98, THERMAL.DF's GYPSUM entry
+ *              "[0.16 900. 790. 0.016 0.90]". The FDS validation inputs' MATL
+ *              'GYPSUM' of the WTC and NIST FSE 2008 cases (no FYI given;
+ *              tools/calibration/data/wtc.json, fse.json; the FSRI walls take
+ *              it from WTC) carry the same values. Ranges read: rho 770 to 930
+ *              ([G85] p. 11: standard board 790, type X 770; [P88] 930), c 900
+ *              to 1090 ([G85] 900; [P88] 1090), k 0.16 to 0.18 ([G85] type X
+ *              0.16, standard 0.18; [P88] 0.17), eps 0.90 ([G85] p. 22). Kept:
+ *              inside every range, and the harness's own gypsum.
+ *   concrete   2280, 1040, 1.8, 0.9: [P88] Table 2, concrete floor (its
+ *              reference 13: Khoudja 1988, NBS-GCR 88-544). It is the FDS ATF
+ *              Corridors input's MATL 'CONCRETE' (FYI 'NBSIR 88-3752'), which
+ *              the harness's ATF, FSRI and UL/NIST floors use. [P88] gives no
+ *              emissivity, so FDS gave it its default, 0.9 ([FDS]). Ranges
+ *              read: rho 2200 to 2300 ([G85] p. 10 and [C92] 2200; [J14] p. 9,
+ *              Table 1.3.1, 2300), c 900 to 1040 ([J14] 900, EN 1992-1-2's dry
+ *              value; [G85] and [C92] 1000), k 1.75 to 2.0 ([G85] and [C92]
+ *              1.75; [J14] 2.0), eps 0.7 to 0.94 ([J14] p. 183, EN 1992-1-2
+ *              Section 2, 0.7; [G85] p. 22 and [C92] 0.94). Kept: inside every
+ *              range, and the harness's own concrete.
+ *   brick      1900, 750, 0.72, 0.93: [G85] p. 9, clay brick (common) at
+ *              20 C, and p. 22, clay brick at 20 C. Changed from 1600, 840,
+ *              0.69, 0.9: Drysdale, An Introduction to Fire Dynamics, 3rd ed.,
+ *              Table 2.1, could not be read to check them, and the same three
+ *              numbers appear in [FDS] (section 8.1, p. 73) only as an
+ *              illustrative input without a source.
+ *   glass      2500, 750, 1.0, 0.837: rho and k [I08] Table 1 (2500 at 18 C,
+ *              1 W/(m K)); c [G85] p. 21, glass (soda-lime) at room
+ *              temperature; eps [R85], hemispherical. Ranges read: rho 2500
+ *              ([G85], [C92] too), c 750 to 850 ([G85] 750; [C92] p. 97, 760;
+ *              [I08] 850, at 50 C), k 1.0 to 1.4 ([G85] 1.2; [C92] 1.4), eps
+ *              0.837 to 0.95 ([G85] p. 22, total normal; [C92] 0.95). c changed
+ *              from 720 (EN 572-1:2012, Table 1, which could not be read to
+ *              check) to the one room-temperature value read; c rises with
+ *              temperature, so [I08]'s 850 at 50 C is the larger. eps kept: a
+ *              surface radiating into a half space takes the hemispherical
+ *              value, which for glass is below the normal one.
+ *   steel      7850, 440, 53.3, 0.7: EN 1993-1-2:2005, carbon steel at 20 C,
+ *              read in [N10]: rho 7850 (p. 122), c 425 + 0.773 T - 1.69e-3 T^2
+ *              + 2.22e-6 T^3 = 439.8 (eq. 5.6a, p. 125), k 54 - 0.0333 T = 53.3
+ *              (eq. 5.7a, p. 127); and in [J14]: rho_a 7850 and surface
+ *              emissivity eps_m 0.7 (p. 55). Ranges read: c 440 to 480 and k
+ *              53.3 to 62 ([G85] p. 16: 480, 62), eps 0.7 to 0.95 ([G85] p. 22,
+ *              steel rough, oxidised). Kept: the whole row from one source, the
+ *              one structural fire design uses.
+ *   softwood   400, 1630, 0.12, 0.9: [G85] p. 14, wood of dry density 400
+ *              (pine, spruce, hemlock, redwood) at 10 % moisture: k 0.12, c
+ *              1630. The table's own k rho c (78e3) is 0.12 x 400 x 1630, so
+ *              its c is per kg of dry wood and goes with the dry density. eps
+ *              [G85] p. 22, wood (many species). Ranges read: rho 400 to 540
+ *              ([C92] p. 97, PINEWOOD 540), c 1210 to 2500 ([G85] 1210 dry,
+ *              2050 at 20 %; [C92] 2500), k 0.11 to 0.14 ([G85]; [C92] 0.12),
+ *              eps 0.8 to 0.9 ([C92] 0.8). Changed from 420, 1530, 0.12, 0.8
+ *              (EN 338:2016 Table 1, EN 1995-1-2:2004 Annex B, EN 1991-1-2:2002
+ *              3.1 (6)): those could not be read to check. rho c moves by 1.5 %
+ *              (652 against 643 kJ/(m^3 K)); eps takes [G85]'s measured value
+ *              over [C92]'s, which gives no basis.
+ *   mineralWool 130, 900, 0.036, 0.9: [G85] p. 15, mineral fiber
+ *              (Thermafiber) at 20 C; eps [C92] p. 97, GLASFIBR (glass fibre
+ *              insulation). Ranges read: rho 32 to 130 ([C92] GLASFIBR 32;
+ *              [G85] p. 21, rock or glass fiber insulation 50), c 720 to 900
+ *              ([C92] 720; [G85] p. 21, 800), k 0.036 to 0.040 ([C92] 0.036;
+ *              [G85] p. 21, 0.040), eps 0.9 to 0.97 ([P88] and [C92] KAOWOOL,
+ *              ceramic fibre, 0.97). Changed from 100, 1030, 0.04 (EN ISO
+ *              10456:2007 Table 3, which could not be read to check): the one
+ *              row read that gives all three for a board of a lining's density.
+ *              eps kept: the glass-fibre value; 0.97 is refractory ceramic
+ *              fibre's.
  */
 export const LININGS = Object.freeze({
   stone: Object.freeze({ ...INERT[0], name: "stone", label: "stone (the solver's default)" }),
   gypsum: Object.freeze({ name: "gypsum", label: "gypsum board", rho: 790, c: 900, k: 0.16, eps: 0.9 }),
   concrete: Object.freeze({ name: "concrete", label: "concrete", rho: 2280, c: 1040, k: 1.8, eps: 0.9 }),
-  brick: Object.freeze({ name: "brick", label: "brick", rho: 1600, c: 840, k: 0.69, eps: 0.9 }),
-  glass: Object.freeze({ name: "glass", label: "glass", rho: 2500, c: 720, k: 1.0, eps: 0.837 }),
+  brick: Object.freeze({ name: "brick", label: "brick", rho: 1900, c: 750, k: 0.72, eps: 0.93 }),
+  glass: Object.freeze({ name: "glass", label: "glass", rho: 2500, c: 750, k: 1.0, eps: 0.837 }),
   steel: Object.freeze({ name: "steel", label: "carbon steel", rho: 7850, c: 440, k: 53.3, eps: 0.7 }),
-  softwood: Object.freeze({ name: "softwood", label: "softwood timber (thermal only)", rho: 420, c: 1530, k: 0.12, eps: 0.8 }),
-  mineralWool: Object.freeze({ name: "mineralWool", label: "mineral wool", rho: 100, c: 1030, k: 0.04, eps: 0.9 }),
+  softwood: Object.freeze({ name: "softwood", label: "softwood timber (thermal only)", rho: 400, c: 1630, k: 0.12, eps: 0.9 }),
+  mineralWool: Object.freeze({ name: "mineralWool", label: "mineral wool", rho: 130, c: 900, k: 0.036, eps: 0.9 }),
 });
 
 /**

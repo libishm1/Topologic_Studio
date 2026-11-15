@@ -61,6 +61,20 @@ test("(a) IFC material names map to the lining table, first rule first", () => {
   assert.deepEqual([LININGS.stone.rho, LININGS.stone.c, LININGS.stone.k, LININGS.stone.eps], [INERT[0].rho, INERT[0].c, INERT[0].k, INERT[0].eps]);
 });
 
+test("(a) the lining table holds the values checked against their sources (plan 17.5, 2026-11-15)", () => {
+  const checked = {
+    gypsum: [790, 900, 0.16, 0.9],
+    concrete: [2280, 1040, 1.8, 0.9],
+    brick: [1900, 750, 0.72, 0.93],
+    glass: [2500, 750, 1.0, 0.837],
+    steel: [7850, 440, 53.3, 0.7],
+    softwood: [400, 1630, 0.12, 0.9],
+    mineralWool: [130, 900, 0.036, 0.9],
+  };
+  for (const [key, want] of Object.entries(checked)) assert.deepEqual([LININGS[key].rho, LININGS[key].c, LININGS[key].k, LININGS[key].eps], want, key);
+  assert.deepEqual(Object.keys(LININGS).sort(), ["stone", ...Object.keys(checked)].sort());
+});
+
 test("(a) a layered lining lumps as the harness does, rho over the layers' own thickness", () => {
   const m = layered([{ key: "gypsum", thickness: 0.0125 }, { key: "concrete", thickness: 0.15 }]);
   const mass = 790 * 0.0125 + 2280 * 0.15;
@@ -94,7 +108,7 @@ test("(a) resolveLinings: none asked is null; groups get slots; at most MATERIAL
   assert.equal(lin.slots()[0].elements, 2);
   // "ifc": each element its own material, by item.
   const ifc = resolveLinings("ifc", new Map([[1, { kind: "material", name: "Brick", materials: ["Brick"] }]]));
-  assert.equal(ifc.inert[ifc.materialOf(geo.walls[0], "walls")].rho, 1600);
+  assert.equal(ifc.inert[ifc.materialOf(geo.walls[0], "walls")].rho, 1900);
   assert.equal(ifc.inert[ifc.materialOf(geo.walls[1], "walls")].rho, INERT[0].rho);
   // Six distinct materials cannot fit the solver's five slots.
   const six = resolveLinings({ walls: "gypsum", floors: "concrete", roofs: "brick", stairs: "glass", obstacles: "steel", doors: "softwood" });
