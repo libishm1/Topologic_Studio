@@ -854,8 +854,13 @@ function leaves(x, p = "", out = new Map()) {
   } else out.set(p, x);
   return out;
 }
-/** A timing leaf of the GPU check: its wall times in ms (compileMs, ms, cpuMs, gpuMs, encodeMsPerStep, gpuGridOnlyMs), the leaf's last name. */
-const TIMING = /(^|\.)(compileMs|ms|cpuMs|gpuMs|encodeMsPerStep|gpuGridOnlyMs)$/;
+/**
+ * A timing leaf of the GPU check: its wall times in ms (a leaf named
+ * compileMs, ms, cpuMs, gpuMs, encodeMsPerStep or gpuGridOnlyMs, anything
+ * under an `ms` object, as phase full's ms.cpu and ms.gpu) and every leaf of
+ * a phase's `timing` list (walls, soot and zones: ms a step on and off).
+ */
+const TIMING = /(^|\.)(compileMs|ms|cpuMs|gpuMs|encodeMsPerStep|gpuGridOnlyMs)$|(^|\.)ms\.|(^|\.)timing(\[|\.|$)/;
 
 async function checkE() {
   console.log("\n(e) Off is off");
