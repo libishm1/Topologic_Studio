@@ -22,7 +22,10 @@
  *     temperatures and add the deposits after, since 2026-11-09; in joules
  *     with surfaceRayStart, calibration plan 13.25; with surfaceEmitFloor as
  *     well a surface emits from just above ambient, plan 13.26, its tallies
- *     kept on the CPU only); embers' spot-ignition test once per cell and step;
+ *     kept on the CPU only); with vapourEnthalpy, a porous fuel cell's vapour
+ *     enters its gas with the heat its solid gives up (plan 16.16 item 15, in
+ *     float32, its tallies kept on the CPU only);
+ *     embers' spot-ignition test once per cell and step;
  *     flame particles beyond their share refused by the same hash of cell and
  *     step as the CPU's (since 2026-11-09; before, by whichever thread came last);
  *     random numbers from a per-thread PCG hash. With radiation and particles
@@ -418,6 +421,8 @@ class GpuSim {
       // Surfaces emit from just above ambient (flamescapes.js surfaceFloorOf, plan 13.26 item 11): theta with the item on, else
       // emitAbove (every comparison as before); and a warm surface's rays, `rays` unless surfaceWarmRays acts.
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),
+      // The solid's vapour enters the gas with the heat the solid gives up (flamescapes.js vapourEnthalpy, plan 16.16 item 15).
+      vapourEnthalpy: P.vapourEnthalpy > 0 ? 1 : 0,
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -1048,6 +1053,23 @@ class GpuSim {
       radiatedOut: this.surfaceRaysOn ? sum(2 * N + 2 * W + 2 + this.nPart) : null,
       ...(apply ? { T: f.slice(at, at + N), Ts: f.slice(at + N, at + 2 * N), wallT: nodes ? f.slice(at + 2 * N, at + 2 * N + nodes) : null } : {}),
     };
+  }
+
+  /**
+   * The chemistry pass alone, for the checks (tools/vapour-enthalpy-check.mjs,
+   * calibration plan 16.16 (d)1); no run calls it. From the uploaded state
+   * (the CPU solver this GPU twin was made from), at its step number, one
+   * chemistry pass of dt, then the whole fields (readFields).
+   */
+  async chemistryPass({ dt = this.sim.P.dt } = {}) {
+    this.setParams({ dt, stepNo: this.sim.steps || 0, time: this.time });
+    this.writeParams();
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.dispatch(pass, "chemistry");
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return this.readFields();
   }
 
   /**

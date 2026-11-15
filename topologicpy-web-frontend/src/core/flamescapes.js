@@ -69,6 +69,15 @@
  *     lumped solid or a one-dimensional wall emits from 10 K above ambient,
  *     not from 500 K (surfaceFloorOf), and what it omits below that floor,
  *     what the cap holds back and the stage's float32 round-off are counted.
+ *   - With vapourEnthalpy (plan 16.16 item 15, read with the coordinator's
+ *     decisions 16.17; off by default), the mass a solid gives its gas
+ *     (steam, a liquid's vapour, pyrolysate, oxidation products) enters with
+ *     the sensible heat the solid's own update gives up with it: the gas cell
+ *     keeps its own heat above ambient and receives exactly that heat, mixed
+ *     at constant pressure (vapourBlock, vapourMix). Before, the mass entered
+ *     at the gas cell's temperature, its heat taken from nowhere, while the
+ *     solid's share went to nothing (plan 16.12, finding 2; 16.17). Enthalpy
+ *     only: the volume the vapour takes is item 16's.
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
@@ -253,6 +262,17 @@ export const DEFAULTS = Object.freeze({
   // number; null casts `rays`, as before (plan 13.26, "An option that holds
   // the cost down"; the coordinator's decision 9).
   surfaceWarmRays: null,
+  // The solid's vapour enters the gas with the heat the solid gives up
+  // (calibration plan 16.16, item 15, with the coordinator's decisions 16.17;
+  // chemistry, vapourBlock): the gas cell keeps its own sensible heat above
+  // ambient and receives exactly the sensible heat above ambient that the
+  // solid's own update removes with the mass that leaves it (water, a
+  // liquid's vapour, pyrolysate, oxidation products), mixed at constant
+  // pressure; the solid's update is unchanged. 0 adds the mass at the gas
+  // cell's temperature, as before, which made heat in the gas and destroyed
+  // the solid's share (plan 16.12, finding 2; 16.17). Enthalpy only: the
+  // vapour's volume is item 16's. Off until its checks pass and the user agrees.
+  vapourEnthalpy: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -508,7 +528,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}) },
+    // With vapourEnthalpy (plan 16.16 point 8): the sensible heat the solids gave the gas with their mass (J), that mass (kg),
+    // and the explicit heats that left the thermal books with it, the pyrolysis endotherm and the latent heats (J).
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.vapourEnthalpy > 0 ? { vapourEnthalpy: 0, vapourMass: 0, pyrolysisEndotherm: 0, evaporationHeat: 0 } : {}) },
   };
 }
 
@@ -1653,6 +1675,8 @@ function chemistry(sim, dt) {
   sim.solidLoss.fill(0);
   let released = 0;
   let burnt = 0;
+  // Item 15 (plan 16.16, 16.17): with vapourEnthalpy, each solid-fuel block runs as vapourBlock.
+  const ve = P.vapourEnthalpy > 0;
   for (let c = 0; c < sim.N; c += 1) {
     const kc = sim.kind[c];
     // ---- solid fuel ----
@@ -1674,6 +1698,12 @@ function chemistry(sim, dt) {
         }
         if (gcell < 0) continue;
       }
+      // Item 15: the same block, with the vapour's enthalpy (vapourBlock); below, as before.
+      if (ve) {
+        vapourBlock(sim, c, kc, gcell, dt, sup, sys, vapourOut);
+        released += vapourOut.heat;
+        burnt += vapourOut.burnt;
+      } else {
       const fuel = sim.fuels[sim.fuelKind[c]];
       const st = sim.stoich[sim.fuelKind[c]];
       const C = solidCapacity(sim, c);
@@ -1790,6 +1820,7 @@ function chemistry(sim, dt) {
         }
       }
       }
+      }
     }
     // ---- gas combustion, Eqs. 9, 10, 12 ----
     if (kc !== SOLID) {
@@ -1824,6 +1855,204 @@ function chemistry(sim, dt) {
   sim.stats.hrr = released / dt;
   sim.stats.released += released;
   sim.stats.burnt += burnt;
+}
+
+/**
+ * The chemistry stage alone, for the checks (tools/vapour-enthalpy-check.mjs,
+ * calibration plan 16.16 point 9); no run calls it.
+ */
+export const chemistryStage = chemistry;
+
+/** What vapourBlock hands back to chemistry: the oxidation's heat released and the fuel it burnt. */
+const vapourOut = { heat: 0, burnt: 0 };
+
+/**
+ * Item 15 (calibration plan 16.16, with the coordinator's decisions 16.17):
+ * the solid-fuel block of `chemistry` with vapourEnthalpy on. The solid's
+ * update is the block's own, line for line (point 6). Beside it:
+ *   - before the block's first change to its gas cell g, the gas's sensible
+ *     heat above ambient, H0 = rho V cp_mix(Y) (T_g - Ta) (point 2);
+ *   - E_in, the sensible heat above ambient that the solid's own update
+ *     removes from C_s (T_s - Ta) by changing C_s, each change at the T_s of
+ *     that moment, from the stored masses (point 3): the water at T_s after
+ *     its latent heat; a liquid's skin after its latent heat; the skin less a
+ *     metal's ash before the oxidation's heat; the skin before the endotherm;
+ *     the fresh fuel before it is mixed in; and the last 1e-7 kg or less,
+ *     zeroed at burn-out;
+ *   - after the block's last change to g, T_g = Ta + (H0 + E_in) / (rho' V
+ *     cp_mix(Y')) with rho' and Y' as changeGas left them (point 4): the gas
+ *     keeps its own heat through the change of composition, as the burner
+ *     keeps it (burnInCell), and the mass brings E_in. A block that moved no
+ *     mass and gave up no heat leaves T_g as it was.
+ * The volume the vapour takes (point 5) is item 16's (16.17, decision 2).
+ * Tallies (point 8): E_in, the mass the solid gave the gas, the pyrolysis
+ * endotherm and the latent heats. The oxidation's heat and the fuel it burnt
+ * go back to chemistry through `out`, which adds them as the block above does.
+ */
+function vapourBlock(sim, c, kc, gcell, dt, sup, sys, out) {
+  const { P } = sim;
+  const Ta = P.ambient;
+  out.heat = 0;
+  out.burnt = 0;
+  const fuel = sim.fuels[sim.fuelKind[c]];
+  const st = sim.stoich[sim.fuelKind[c]];
+  const C = solidCapacity(sim, c);
+  const gasMass = sim.rho[gcell] * sim.V;
+  const o2 = sim.Y[gcell * NS + SPECIES.O2] * gasMass;
+  // Point 2: the gas's heat above ambient before the block's first change to it.
+  const H0 = gasMass * mixtureCp(sim.Y, gcell * NS) * (sim.T[gcell] - Ta);
+  const cf = fuelCp(sim, c);
+  let Ein = 0, moved = 0, endotherm = 0, latent = 0;
+  // Evaporation: water leaves with the heat above 100 C.
+  if (sim.moisture[c] > 0 && sim.Ts[c] > 373.15) {
+    const dw = Math.min(sim.moisture[c], (C * (sim.Ts[c] - 373.15)) / P.latentHeat);
+    const w0 = sim.moisture[c];
+    sim.moisture[c] -= dw;
+    sim.Ts[c] -= (dw * P.latentHeat) / C;
+    addGas(sim, gcell, SPECIES.H2O, dw);
+    // Point 3: the water's capacity leaves at T_s after its latent heat.
+    Ein += 4186 * (w0 - sim.moisture[c]) * (sim.Ts[c] - Ta);
+    moved += dw;
+    latent += dw * P.latentHeat;
+  }
+  // A liquid first item (fire classes B and K) evaporates instead (chemistry).
+  if (fuel.liquid) {
+    if (sim.Ts[c] > fuel.liquid.boiling) {
+      const skin0 = skinMass(sim, c);
+      let dv = Math.min(skin0, (C * (sim.Ts[c] - fuel.liquid.boiling)) / fuel.liquid.latent, poolCap(fuel.liquid, sim.area[c], dt));
+      if (sup && sup.tau[c] > 0 && fuel.water?.evans !== false) dv *= evansFactor(sup, c, dv, sim.time, dt);
+      // Foam over the pool: the share of its evaporation the blanket leaves.
+      if (sys && sys.room[gcell]) {
+        const left = sys.state[sys.room[gcell] * STATE.stride + STATE.blanket];
+        if (left < 1) {
+          sys.rooms[sys.room[gcell] - 1].stats.withheld += dv * (1 - left);
+          dv *= left;
+        }
+      }
+      if (dv > 0) {
+        sim.fuelMass[c] -= dv;
+        sim.Ts[c] -= (dv * fuel.liquid.latent) / C;
+        addGas(sim, gcell, SPECIES.FUEL, dv);
+        // Point 3: the skin's capacity leaves at T_s after its latent heat (none while the pool holds more than its skin).
+        Ein += cf * (skin0 - skinMass(sim, c)) * (sim.Ts[c] - Ta);
+        moved += dv;
+        latent += dv * fuel.liquid.latent;
+        sim.fuelVapourKind ??= new Uint8Array(sim.N);
+        sim.fuelVapourKind[gcell] = sim.fuelKind[c];
+        sim.solidLoss[c] = dv;
+        if (sim.fuelMass[c] <= 1e-7) {
+          // Point 3, burn-out: the last fuel, zeroed, gives its heat to the gas; its mass is dropped, as before.
+          const last = skinMass(sim, c);
+          sim.fuelMass[c] = 0;
+          Ein += cf * (last - skinMass(sim, c)) * (sim.Ts[c] - Ta);
+          if (kc === POROUS && sim.inertC[c] === 0) {
+            sim.kind[c] = GAS;
+            sim.kindVersion += 1;
+          }
+        }
+      }
+    }
+  } else {
+    // Oxidation, Eq. 15, and pyrolysis, Eq. 14 (chemistry).
+    const skin = skinMass(sim, c);
+    const ko = arrhenius(P.oxidationA, P.oxidationE, sim.Ts[c]) * (sim.Y[gcell * NS + SPECIES.O2] / Y_O2_AIR);
+    let dOx = skin * (1 - survives(ko, dt));
+    dOx = Math.min(dOx, o2 / st.o2);
+    // Clean agent at or above the class A extinguishing concentration in
+    // the gas beside the fuel: no oxidation (pyrolysis goes on below).
+    if (sys && sys.room[gcell]) {
+      const o = sys.room[gcell] * STATE.stride;
+      if (sys.state[o + STATE.agent] >= sys.state[o + STATE.extA]) {
+        sys.rooms[sys.room[gcell] - 1].stats.oxBlocked += dOx;
+        dOx = 0;
+      }
+    }
+    const starved = 1 - Math.min(1, sim.Y[gcell * NS + SPECIES.O2] / Y_O2_AIR);
+    const kp = arrhenius(P.pyrolysisA, P.pyrolysisE, sim.Ts[c]) * (0.25 + 0.75 * starved);
+    let dPy = Math.max(0, skin - dOx) * (1 - survives(kp, dt));
+    // Evans's cap under an open sprinkler: both reactions scaled alike.
+    if (sup && sup.tau[c] > 0 && fuel.water?.evans !== false) {
+      const f = evansFactor(sup, c, dOx + dPy, sim.time, dt);
+      dOx *= f;
+      dPy *= f;
+    }
+    if (dOx > 0) {
+      sim.fuelMass[c] -= dOx;
+      const ash0 = sim.inertC[c];
+      // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
+      if (st.ash > 0) sim.inertC[c] += st.ash * dOx * 900;
+      // Point 3: the skin's capacity, less a metal's ash, leaves at T_s before the oxidation's heat.
+      Ein += (cf * (skin - skinMass(sim, c)) - (sim.inertC[c] - ash0)) * (sim.Ts[c] - Ta);
+      const heat = dOx * st.heat;
+      sim.Ts[c] += heat / Math.max(solidCapacity(sim, c), 1e-6);
+      addProducts(sim, gcell, st, dOx);
+      moved += dOx;
+      out.heat = heat;
+      out.burnt = dOx;
+      if (heat >= P.burningFlux * sim.area[c] * dt) sim.burning[c] = 1;
+    }
+    if (dPy > 0) {
+      const skin1 = skinMass(sim, c);
+      sim.fuelMass[c] -= dPy;
+      // Point 3: the skin's capacity leaves at T_s before the endotherm.
+      Ein += cf * (skin1 - skinMass(sim, c)) * (sim.Ts[c] - Ta);
+      sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
+      addGas(sim, gcell, SPECIES.FUEL, dPy * P.pyrolysisFuel);
+      addGas(sim, gcell, SPECIES.SOOT, dPy * (1 - P.pyrolysisFuel));
+      if (dPy > 0) sim.stats.sootReleased += dPy * (1 - P.pyrolysisFuel);
+      moved += dPy;
+      endotherm += dPy * P.pyrolysisHeat;
+      sim.fuelVapourKind ??= new Uint8Array(sim.N);
+      sim.fuelVapourKind[gcell] = sim.fuelKind[c];
+    }
+    sim.solidLoss[c] = dOx + dPy;
+    // Fresh fuel from the bulk replaces what reacted, at ambient
+    // temperature and with its water: mixing it in costs the layer heat.
+    const fresh = Math.min(dOx + dPy, Math.max(0, sim.fuelMass[c] - (skin - dOx - dPy)));
+    if (fresh > 0) {
+      // Point 3: the fresh fuel's capacity at T_s before the mixing (its water enters at ambient and changes nothing).
+      Ein += cf * fresh * (sim.Ts[c] - Ta);
+      const water = fuel.water?.dry ? 0 : fresh * P.moisture;
+      const Cfresh = fresh * fuelCp(sim, c) + water * 4186;
+      sim.moisture[c] += water;
+      const Cnow = solidCapacity(sim, c);
+      sim.Ts[c] =(sim.Ts[c] * Math.max(0, Cnow - Cfresh) + P.ambient * Cfresh) / Math.max(Cnow, 1e-9);
+    }
+    if (sim.burning[c] && sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+    if (sim.fuelMass[c] <= 1e-7) {
+      // Point 3, burn-out: the last fuel, zeroed, gives its heat to the gas; its mass is dropped, as before.
+      const last = skinMass(sim, c);
+      sim.fuelMass[c] = 0;
+      Ein += cf * (last - skinMass(sim, c)) * (sim.Ts[c] - Ta);
+      if (kc === POROUS && sim.inertC[c] === 0) {
+        sim.kind[c] = GAS; // burnt out
+        sim.kindVersion += 1;
+      }
+    }
+  }
+  // Point 4: the gas keeps H0 and receives E_in, mixed at constant pressure into the mass changeGas left.
+  if (moved > 0 || Ein !== 0) sim.T[gcell] = Ta + (H0 + Ein) / (sim.rho[gcell] * sim.V * mixtureCp(sim.Y, gcell * NS));
+  const s = sim.stats;
+  s.vapourEnthalpy += Ein;
+  s.vapourMass += moved;
+  s.pyrolysisEndotherm += endotherm;
+  s.evaporationHeat += latent;
+}
+
+/**
+ * Item 15's mixing at constant pressure (calibration plan 16.16 point 4, the
+ * closed form check (c) tests; the stage evaluates the same form on the
+ * stored state changeGas leaves): gas of mass m (kg), mass fractions Y
+ * (NS of them, nitrogen the rest) at T (K) receives dm[k] kg of each species
+ * (negative where it loses some) and E_in J above ambient Ta: T' = Ta + (m
+ * cp_mix(Y) (T - Ta) + E_in) / (m cp_mix(Y) + sum_k dm[k] cp_k), cp_mix
+ * being linear in Y. Returns T'.
+ */
+export function vapourMix(m, Y, T, dm, Ein, Ta = DEFAULTS.ambient) {
+  const C0 = m * mixtureCp(Y);
+  let C1 = C0;
+  for (let s = 0; s < NS; s += 1) C1 += dm[s] * CP[s];
+  return Ta + (C0 * (T - Ta) + Ein) / C1;
 }
 
 /**

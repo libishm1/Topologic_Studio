@@ -199,6 +199,10 @@ export const PARAMS = [
   // whose emitting faces are all at or below emitAbove (surfaceWarmRays; else
   // `rays`).
   ["surfaceFloor", "f32"], ["surfaceWarmRays", "u32"],
+  // The solid's vapour enters the gas with the heat the solid gives up
+  // (flamescapes.js vapourEnthalpy, vapourBlock; plan 16.16 item 15, 16.17):
+  // on, and a porous fuel cell's block then runs as chemSolidVapour.
+  ["vapourEnthalpy", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -2128,6 +2132,154 @@ ${perThread("systemsWet", "U.sysWetN", `
 // ------------------------------------------------------------------ chemistry (Alg. 1 lines 24 to 27)
 
 /**
+ * Item 15 (flamescapes.js vapourBlock; plan 16.16, 16.17): a porous fuel
+ * cell's block of chemCell with vapourEnthalpy on, in float32. The solid's
+ * update is chemCell's own, line for line. Beside it: the gas's sensible
+ * heat above ambient before the block (H0), what the solid's update gives up
+ * with the mass that leaves it (Ein, each change of its capacity at the Ts
+ * of that moment), and at the end the gas's T from H0 + Ein over its new
+ * heat capacity, mixed at constant pressure. No tallies (16.17, decision 4).
+ * Returns (heat released, fuel burnt).
+ */
+fn chemSolidVapour(c: u32) -> vec2<f32> {
+  var released = 0.0;
+  var burnt = 0.0;
+  let dt = U.dt;
+  let Ta = U.ambient;
+  let fk = ci[ix(iFuelKind, c)];
+  let st = fuelOf(fk);
+  var inertC = cf[ix(fInertC, c)];
+  let area = cf[ix(fArea, c)];
+  var fuel = cf[ix(fFuel, c)];
+  var moist = cf[ix(fMoist, c)];
+  var Ts = cf[ix(fTs, c)];
+  let C = capOf(inertC, fuel, area, moist, st.cp);
+  let gasMass = cf[ix(fRho, c)] * U.V;
+  let o2 = Y[c * NS + 1u] * gasMass;
+  // The gas's heat above ambient before the block's first change to it.
+  let H0 = gasMass * mixtureCp(c) * (cf[ix(fT, c)] - Ta);
+  var Ein = 0.0;
+  var moved = 0.0;
+  // Evaporation: water leaves with the heat above 100 C.
+  if (moist > 0.0 && Ts > 373.15) {
+    let dw = min(moist, (C * (Ts - 373.15)) / U.latent);
+    let w0 = moist;
+    moist -= dw;
+    Ts -= (dw * U.latent) / C;
+    addGas(c, 3u, dw);
+    // The water's capacity leaves at Ts after its latent heat.
+    Ein += 4186.0 * (w0 - moist) * (Ts - Ta);
+    moved += dw;
+  }
+  if (st.liquid != 0.0) {
+    // A liquid first item evaporates instead (chemCell).
+    if (Ts > st.boiling) {
+      var cap = 3.0e38;
+      if (st.mInf > 0.0) {
+        var size = 1.0;
+        if (st.kBeta > 0.0) { size = 1.0 - exp(-st.kBeta * sqrt(4.0 * area / 3.14159265)); }
+        cap = st.mInf * size * area * dt;
+      }
+      let skin0 = skinOf(fuel, area);
+      var dv = min(min(skin0, (C * (Ts - st.boiling)) / st.latent), cap);
+      if (waterBit(st, 2u)) { dv *= evans(c, dv); }
+      let rl = roomOf(c);
+      if (rl != 0u) {
+        let left = roomState(rl, 3u);
+        if (left < 1.0) { dv *= left; }
+      }
+      if (dv > 0.0) {
+        fuel -= dv;
+        Ts -= (dv * st.latent) / C;
+        addGas(c, 0u, dv);
+        // The skin's capacity leaves at Ts after its latent heat (none while the pool holds more than its skin).
+        Ein += st.cp * (skin0 - skinOf(fuel, area)) * (Ts - Ta);
+        moved += dv;
+        ci[ix(iVapour, c)] = fk;
+        cf[ix(fLoss, c)] = dv;
+        if (fuel <= 1e-7) {
+          // Burn-out: the last fuel, zeroed, gives its heat to the gas.
+          Ein += st.cp * skinOf(fuel, area) * (Ts - Ta);
+          fuel = 0.0;
+          if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+        }
+      }
+    }
+  } else {
+    // Oxidation, Eq. 15, then pyrolysis, Eq. 14 (chemCell).
+    let skin = skinOf(fuel, area);
+    let yO = Y[c * NS + 1u];
+    let ko = arrhenius(U.oxA, U.oxE, Ts) * (yO / Y_O2_AIR);
+    var dOx = skin * omexp(max(0.0, ko) * dt);
+    dOx = min(dOx, o2 / st.o2);
+    let ro = roomOf(c);
+    if (ro != 0u && roomState(ro, 0u) >= roomState(ro, 1u)) { dOx = 0.0; }
+    let starved = 1.0 - min(1.0, yO / Y_O2_AIR);
+    let kp = arrhenius(U.pyA, U.pyE, Ts) * (0.25 + 0.75 * starved);
+    var dPy = max(0.0, skin - dOx) * omexp(max(0.0, kp) * dt);
+    var f = 1.0;
+    if (waterBit(st, 2u)) { f = evans(c, dOx + dPy); }
+    dOx *= f;
+    dPy *= f;
+    if (dOx > 0.0) {
+      fuel -= dOx;
+      let ash0 = inertC;
+      // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
+      if (st.ash > 0.0) {
+        inertC += st.ash * dOx * 900.0;
+        cf[ix(fInertC, c)] = inertC;
+      }
+      // The skin's capacity, less a metal's ash, leaves at Ts before the oxidation's heat.
+      Ein += (st.cp * (skin - skinOf(fuel, area)) - (inertC - ash0)) * (Ts - Ta);
+      let heat = dOx * st.heat;
+      Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      addProducts(c, st, dOx, false);
+      moved += dOx;
+      released += heat;
+      burnt += dOx;
+      if (heat >= U.burnFlux * area * dt) { ci[ix(iBurning, c)] = 1u; }
+    }
+    if (dPy > 0.0) {
+      let skin1 = skinOf(fuel, area);
+      fuel -= dPy;
+      // The skin's capacity leaves at Ts before the endotherm.
+      Ein += st.cp * (skin1 - skinOf(fuel, area)) * (Ts - Ta);
+      Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      addGas(c, 0u, dPy * U.pyFuel);
+      addGas(c, 4u, dPy * (1.0 - U.pyFuel));
+      moved += dPy;
+      ci[ix(iVapour, c)] = fk;
+    }
+    cf[ix(fLoss, c)] = dOx + dPy;
+    // Fresh fuel from the bulk replaces what reacted, at ambient temperature and with its water.
+    let fresh = min(dOx + dPy, max(0.0, fuel - (skin - dOx - dPy)));
+    if (fresh > 0.0) {
+      // The fresh fuel's capacity at Ts before the mixing (its water enters at ambient and changes nothing).
+      Ein += st.cp * fresh * (Ts - Ta);
+      let water = select(fresh * U.moistFrac, 0.0, waterBit(st, 4u));
+      let Cfresh = fresh * st.cp + water * 4186.0;
+      moist += water;
+      let Cnow = capOf(inertC, fuel, area, moist, st.cp);
+      Ts = (Ts * max(0.0, Cnow - Cfresh) + U.ambient * Cfresh) / max(Cnow, 1e-9);
+    }
+    if (fuel <= 1e-7) {
+      // Burn-out: the last fuel, zeroed, gives its heat to the gas.
+      Ein += st.cp * skinOf(fuel, area) * (Ts - Ta);
+      fuel = 0.0;
+      if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+    }
+  }
+  cf[ix(fFuel, c)] = fuel;
+  cf[ix(fMoist, c)] = moist;
+  cf[ix(fTs, c)] = Ts;
+  // The gas keeps H0 and receives Ein, mixed at constant pressure into the mass changeGas left.
+  if (moved > 0.0 || Ein != 0.0) {
+    cf[ix(fT, c)] = Ta + (H0 + Ein) / (cf[ix(fRho, c)] * U.V * mixtureCp(c));
+  }
+  return vec2<f32>(released, burnt);
+}
+
+/**
  * Evaporation, oxidation (Eq. 15), oxygen-limited pyrolysis (Eq. 14) and gas
  * combustion (Eqs. 9, 10, 12) of one cell, as the CPU's chemistry. A porous
  * cell trades species with its own gas; solid cells hold no fuel (the runner
@@ -2141,6 +2293,12 @@ fn chemCell(c: u32) -> vec2<f32> {
   cf[ix(fLoss, c)] = 0.0;
   let dt = U.dt;
   if (kc == POROUS && cf[ix(fFuel, c)] > 0.0) {
+    // Item 15 (flamescapes.js vapourBlock): with vapourEnthalpy, the same block with the vapour's enthalpy; below, as before.
+    if (U.vapourEnthalpy != 0u) {
+      let r = chemSolidVapour(c);
+      released += r.x;
+      burnt += r.y;
+    } else {
     let fk = ci[ix(iFuelKind, c)];
     let st = fuelOf(fk);
     var inertC = cf[ix(fInertC, c)];
@@ -2248,6 +2406,7 @@ fn chemCell(c: u32) -> vec2<f32> {
     cf[ix(fFuel, c)] = fuel;
     cf[ix(fMoist, c)] = moist;
     cf[ix(fTs, c)] = Ts;
+    }
   }
   if (kc != SOLID) {
     let yF = Y[c * NS];
