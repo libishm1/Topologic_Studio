@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Item 16's checks (wiki/research/fire-calibration-plan-2026-11-11.md 16.19,
- * read with the coordinator's decisions 16.20): the gas a source adds pushes
+ * read with the coordinator's decisions 16.20; the second attempt's (e) by
+ * 16.24 with 16.25 and 16.28's bound): the gas a source adds pushes
  * out the gas it displaces (flamescapes.js sourceExpansion, moleChange,
  * expansionEnd). Every judged line prints PASS or FAIL with its figure, its
  * reference and its tolerance; REPORT lines are reported and not judged. No
@@ -20,11 +21,18 @@
  *   (d) mass and energy closure in (b)'s box; the item off reported.
  *       heat-closure.mjs's cases (d)4 are run apart, with --solver
  *       sourceExpansion=1.
- *   (e) CPU against GPU, in Chrome (playwright-core, as
- *       flamescapes-gpu-check.mjs): (e)1 the item's change of the expansion
- *       after one step from one state in four scenes; (e)2 the GPU check's
- *       agreement and onestep phases, the item on beside off, the largest and
- *       99th percentile |dT|. Its design phase is reported from the GPU check
+ *   (e) the GPU port, in Chrome (playwright-core, as flamescapes-gpu-check.mjs),
+ *       as 16.24 redesigned it after the first attempt failed on it (16.22):
+ *       (e)1 the term from identical inputs: an entry point appended to the
+ *       solver's own shader calls its changeGas on given cells, against
+ *       moleChange and log1p in float64 within 16.28's bound 2 E_t; (e)2 one
+ *       step from a shared state, each path against itself: every field the
+ *       step writes before the projection bit for bit the same with the item on
+ *       and off, and the GPU's step repeatable from one upload; (e)3 the term's
+ *       path into D: a copy of the GPU's files, served here, adds each call's
+ *       term to a probe, and D on minus D off must equal the probe's sum within
+ *       R_c. The first design of (e) (16.19) runs again and is reported, not
+ *       judged; the GPU check's design phase is reported from the GPU check
  *       itself (16.20, decision 4).
  *   (f) off is off: a validation burner box (and a sooty fuel beside it), 300
  *       steps, every field and stats entry against the base read from git;
@@ -33,11 +41,10 @@
  *       on the CPU here and on the GPU in Chrome. The fingerprints, the unit
  *       suite and the GPU check's comparison are run apart.
  *   (h) speed, reported: the fingerprint tool's two rooms, on and off, by stage.
- *   (i) with item 15, when the solver has it (vapourMix): one chemistry stage in
- *       item 15's scenes (a)1 to (a)4 (16.16) in the four settings of the two
- *       switches (16.20, decision 5: judged).
+ *   (i), the separation from item 15, is dropped (16.24 point 17): item 15's
+ *       first attempt failed (16.18).
  *
- *   node tools/source-expansion-check.mjs [--only a,b,c,d,e,f,h,i] [--base-rev 22c163f]
+ *   node tools/source-expansion-check.mjs [--only a,b,c,d,e,f,h] [--base-rev 22c163f]
  *        [--json out.json] [--chrome path] [--swiftshader] [--headed]
  */
 import { execFileSync } from "node:child_process";
@@ -56,7 +63,7 @@ const flag = (name, fallback) => {
   const i = args.indexOf(name);
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const ONLY = new Set(flag("--only", "a,b,c,d,e,f,h,i").split(","));
+const ONLY = new Set(flag("--only", "a,b,c,d,e,f,h").split(","));
 const BASE_REV = flag("--base-rev", "22c163f");
 const imp = (dir, f) => import(pathToFileURL(path.join(dir, f)).href);
 const F = await imp(CORE, "flamescapes.js");
@@ -547,11 +554,14 @@ async function checkF() {
     const s = sameState(branch, base, { skip: new Set(["sim.P"]) });
     const extra = s.onlyA.filter((k) => k !== "sim.sourceExpand");
     judge("f", `the validation burner box (${name}, 20 kW, radiant fraction 0.2, 16 rays), 300 steps, sourceExpansion 0 against the base: fields and stats that differ (${Object.keys(branch.stats).length} stats entries)`, s.diff.length === 0 && extra.length === 0 && s.onlyB.length === 0, s.diff.length + extra.length + s.onlyB.length, 0, 0, { diff: s.diff, onlyBranch: s.onlyA, onlyBase: s.onlyB });
+    // 16.24 point 19: with sourceExpansion 0 the stats carry no sourceShortfall (nor the item's other two tallies).
+    const tallies = ["sourceMoles", "sourceVolume", "sourceShortfall"].filter((k) => k in branch.stats);
+    judge("f", `the burner box (${name}), sourceExpansion 0: the item's tallies in the stats`, tallies.length === 0, tallies.length, 0, 0, { tallies });
     if (s.diff.length) report("f", `${name}: differing`, s.diff.slice(0, 20).join(", "));
     // With the item on, the same box differs (reported).
     const on = stepN(F.createSolver(burnerBox(fuel), { ...opts, sourceExpansion: 1 }), 300);
     const so = sameState(on, base, { skip: new Set(["sim.P"]) });
-    report("f", `the burner box (${name}), item on, against the base`, `${so.diff.length} differ (${so.diff.slice(0, 12).join(", ")}${so.diff.length > 12 ? ", ..." : ""}); sourceMoles ${on.stats.sourceMoles.toExponential(4)} mol, sourceVolume ${on.stats.sourceVolume.toExponential(4)} m^3`);
+    report("f", `the burner box (${name}), item on, against the base`, `${so.diff.length} differ (${so.diff.slice(0, 12).join(", ")}${so.diff.length > 12 ? ", ..." : ""}); sourceMoles ${on.stats.sourceMoles.toExponential(4)} mol, sourceVolume ${on.stats.sourceVolume.toExponential(4)} m^3, sourceShortfall ${on.stats.sourceShortfall.toExponential(4)} m^3`);
     // 2. sourceExpansion 1 with expansion 0, against the base with expansion 0.
     const e0 = stepN(F.createSolver(burnerBox(fuel), { ...opts, expansion: 0, sourceExpansion: 1 }), 300);
     const b0 = stepB(Fb.createSolver(burnerBox(fuel), { ...opts, expansion: 0 }), 300);
@@ -570,11 +580,13 @@ async function checkF() {
     const on = stepN(mk(F, { sourceExpansion: 1 }), 300);
     const base = stepB(mk(Fb, {}), 300);
     const s = sameState(on, base, { skip: new Set(["sim.P"]) });
-    const branchOnly = s.onlyA.filter((k) => !["sim.sourceExpand", "sim.stats.sourceMoles", "sim.stats.sourceVolume"].includes(k));
+    const branchOnly = s.onlyA.filter((k) => !["sim.sourceExpand", "sim.stats.sourceMoles", "sim.stats.sourceVolume", "sim.stats.sourceShortfall"].includes(k));
     let A = 0;
     for (const a of on.sourceExpand) A = Math.max(A, Math.abs(a));
     judge("f", `heat-closure's mix box on ${h} m (sealed, no fire, no soot; ${on.N} cells), 300 steps, sourceExpansion 1 against the base, CPU: fields and stats the base has that differ`, s.diff.length === 0 && branchOnly.length === 0 && s.onlyB.length === 0, s.diff.length + branchOnly.length + s.onlyB.length, 0, 0, { diff: s.diff });
-    report("f", `the mix box on ${h} m, item on`, `sourceMoles ${on.stats.sourceMoles}, sourceVolume ${on.stats.sourceVolume}, largest |A| ${A}; branch-only names: ${s.onlyA.join(", ")}`);
+    report("f", `the mix box on ${h} m, item on`, `sourceMoles ${on.stats.sourceMoles}, sourceVolume ${on.stats.sourceVolume}, sourceShortfall ${on.stats.sourceShortfall}, largest |A| ${A}; branch-only names: ${s.onlyA.join(", ")}`);
+    // 16.24 point 19: with sourceExpansion 1 and no source, sourceShortfall is 0.
+    judge("f", `the mix box on ${h} m, item on, no source: sourceShortfall`, on.stats.sourceShortfall === 0, on.stats.sourceShortfall, 0, 0);
   }
 }
 
@@ -614,63 +626,18 @@ async function checkH() {
       const ms = (performance.now() - t1) / STEPS;
       const fp = fingerprint([sim.T, sim.Ts, sim.Y, sim.u, sim.v, sim.w, sim.rho, sim.p, sim.fuelMass, sim.moisture, sim.parts.x.subarray(0, sim.parts.n * 3), Float64Array.of(sim.stats.released, sim.stats.radiated, sim.parts.n)]);
       const st = ["pilot", "chemistry", "spray", "deposition", "expansionEnd"].map((k) => `${k} ${((sim.profile[k] || 0) / STEPS).toFixed(3)}`).join(", ");
-      report("h", `${name}, item ${on ? "on" : "off"}`, `fingerprint ${fp}, released ${(sim.stats.released / 1e6).toFixed(4)} MJ, ${ms.toFixed(2)} ms a step; ms a step by stage: ${st}${on ? `; sourceMoles ${sim.stats.sourceMoles.toExponential(4)} mol, sourceVolume ${sim.stats.sourceVolume.toExponential(4)} m^3` : ""}`, { fingerprint: fp, ms, profile: Object.fromEntries(Object.entries(sim.profile).map(([k, v]) => [k, v / STEPS])) });
+      report("h", `${name}, item ${on ? "on" : "off"}`, `fingerprint ${fp}, released ${(sim.stats.released / 1e6).toFixed(4)} MJ, ${ms.toFixed(2)} ms a step; ms a step by stage: ${st}${on ? `; sourceMoles ${sim.stats.sourceMoles.toExponential(4)} mol, sourceVolume ${sim.stats.sourceVolume.toExponential(4)} m^3, sourceShortfall ${sim.stats.sourceShortfall.toExponential(4)} m^3` : ""}`, { fingerprint: fp, ms, profile: Object.fromEntries(Object.entries(sim.profile).map(([k, v]) => [k, v / STEPS])) });
     }
   }
 }
 
-// ---------------------------------------------------------------- (i) with item 15
-
-function checkI() {
-  if (typeof F.vapourMix !== "function") {
-    report("i", "not run", "this solver has no item 15 (no vapourMix)");
-    return;
-  }
-  const { A: clsA, B: clsB, D: clsD } = FC.FIRE_CLASSES;
-  // Item 15's scenes (a)1 to (a)4 (16.16), gas combustion off (gasA 0 where there is air), one porous cell in a 3 x 3 x 3 grid of open cells.
-  const scenes = [];
-  for (const T of [400, 900]) for (const share of [0.5, 4]) scenes.push({ id: `(a)1 N2 ${T} K, fuel ${share} x skin`, gas: null, T, Ts: 650, contents: share, fuel: clsA.fuel });
-  for (const share of [0.5, 4]) scenes.push({ id: `(a)2 air, gasA 0, fuel ${share} x skin`, gas: [0, 0.232], T: 400, Ts: 650, contents: share, fuel: clsA.fuel, gasA: 0 });
-  for (const share of [0.5, 4]) scenes.push({ id: `(a)3 heptane pool, N2 400 K, fuel ${share} x skin`, gas: null, T: 400, Ts: 400, item: share, fuel: clsB.fuel });
-  scenes.push({ id: "(a)4 magnesium, air, gasA 0", gas: [0, 0.232], T: 400, Ts: 500, item: 0.5, fuel: clsD.fuel, gasA: 0 });
-  for (const h of [0.2, 0.34]) {
-    for (const sc of scenes) {
-      const make = (v15, v16) => {
-        const scene = handScene(3, 3, 3, h);
-        const mid = at(scene.grid, 1, 1, 1);
-        const area = sc.contents ? DEFAULTS.contentsArea * h * h : DEFAULTS.itemArea;
-        const mass = (sc.contents ?? sc.item) * DEFAULTS.skinDensity * area;
-        if (sc.contents) scene.contents = { cells: [mid], masses: [mass] };
-        else scene.ignition = { cell: mid, mass };
-        const sim = F.createSolver(scene, { contentsFuel: sc.contents ? sc.fuel : INERT_FUEL, ignitionFuel: sc.fuel, ...COMMON, ...(sc.gasA === 0 ? { gasA: 0 } : {}), vapourEnthalpy: v15, sourceExpansion: v16 });
-        setGas(sim, sc.T, sc.gas);
-        sim.Ts[mid] = sc.Ts;
-        return { sim, mid };
-      };
-      const runs = {};
-      for (const v15 of [0, 1]) for (const v16 of [0, 1]) {
-        const { sim, mid } = make(v15, v16);
-        F.chemistryStage(sim, 0.1);
-        runs[`${v15}${v16}`] = { sim, mid };
-      }
-      const bitsEqual = (x, y) => Buffer.compare(Buffer.from(x.buffer, x.byteOffset, x.byteLength), Buffer.from(y.buffer, y.byteOffset, y.byteLength)) === 0;
-      const A11 = runs["11"].sim.sourceExpand, A01 = runs["01"].sim.sourceExpand;
-      const sameA = bitsEqual(A11, A01);
-      const mid = runs["11"].mid;
-      judge("i", `${h} m, ${sc.id}: item 16's A with item 15 on against off (A ${A11[mid].toExponential(4)} in the fuel's gas cell)`, sameA && A11[mid] !== 0, sameA ? 0 : 1, 0, 0);
-      for (const v15 of [0, 1]) {
-        const a = runs[`${v15}1`].sim, b = runs[`${v15}0`].sim;
-        const fields = ["T", "Y", "rho", "Ts"].filter((k) => !bitsEqual(a[k], b[k]));
-        judge("i", `${h} m, ${sc.id}, item 15 ${v15 ? "on" : "off"}: T, Y, rho and T_s with item 16 on against off, fields that differ`, fields.length === 0, fields.length, 0, 0, { fields });
-      }
-    }
-  }
-}
+// (i), the separation from item 15, is dropped (plan 16.24 point 17; 16.25 decision 4): item 15's first attempt
+// failed (16.18) and its branch is not merged.
 
 // ---------------------------------------------------------------- (e) and (f) on the GPU, in Chrome
 
 /** Runs in the page (serialised by Playwright): every helper is its own. */
-async function gpuSuite({ branch, base, only }) {
+async function gpuSuite({ branch, base, probe, only }) {
   const V = await import(branch + "voxelize.js");
   const F = await import(branch + "flamescapes.js");
   const R = await import(branch + "flamescapesRun.js");
@@ -684,7 +651,9 @@ async function gpuSuite({ branch, base, only }) {
   const runner = await G.createGpuRunner(adapter);
   if (!runner) return { error: "createGpuRunner returned null." };
   const info = adapter.info || {};
-  const out = { adapter: { vendor: info.vendor, architecture: info.architecture, description: info.description }, e1: [], e2: [], f: [] };
+  // e1 and e2: the first design of (e) (16.19), run again and reported (16.24, 16.25 decision 2).
+  // probe, shared: the second design's (e)1 to (e)3 (16.24 section 3, with 16.28's bound).
+  const out = { adapter: { vendor: info.vendor, architecture: info.architecture, description: info.description }, e1: [], e2: [], f: [], probe: null, shared: [] };
 
   // The GPU check's room (tools/flamescapes-gpu-check.mjs), its fuels and helpers.
   function box(x0, y0, z0, x1, y1, z1, material) {
@@ -732,10 +701,11 @@ async function gpuSuite({ branch, base, only }) {
   const withItem = (sim, on) => {
     const c = cloneSim(sim, { ...sim.P, sourceExpansion: on ? 1 : 0 });
     c.sourceExpand = on && c.P.expansion > 0 ? new Float64Array(sim.N) : null;
-    if (on) Object.assign(c.stats, { sourceMoles: 0, sourceVolume: 0 });
+    if (on) Object.assign(c.stats, { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 });
     else {
       delete c.stats.sourceMoles;
       delete c.stats.sourceVolume;
+      delete c.stats.sourceShortfall;
     }
     return c;
   };
@@ -763,6 +733,349 @@ async function gpuSuite({ branch, base, only }) {
     if (a === 0) return 2 ** -149;
     return 2 ** (Math.max(Math.floor(Math.log2(a)), -126) - 23);
   };
+
+  // ======== The second design of (e) (16.24 section 3, with 16.28's bound) ========
+  const u = 2 ** -24;
+  const THETA = Math.fround(1e-2);
+  const MN2 = 0.028;
+  /**
+   * 16.28's bound for one call of changeGas's term, from the call's float32 inputs: mass = rho V (the float32 rho and
+   * V the GPU holds, multiplied in float64), Y and d; Dbefore the GPU's D before the call. The reference is moleChange
+   * and Math.log1p in float64 (16.24 (e)1).
+   */
+  function boundEt(mass, Y, d, Dbefore) {
+    const r = F.moleChange(mass, Y, 0, d, { n: 0, dn: 0 });
+    const n = r.n, dn = r.dn;
+    if (!(dn !== 0 && n > 0 && dn > -n)) return { skip: true, n, dn };
+    let S = 0;
+    for (let q = 0; q < 6; q += 1) {
+      const m = Y[q] * mass;
+      S += Math.abs(m + d[q] < 0 ? -m : d[q]) / F.MOLAR[q];
+    }
+    const y = dn / n, t = Math.log1p(y), ay = Math.abs(y);
+    const En = 15 * u * (n + mass / MN2);
+    const Edn = 15 * u * S;
+    const Ey = (Edn + ay * En) / n + 5 * u * ay;
+    const series = ay < 1 ? 8 * u * ay + ay ** 5 / (5 * (1 - ay)) : Infinity;
+    const logb = (1 + y >= 0.5 && 1 + y <= 2 ? 2 ** -21 : 3 * ulp32(t)) + 2 * u * (1 + Math.abs(t));
+    const near = Math.abs(ay - THETA) <= Ey;
+    const Eln = near ? Math.max(series, logb) : ay < THETA ? series : logb;
+    const Et = Ey / (1 + y) + Eln + u * Math.abs(Dbefore + t);
+    return { skip: false, n, dn, y, t, tol: 2 * Et, branch: near ? "near the switch: the larger" : ay < THETA ? "series" : "log" };
+  }
+  const f32next = (x, steps) => {
+    const b = new Float32Array([x]), i = new Int32Array(b.buffer);
+    i[0] += x >= 0 ? steps : -steps;
+    return b[0];
+  };
+  async function readBuf(gpu, buffer, offset, count) {
+    const staging = gpu.device.createBuffer({ size: count * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = gpu.device.createCommandEncoder();
+    enc.copyBufferToBuffer(buffer, offset * 4, staging, 0, count * 4);
+    gpu.device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const a = new Float32Array(staging.getMappedRange().slice(0));
+    staging.unmap();
+    staging.destroy();
+    return a;
+  }
+
+  /**
+   * (e)1, the term from identical inputs (16.24; 16.28's bound and cases 2 and 5): an entry point appended to the text
+   * buildShader() returns calls the solver's own WGSL changeGas on given cells of a GpuSim's own buffers, and records
+   * the cell's D, rho and Y after each call. Nothing of the solver's text is edited.
+   */
+  async function probeE1() {
+    const MAXC = 6, IN = 2 + 6 * MAXC, OUTW = 8;
+    const wgsl = `${K.buildShader()}
+@group(0) @binding(17) var<storage, read> probeIn: array<f32>;
+@group(0) @binding(18) var<storage, read_write> probeOut: array<f32>;
+@compute @workgroup_size(1)
+fn probeChangeGas(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let k = gid.x;
+  let b = k * ${IN}u;
+  let c = u32(probeIn[b]);
+  let calls = u32(probeIn[b + 1u]);
+  for (var i = 0u; i < calls; i++) {
+    let o = b + 2u + i * 6u;
+    changeGas(c, array<f32, 6>(probeIn[o], probeIn[o + 1u], probeIn[o + 2u], probeIn[o + 3u], probeIn[o + 4u], probeIn[o + 5u]));
+    let w = (k * ${MAXC}u + i) * ${OUTW}u;
+    probeOut[w] = cf[ix(fD, c)];
+    probeOut[w + 1u] = cf[ix(fRho, c)];
+    for (var q = 0u; q < 6u; q++) { probeOut[w + 2u + q] = Y[c * 6u + q]; }
+  }
+}
+`;
+    const SP = F.SPECIES;
+    const classAf = FC.FIRE_CLASSES.A.fuel, classBf = FC.FIRE_CLASSES.B.fuel;
+    const stM = F.stoichiometry(F.METHANE), stA = F.stoichiometry(classAf), stB = F.stoichiometry(classBf);
+    const products = (st, dm, vapour) => {
+      const d = new Float64Array(6);
+      d[SP.O2] = -st.o2 * dm;
+      d[SP.CO2] = st.co2 * dm;
+      d[SP.CO] = st.co * dm;
+      d[SP.SOOT] = st.soot * dm;
+      d[SP.H2O] = st.h2o * dm;
+      if (vapour) d[SP.FUEL] = -dm;
+      return Float32Array.from(d);
+    };
+    const one = (s, v) => {
+      const d = new Float32Array(6);
+      d[s] = v;
+      return d;
+    };
+    const gas = (T, Yo) => {
+      const Y = new Float32Array(6);
+      for (const [k, v] of Object.entries(Yo)) Y[k] = v;
+      return { rho: Math.fround(F.gasDensity(T, Y, 0)), Y };
+    };
+    const air = { [SP.O2]: 0.232 };
+    const rows = [], cases = [], errors = [];
+    for (const h of [0.2, 0.34]) {
+      const N0 = 64;
+      const scene = { grid: { nx: 4, ny: 4, nz: 4, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N0 }, fraction: new Float32Array(N0 * V.MATERIALS), solid: new Uint8Array(N0), contents: { cells: [], masses: [] }, ignition: null, pilot: null };
+      const sim = F.createSolver(scene, { contentsFuel: classA, ignitionFuel: classA, sourceExpansion: 1, ...bare });
+      const gpu = runner.createSim(sim, {});
+      const dev = gpu.device, N = gpu.dims.N;
+      const V32 = Math.fround(sim.V);
+      dev.pushErrorScope("validation");
+      const module = dev.createShaderModule({ code: wgsl, label: "probe" });
+      const info = await module.getCompilationInfo();
+      const errs = info.messages.filter((m) => m.type === "error");
+      if (errs.length) return { error: `probe WGSL: ${errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join("; ")}` };
+      const pipeline = await dev.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "probeChangeGas" } });
+      const inBuf = dev.createBuffer({ size: IN * 4 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const outBuf = dev.createBuffer({ size: MAXC * OUTW * 4 * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      const byBinding = { 0: gpu.buf.U, 1: gpu.buf.cf, 2: gpu.buf.Y, 3: gpu.buf.ci, 10: gpu.buf.red, 17: inBuf, 18: outBuf };
+      const group = dev.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: Object.entries(byBinding).map(([b, buffer]) => ({ binding: Number(b), resource: { buffer } })) });
+      const scopeError = await dev.popErrorScope();
+      if (scopeError) return { error: `probe pipeline: ${scopeError.message}` };
+      // One dispatch: every listed cell's state written, the D field zeroed, each invocation's calls made.
+      const dispatch = async (inv, flag) => {
+        gpu.setParams({ sourceExpansion: flag });
+        gpu.writeParams();
+        dev.queue.writeBuffer(gpu.buf.cf, K.CF.D * N * 4, new Float32Array(N));
+        const input = new Float32Array(IN * inv.length);
+        inv.forEach((v, k) => {
+          dev.queue.writeBuffer(gpu.buf.cf, (K.CF.rho * N + v.c) * 4, Float32Array.of(v.rho));
+          dev.queue.writeBuffer(gpu.buf.Y, v.c * 6 * 4, v.Y);
+          input[k * IN] = v.c;
+          input[k * IN + 1] = v.ds.length;
+          v.ds.forEach((d, i) => input.set(d, k * IN + 2 + i * 6));
+        });
+        dev.queue.writeBuffer(inBuf, 0, input);
+        const enc = dev.createCommandEncoder();
+        const pass = enc.beginComputePass();
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(inv.length);
+        pass.end();
+        dev.queue.submit([enc.finish()]);
+        const outv = await readBuf(gpu, outBuf, 0, inv.length * MAXC * OUTW);
+        const Dfield = await readBuf(gpu, gpu.buf.cf, K.CF.D * N, N);
+        return { out: outv, D: Dfield };
+      };
+      const c0 = 21, c1 = 42;
+      const list = [];
+      const add = (group, label, st, ds, cell = c0) => list.push({ group, label, inv: [{ c: cell, rho: st.rho, Y: st.Y, ds }] });
+      // 1. (c)1's seven cases.
+      const c1cases = [
+        ["i", "air, 1000 K: the burner's products of 10 mg of METHANE", gas(1000, air), products(stM, 1e-5, false)],
+        ["ii", "Y_F 0.02, Y_O2 0.20, 1200 K: 1 mg of class A vapour burnt", gas(1200, { [SP.FUEL]: 0.02, [SP.O2]: 0.2 }), products(stA, 1e-6, true)],
+        ["iii", "the same: 1 mg of class B vapour burnt", gas(1200, { [SP.FUEL]: 0.02, [SP.O2]: 0.2 }), products(stB, 1e-6, true)],
+        ["iv", "N2, 600 K: 9 mg of vapour and 1 mg of soot", gas(600, {}), (() => { const d = new Float32Array(6); d[SP.FUEL] = 9e-6; d[SP.SOOT] = 1e-6; return d; })()],
+        ["v", "air, 400 K: 10 mg of steam", gas(400, air), one(SP.H2O, 1e-5)],
+        ["vi", "Y_soot 0.01, Y_O2 0.22, 500 K: 1 mg of soot deposited", gas(500, { [SP.SOOT]: 0.01, [SP.O2]: 0.22 }), one(SP.SOOT, -1e-6)],
+        ["vii", "Y_O2 1e-4, 800 K: class A's products of 1 mg oxidised, O2 clamped", gas(800, { [SP.O2]: 1e-4 }), products(stA, 1e-6, false)],
+      ];
+      for (const [id, label, st, d] of c1cases) add("1", `(c)1 case ${id}, ${label}`, st, [d]);
+      // 2. y = +-10^-k and 1, 4.19, 10: CO into nitrogen at 1000 K; CO out of a cell with Y_CO 0.5; soot out of air with Y_soot 0.01 (k = 2 to 12; 16.28).
+      const molesOf = (st) => F.moleChange(st.rho * V32, st.Y, 0, new Float32Array(6), { n: 0, dn: 0 }).n;
+      const n2 = gas(1000, {}), co = gas(1000, { [SP.CO]: 0.5 }), soot = gas(1000, { ...air, [SP.SOOT]: 0.01 });
+      for (let k = 1; k <= 12; k += 1) add("2", `CO into nitrogen at 1000 K, y = 1e-${k}`, n2, [one(SP.CO, Math.fround(10 ** -k * molesOf(n2) * F.MOLAR[SP.CO]))]);
+      for (const y of [1, 4.19, 10]) add("2", `CO into nitrogen at 1000 K, y = ${y}`, n2, [one(SP.CO, Math.fround(y * molesOf(n2) * F.MOLAR[SP.CO]))]);
+      for (let k = 1; k <= 12; k += 1) add("2", `CO out of a cell with Y_CO 0.5 at 1000 K, y = -1e-${k}`, co, [one(SP.CO, Math.fround(-(10 ** -k) * molesOf(co) * F.MOLAR[SP.CO]))]);
+      for (let k = 2; k <= 12; k += 1) add("2", `soot out of air with Y_soot 0.01 at 1000 K, y = -1e-${k}`, soot, [one(SP.SOOT, Math.fround(-(10 ** -k) * molesOf(soot) * F.MOLAR[SP.SOOT]))]);
+      // 3. y one float32 step either side of theta (CO into nitrogen at 1000 K): the float32 change whose reference y is nearest.
+      for (const side of [-1, 1]) {
+        const target = THETA + side * ulp32(THETA);
+        let best = null;
+        const d0 = Math.fround(target * molesOf(n2) * F.MOLAR[SP.CO]);
+        for (let s = -8; s <= 8; s += 1) {
+          const dv = f32next(d0, s);
+          const r = F.moleChange(n2.rho * V32, n2.Y, 0, one(SP.CO, dv), { n: 0, dn: 0 });
+          const err = Math.abs(r.dn / r.n - target);
+          if (!best || err < best.err) best = { dv, err, y: r.dn / r.n };
+        }
+        add("3", `y one float32 step ${side < 0 ? "below" : "above"} theta (${best.y.toPrecision(10)}; theta ${THETA.toPrecision(10)})`, n2, [one(SP.CO, best.dv)]);
+      }
+      // 4. the clamp, (c)1's case vii.
+      add("4", "the clamp: (c)1's case vii", c1cases[6][2], [c1cases[6][3]]);
+      // 5. a change that would empty the cell: O2 and CO2 at Y 0.5, rho 1 kg/m^3 (16.28), every species taken out.
+      {
+        const m = Math.fround(0.5 * V32);
+        const d = new Float32Array(6);
+        d[SP.O2] = -m;
+        d[SP.CO2] = -m;
+        add("5", "a change that would empty the cell (O2 and CO2 at Y 0.5, rho 1 kg/m^3, both taken out)", { rho: 1, Y: Float32Array.of(0, 0.5, 0.5, 0, 0, 0) }, [d]);
+      }
+      // 6. no change.
+      add("6", "dn = 0 (no change), air at 1000 K", gas(1000, air), [new Float32Array(6)]);
+      // 7. two and six successive calls on one cell.
+      add("7", "two successive calls (9 mg of vapour, 1 mg of soot), air at 800 K", gas(800, air), [one(SP.FUEL, 9e-6), one(SP.SOOT, 1e-6)]);
+      add("7", "six successive calls (steam 1 mg; class A's products of 1 mg oxidised; vapour 0.9 mg; soot 0.1 mg; 0.5 mg of class A vapour burnt; steam 0.5 mg), Y_F 0.02, Y_O2 0.20, 1200 K", gas(1200, { [SP.FUEL]: 0.02, [SP.O2]: 0.2 }), [one(SP.H2O, 1e-6), products(stA, 1e-6, false), one(SP.FUEL, 9e-7), one(SP.SOOT, 1e-7), products(stA, 5e-7, true), one(SP.H2O, 5e-7)]);
+      // 8. calls on two cells in one dispatch.
+      list.push({ group: "8", label: "two cells in one dispatch: (c)1's cases i and ii", inv: [{ c: c0, rho: c1cases[0][2].rho, Y: c1cases[0][2].Y, ds: [c1cases[0][3]] }, { c: c1, rho: c1cases[1][2].rho, Y: c1cases[1][2].Y, ds: [c1cases[1][3]] }] });
+      for (const cs of list) {
+        const on = await dispatch(cs.inv, 1), off = await dispatch(cs.inv, 0);
+        const own = new Set(cs.inv.map((v) => v.c));
+        // Pass 4: no other cell's D changes (zeroed before the dispatch).
+        let others = 0;
+        for (let c = 0; c < N; c += 1) if (!own.has(c) && (!Object.is(on.D[c], 0) || !Object.is(off.D[c], 0))) others += 1;
+        cs.inv.forEach((v, k) => {
+          let rho = v.rho, Y = v.Y, Dprev = 0;
+          v.ds.forEach((d, i) => {
+            const w = (k * MAXC + i) * OUTW;
+            const Dg = on.out[w], tG = Dg - Dprev;
+            const b = boundEt(rho * V32, Y, d, Dprev);
+            const row = { h, group: cs.group, label: cs.label, cell: v.c, call: i, others: i === 0 && k === 0 ? others : 0 };
+            if (b.skip) Object.assign(row, { skip: true, ok: Object.is(Dg, Dprev), D: Dg });
+            else Object.assign(row, { skip: false, y: b.y, t: b.t, tGpu: tG, tol: b.tol, branch: b.branch, ratio: Math.abs(tG - b.t) / b.tol, ok: Math.abs(tG - b.t) <= b.tol });
+            // Pass 2 (flag 0): D unchanged, bit for bit. Pass 3: rho and Y after the call as with the flag on, bit for bit.
+            row.flagOffD = Object.is(off.out[w], 0);
+            let same = Object.is(on.out[w + 1], off.out[w + 1]);
+            for (let q = 0; q < 6; q += 1) same = same && Object.is(on.out[w + 2 + q], off.out[w + 2 + q]);
+            row.sameRhoY = same;
+            rows.push(row);
+            rho = on.out[w + 1];
+            Y = Float32Array.from(on.out.subarray(w + 2, w + 8));
+            Dprev = Dg;
+          });
+        });
+        cases.push({ h, group: cs.group, label: cs.label, others });
+      }
+      gpu.destroy();
+    }
+    return { rows, cases, errors };
+  }
+
+  /** The fields (e)2 compares: those a step writes before the projection (16.24 (e)2 pass 1). */
+  const cpuFieldsOf = (s) => {
+    const f = { T: s.T, Ts: s.Ts, rho: s.rho, Y: s.Y, fuelMass: s.fuelMass, moisture: s.moisture, kind: s.kind, burning: s.burning };
+    if (s.sootDeposit) f.sootDeposit = s.sootDeposit;
+    if (s.wall) for (const [k, v] of Object.entries(s.wall)) if (ArrayBuffer.isView(v)) f[`wall.${k}`] = v;
+    if (s.zones) for (const [k, v] of Object.entries(s.zones)) {
+      if (ArrayBuffer.isView(v)) f[`zones.${k}`] = v;
+      else if (typeof v === "number") f[`zones.${k}`] = Float64Array.of(v);
+    }
+    return f;
+  };
+  const gpuFieldsOf = (g) => {
+    const f = { T: g.T, Ts: g.Ts, rho: g.rho, fuelMass: g.fuelMass, moisture: g.moisture, Y: g.Y, kind: g.kind, burning: g.burning };
+    if (g.sootDeposit) f.sootDeposit = g.sootDeposit;
+    if (g.wallT) f.wallT = g.wallT;
+    if (g.zones) {
+      f["zones.pi"] = g.zones.pi;
+      f["zones.mass"] = g.zones.mass;
+    }
+    return f;
+  };
+  /** Every field readFields gives, and D (16.24 (e)2 pass 2, (e)3's copy against the branch). */
+  const allGpuOf = (g, Dfield) => {
+    const f = {};
+    for (const [k, v] of Object.entries(g)) {
+      if (ArrayBuffer.isView(v)) f[k] = v;
+      else if (typeof v === "number") f[k] = Float64Array.of(v);
+      else if (v && typeof v === "object") for (const [kk, vv] of Object.entries(v)) if (ArrayBuffer.isView(vv)) f[`${k}.${kk}`] = vv;
+    }
+    f.D = Dfield;
+    return f;
+  };
+  const diffNames = (a, b) => {
+    const names = [];
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const x = a[k], y = b[k];
+      if (!x || !y || x.byteLength !== y.byteLength) {
+        names.push(k);
+        continue;
+      }
+      const p = new Uint8Array(x.buffer, x.byteOffset, x.byteLength), q = new Uint8Array(y.buffer, y.byteOffset, y.byteLength);
+      for (let i = 0; i < p.length; i += 1) if (p[i] !== q[i]) {
+        names.push(k);
+        break;
+      }
+    }
+    return names;
+  };
+
+  /**
+   * (e)2 and (e)3 (16.24): one CPU state, cloned with the item on and off, stepped once on the CPU, and uploaded to the
+   * GPU and stepped there on and off; the item-off upload stepped a second time; and a third time, item on, on the
+   * probe copy. Reported beside: the first design's cross-path comparison of the item's change of D.
+   */
+  let runnerP = null;
+  async function shared(label, sim0, gpuOpts = {}, after = null) {
+    const row = { label, cells: sim0.N, h: sim0.grid.h };
+    const cOn = withItem(sim0, true), cOff = withItem(sim0, false);
+    F.step(cOn, 0.1);
+    F.step(cOff, 0.1);
+    row.cpuDiff = diffNames(cpuFieldsOf(cOn), cpuFieldsOf(cOff));
+    const mk = (on, run) => {
+      const g = run.createSim(withItem(sim0, on), gpuOpts);
+      if (after) after(g);
+      return g;
+    };
+    const gOn = mk(true, runner), gOff = mk(false, runner), gOff2 = mk(false, runner), gP = mk(true, runnerP);
+    for (const g of [gOn, gOff, gOff2, gP]) g.step(0.1);
+    const fOn = await gOn.readFields(), fOff = await gOff.readFields(), fOff2 = await gOff2.readFields(), fP = await gP.readFields();
+    const dOn = await readD(gOn), dOff = await readD(gOff), dOff2 = await readD(gOff2), dP = await readD(gP);
+    const probeArr = await readBuf(gP, gP.buf.probe, 0, 5 * sim0.N);
+    row.gpuDiff = diffNames(gpuFieldsOf(fOn), gpuFieldsOf(fOff));
+    row.repeatDiff = diffNames(allGpuOf(fOff, dOff), allGpuOf(fOff2, dOff2));
+    row.copyDiff = diffNames(allGpuOf(fOn, dOn), allGpuOf(fP, dP));
+    // (e)3, per open cell.
+    const g = sim0.grid, dt = Math.fround(0.1);
+    let worst = 0, worstAt = null, called = 0, fails = 0, zeroFails = 0, shellFails = 0;
+    for (let c = 0; c < sim0.N; c += 1) {
+      if (sim0.kind[c] === 2) continue;
+      const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+      if (i === 0 || k === 0 || i === g.nx - 1 || k === g.nz - 1 || j === g.ny - 1) {
+        if (!Object.is(dOn[c], 0) || !Object.is(dOff[c], 0)) shellFails += 1;
+        continue;
+      }
+      const P = probeArr[c * 5], A = probeArr[c * 5 + 1], kc = probeArr[c * 5 + 2], h1 = probeArr[c * 5 + 3], h2 = probeArr[c * 5 + 4];
+      if (kc === 0) {
+        if (!Object.is(dOn[c], dOff[c])) zeroFails += 1;
+        continue;
+      }
+      called += 1;
+      const lhs = Math.abs(dt * dOn[c] - dt * dOff[c] - P);
+      const Rc = 2 * u * ((2 * kc + 2) * (A + Math.abs(h1) + Math.abs(h2)) + 5 * (Math.abs(dt * dOn[c]) + Math.abs(dt * dOff[c])));
+      const ratio = lhs / Rc;
+      if (!(lhs <= Rc)) fails += 1;
+      if (ratio > worst || Number.isNaN(ratio)) {
+        worst = Number.isNaN(ratio) ? Infinity : ratio;
+        worstAt = { cell: c, calls: kc, P, dtDOn: dt * dOn[c], dtDOff: dt * dOff[c], lhs, Rc };
+      }
+    }
+    Object.assign(row, { called, fails, zeroFails, shellFails, worst, worstAt });
+    // Reported: the first design's comparison, the GPU's change of D against the CPU's.
+    let beyond = 0, sources = 0, gpuSources = 0, largest = 0;
+    for (let c = 0; c < sim0.N; c += 1) {
+      if (sim0.kind[c] === 2) continue;
+      const dc = cOn.work.expand[c] - cOff.work.expand[c], dg = dOn[c] - dOff[c];
+      if (dc !== 0) sources += 1;
+      if (dg !== 0) gpuSources += 1;
+      largest = Math.max(largest, Math.abs(dc));
+      if (Math.abs(dg - dc) > Math.max(1e-3 * Math.abs(dc), 8 * ulp32(dOff[c]))) beyond += 1;
+    }
+    row.cross = { sources, gpuSources, largest, beyond };
+    // Reported: 16.18's porous cell (cell 8974), where the scene has it.
+    if (sim0.N > 8974 && sim0.kind[8974] !== 2) row.cell8974 = { kind: sim0.kind[8974], fuel: sim0.fuelMass[8974], TsStart: sim0.Ts[8974], cpuOn: cOn.Ts[8974], cpuOff: cOff.Ts[8974], gpuOn: fOn.Ts[8974], gpuOff: fOff.Ts[8974] };
+    for (const x of [gOn, gOff, gOff2, gP]) x.destroy();
+    out.shared.push(row);
+    log(`(e)2/(e)3 ${label}: CPU on/off ${row.cpuDiff.length}, GPU on/off ${row.gpuDiff.length}, GPU off twice ${row.repeatDiff.length}, copy/branch ${row.copyDiff.length} fields differ; (e)3 ${called} cells with calls, ${fails} beyond R_c, worst ${worst.toExponential(3)}`);
+  }
 
   // ---- (e)1: the item's change of D after one step from one state
   async function e1(label, sim0, gpuOpts = {}, after = null) {
@@ -815,15 +1128,70 @@ async function gpuSuite({ branch, base, only }) {
     out.e1.push(row);
     log(`(e)1 ${label}: ${sources} cells with a change on the CPU (${gpuSources} on the GPU), largest |dD| ${largest.toExponential(3)} /s; worst |dD_GPU - dD_CPU| / tolerance ${worst.toExponential(3)}`);
   }
+  // --only plumbing: the probe's and the probe copy's wiring on scenes no check judges (a closed 8 x 8 x 8 box with
+  // gas at 600 K holding soot beside walls at ambient, so that deposition calls changeGas), before any judged run;
+  // nothing of it is judged.
+  if (only.includes("plumbing")) {
+    const GP = await import(probe + "flamescapesGpu.js");
+    runnerP = await GP.createGpuRunner(await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }));
+    if (!runnerP) return { ...out, error: "the probe copy's createGpuRunner returned null." };
+    const N0 = 512, nx = 8;
+    const scene = { grid: { nx, ny: nx, nz: nx, h: 0.2, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N0 }, fraction: new Float32Array(N0 * V.MATERIALS), solid: new Uint8Array(N0), contents: { cells: [], masses: [] }, ignition: null, pilot: null };
+    for (let c = 0; c < N0; c += 1) {
+      const i = c % nx, j = Math.floor(c / nx) % nx, k = Math.floor(c / (nx * nx));
+      if (i === 0 || i === 7 || k === 0 || k === 7 || j === 7) {
+        scene.solid[c] = 1;
+        scene.fraction[c * V.MATERIALS] = 1;
+      }
+    }
+    const sim = F.createSolver(scene, { contentsFuel: classA, ignitionFuel: classA, sourceExpansion: 1, ...bare });
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] === 2) continue;
+      sim.T[c] = 600;
+      for (let q = 0; q < 6; q += 1) sim.Y[c * 6 + q] = 0;
+      sim.Y[c * 6 + 1] = 0.22;
+      sim.Y[c * 6 + 4] = 0.01;
+      sim.rho[c] = F.gasDensity(600, sim.Y, c * 6);
+    }
+    const gp = runnerP.createSim(withItem(sim, true), {});
+    gp.step(0.1);
+    const pr = await readBuf(gp, gp.buf.probe, 0, 5 * sim.N);
+    gp.destroy();
+    let calls = 0;
+    for (let c = 0; c < sim.N; c += 1) calls += pr[c * 5 + 2];
+    out.plumbing = { probeCalls: calls, zones: Boolean(sim.zones) };
+    log(`plumbing: the probe copy stepped a closed box of sooty gas at 600 K; the probe counted ${calls} calls`);
+    const tiny = { grid: { nx: 4, ny: 4, nz: 4, h: 0.2, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: 64 }, fraction: new Float32Array(64 * V.MATERIALS), solid: new Uint8Array(64), contents: { cells: [], masses: [] }, ignition: null, pilot: null };
+    const g4 = runner.createSim(F.createSolver(tiny, { contentsFuel: classA, ignitionFuel: classA, sourceExpansion: 1, ...bare }), {});
+    const module = g4.device.createShaderModule({ code: `${K.buildShader()}
+@group(0) @binding(17) var<storage, read> probeIn: array<f32>;
+@compute @workgroup_size(1)
+fn probeChangeGas(@builtin(global_invocation_id) gid: vec3<u32>) { changeGas(u32(probeIn[0]), array<f32, 6>(0.0, 0.0, 0.0, 0.0, 0.0, probeIn[1])); }
+` });
+    const info = await module.getCompilationInfo();
+    out.plumbing.probeCompile = info.messages.filter((m) => m.type === "error").map((m) => m.message);
+    const pipe = await g4.device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "probeChangeGas" } });
+    out.plumbing.layoutOk = Boolean(pipe.getBindGroupLayout(0));
+    g4.destroy();
+    return out;
+  }
   if (only.includes("e")) {
     const geometry = { floors: [meshes[0]], roofs: [meshes[1]], walls: meshes.slice(2), stairs: [], obstacles: [] };
     const fc = FC.fuelsFor("A");
+    // The second design: (e)1 first; then the probe copy's runner for (e)3, on a device of its own (an adapter gives one device).
+    out.probe = await probeE1();
+    if (out.probe.error) return { ...out, error: out.probe.error };
+    log(`(e)1: ${out.probe.rows.length} calls in ${out.probe.cases.length} cases, ${out.probe.rows.filter((r) => !r.ok).length} beyond their bound`);
+    const GP = await import(probe + "flamescapesGpu.js");
+    runnerP = await GP.createGpuRunner(await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }));
+    if (!runnerP) return { ...out, error: "the probe copy's createGpuRunner returned null." };
     // (i) the room with the app's design fire, 10 s into its ramp.
     {
       const sc = R.buildScene(geometry, { upAxis: "y", fire: [2.5, 0, 2.0], minCell: 0.2, maxCell: 0.2 - 1e-3, maxCells: 400000, contentsFuel: fc.contentsFuel, ignitionFuel: fc.ignitionFuel, item: fc.item, designFire: FC.designFireFor("A", "class"), fireLoad: 780e6, seed: 1 });
       const sim = F.createSolver(sc, { contentsFuel: sc.fuels.contentsFuel, ignitionFuel: sc.fuels.ignitionFuel, dt: 0.1, seed: 1, ...bare });
       for (let s = 0; s < 100; s += 1) F.step(sim, 0.1);
       await e1("(i) the room, the app's design fire 10 s into its ramp", sim);
+      await shared("(i) the room, the app's design fire 10 s into its ramp", sim);
     }
     const emptyRoom = () => {
       const sc = room(0.2, 400000);
@@ -848,6 +1216,7 @@ async function gpuSuite({ branch, base, only }) {
         porous += 1;
       }
       await e1(`(ii) class A contents (${porous} porous cells) at 700 K under gas at 900 K`, sim);
+      await shared(`(ii) class A contents (${porous} porous cells) at 700 K under gas at 900 K`, sim);
     }
     // (iii) one open sprinkler's column through gas at 600 K.
     {
@@ -864,6 +1233,7 @@ async function gpuSuite({ branch, base, only }) {
       sup.columns.push({ top, count: j - bottom + 1, flux: 85 / 60 });
       sim.suppression = sup;
       await e1(`(iii) one sprinkler column of ${j - bottom + 1} cells, 85 L/min, through gas at 600 K`, sim, { suppression: { columns: 1, eta: sup.eta, wet: sup.wet } }, (gpu) => gpu.applySuppression(sup, { touched: [] }));
+      await shared(`(iii) one sprinkler column of ${j - bottom + 1} cells, 85 L/min, through gas at 600 K`, sim, { suppression: { columns: 1, eta: sup.eta, wet: sup.wet } }, (gpu) => gpu.applySuppression(sup, { touched: [] }));
     }
     // (iv) a layer at 600 K with Y_soot 0.01 beside walls at ambient, deposition on.
     {
@@ -881,6 +1251,30 @@ async function gpuSuite({ branch, base, only }) {
         sim.Y[c * 6 + 4] = 0.01;
       });
       await e1("(iv) a layer at 600 K, Y_soot 0.01, beside walls at ambient, deposition on", sim);
+      await shared("(iv) a layer at 600 K, Y_soot 0.01, beside walls at ambient, deposition on", sim);
+    }
+    // (v), the second design: the room with its door shut (a sealed room, a pressure zone), the app's design fire 10 s into its ramp.
+    {
+      const closed = { ...geometry, walls: [...meshes.slice(2), box(W, 0, 1.5, W + t, 2.0, 2.4, ST)] };
+      const sc = R.buildScene(closed, { upAxis: "y", fire: [2.5, 0, 2.0], minCell: 0.2, maxCell: 0.2 - 1e-3, maxCells: 400000, contentsFuel: fc.contentsFuel, ignitionFuel: fc.ignitionFuel, item: fc.item, designFire: FC.designFireFor("A", "class"), fireLoad: 780e6, seed: 1 });
+      const sim = F.createSolver(sc, { contentsFuel: sc.fuels.contentsFuel, ignitionFuel: sc.fuels.ignitionFuel, dt: 0.1, seed: 1, ...bare });
+      for (let s = 0; s < 100; s += 1) F.step(sim, 0.1);
+      const sealedN = F.topology(sim).sealed.filter(Boolean).length;
+      await shared(`(v) the room with its door shut (${sealedN} sealed regions, pressure zones ${sim.zones ? "on" : "off"}), the app's design fire 10 s into its ramp`, sim);
+    }
+    // (vii), the second design: the fingerprint tool's pilot room (200 kW into the first item's solid), the item on in its history, at 4, 15 and 25 s.
+    {
+      const sc = R.buildScene(geometry, { upAxis: "y", fire: [2.5, 0, 2.0], maxCells: 30000, contentsFuel: fc.contentsFuel, ignitionFuel: fc.ignitionFuel, item: fc.item, designFire: null, fireLoad: 780e6, seed: 1 });
+      sc.pilot = { ...sc.pilot, power: 200000, temperature: undefined, duration: 60 };
+      const sim = F.createSolver(sc, { contentsFuel: sc.fuels.contentsFuel, ignitionFuel: sc.fuels.ignitionFuel, dt: 0.1, seed: 1, sourceExpansion: 1, ...bare });
+      let s = 0;
+      for (const target of [40, 150, 250]) {
+        while (s < target) {
+          F.step(sim, 0.1);
+          s += 1;
+        }
+        await shared(`(vii) the fingerprint tool's pilot room at ${target / 10} s, the item on in its history`, sim);
+      }
     }
 
     // ---- (e)2: the GPU check's agreement and onestep phases, the item on beside off
@@ -935,6 +1329,8 @@ async function gpuSuite({ branch, base, only }) {
           row.sameState = { offGpu: tDiff(aOff, go), cpuTSame: same(a.T, aOff.T), gpuTSame: same(g.T, go.T) };
         }
         rows.push(row);
+        // (vi), the second design: this state, the item on in its history.
+        if (on) await shared(`(vi) the app's scene at step ${target}, the item on in its history`, sim0);
       }
       out.e2.push({ phase: "onestep", label: "the app's scene", on, cells: sim0.N, rows });
       log(`(e)2 onestep, item ${on ? "on" : "off"}: step 590 max |dT| GPU ${rows.at(-1).gpu.max.toExponential(3)}, twin ${rows.at(-1).twin.max.toExponential(3)}`);
@@ -1012,10 +1408,71 @@ async function gpuSuite({ branch, base, only }) {
   return out;
 }
 
+/**
+ * (e)3's probe copy (16.24 (e)3): the branch's kernels.js and flamescapesGpu.js with a probe added and nothing else.
+ * In changeGas, beside the item's line, each call's term is also added to probe[5c], its magnitude to probe[5c + 1]
+ * and a count to probe[5c + 2]; expandBefore and expandEnd record the heat's two terms in probe[5c + 3] and
+ * probe[5c + 4]. The probe is a buffer of 5 N floats at binding 17, bound in the kernels that reach changeGas and in
+ * the two of the expansion; no pass reads it. The item's own lines stay as the branch has them.
+ */
+function probeCopy() {
+  const kPath = path.join(CORE, "flamescapesGpu", "kernels.js"), gPath = path.join(CORE, "flamescapesGpu.js");
+  const k0 = readFileSync(kPath, "utf8"), g0 = readFileSync(gPath, "utf8");
+  const patch = (text, from, to) => {
+    const e = text.includes("\r\n") ? "\r\n" : "\n";
+    const a = from.split("\n").join(e), b = to.split("\n").join(e);
+    const i = text.indexOf(a);
+    if (i < 0 || text.indexOf(a, i + 1) >= 0) throw new Error(`the probe copy: the text to patch is not found once: ${from.slice(0, 90)}`);
+    return text.replace(a, b);
+  };
+  let k = k0;
+  k = patch(k, "@group(0) @binding(16) var<storage, read_write> wall: array<f32>;", "@group(0) @binding(16) var<storage, read_write> wall: array<f32>;\n@group(0) @binding(17) var<storage, read_write> probe: array<f32>;");
+  k = patch(k, "    if (dn != 0.0 && n > 0.0 && dn > -n) { cf[ix(fD, c)] += lnOnePlus(dn / n); }", "    if (dn != 0.0 && n > 0.0 && dn > -n) { cf[ix(fD, c)] += lnOnePlus(dn / n); }\n    if (dn != 0.0 && n > 0.0 && dn > -n) { let probeT = lnOnePlus(dn / n); probe[c * 5u] += probeT; probe[c * 5u + 1u] += abs(probeT); probe[c * 5u + 2u] += 1.0; }");
+  k = patch(k, "  if (U.sourceExpansion != 0u) { cf[ix(fD, c)] += log(cf[ix(fT, c)] / snap[U.expandAt + c]); return; }", "  if (U.sourceExpansion != 0u) { probe[c * 5u + 3u] = log(cf[ix(fT, c)] / snap[U.expandAt + c]); }\n  if (U.sourceExpansion != 0u) { cf[ix(fD, c)] += log(cf[ix(fT, c)] / snap[U.expandAt + c]); return; }");
+  k = patch(k, "  cf[ix(fD, c)] = (cf[ix(fD, c)] + log(cf[ix(fT, c)] / snap[U.nu + U.nv + U.nw + c])) / U.dt;", "  probe[c * 5u + 4u] = log(cf[ix(fT, c)] / snap[U.nu + U.nv + U.nw + c]);\n  cf[ix(fD, c)] = (cf[ix(fD, c)] + log(cf[ix(fT, c)] / snap[U.nu + U.nv + U.nw + c])) / U.dt;");
+  for (const name of ["pilot", "burner", "chemistry", "spray", "deposition", "expandBefore", "expandEnd"]) {
+    const re = new RegExp(`^  ${name}: \\{ uses: \\[([0-9, ]+)\\]`, "gm");
+    const hits = [...k.matchAll(re)];
+    if (hits.length !== 1) throw new Error(`the probe copy: KERNELS.${name} found ${hits.length} times`);
+    k = k.replace(re, (_, list) => `  ${name}: { uses: [${list}, 17]`);
+  }
+  let g = g0;
+  g = patch(g, "      wall: make(\"wall\", sizes.wall),\n    };", "      wall: make(\"wall\", sizes.wall),\n      probe: make(\"probe\", 5 * N * 4),\n    };");
+  g = patch(g, "this.buf.sup, this.buf.sys, this.buf.wall];", "this.buf.sup, this.buf.sys, this.buf.wall, this.buf.probe];");
+  // The copy's differences from the branch's text, line by line (a multiset difference).
+  const delta = (a, b) => {
+    const count = new Map();
+    for (const l of a.split(/\r?\n/)) count.set(l, (count.get(l) || 0) + 1);
+    const added = [];
+    for (const l of b.split(/\r?\n/)) {
+      const n = count.get(l) || 0;
+      if (n > 0) count.set(l, n - 1);
+      else added.push(l);
+    }
+    const removed = [];
+    for (const [l, n] of count) for (let i = 0; i < n; i += 1) removed.push(l);
+    return { added, removed };
+  };
+  const dk = delta(k0, k), dg = delta(g0, g);
+  return { kernels: k, gpu: g, added: [...dk.added, ...dg.added], removed: [...dk.removed, ...dg.removed] };
+}
+
 async function checkGpu() {
   const { chromium } = await import("playwright-core");
   const { core: baseCore } = await baseModules();
   const baseFront = path.resolve(baseCore, "..", "..");
+  const copy = probeCopy();
+  // The copy's differences must be the probe's declarations and its added statements: every removed line comes back
+  // with ", 17]" (a kernel's bindings) or ", this.buf.probe]" (the bindings' buffers), and every other added line is the probe's.
+  {
+    const back = copy.removed.map((l) => copy.added.find((a) => a === l.replace(/\]/, ", 17]") || a === l.replace("this.buf.wall];", "this.buf.wall, this.buf.probe];")));
+    const unmatched = copy.removed.filter((_, i) => !back[i]);
+    const others = copy.added.filter((a) => !back.includes(a));
+    const notProbe = others.filter((a) => !/probe/.test(a));
+    for (const l of copy.removed) report("e3", "the probe copy: a line of the branch it changes", l.trim());
+    for (const l of others) report("e3", "the probe copy: a line it adds", l.trim());
+    judge("e3", `the probe copy differs from the branch's text only by the probe (${copy.removed.length} lines changed, ${others.length} added): lines that are neither`, unmatched.length === 0 && notProbe.length === 0, unmatched.length + notProbe.length, 0, 0, { unmatched, notProbe });
+  }
   const TYPES = { ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".html": "text/html", ".wasm": "application/wasm" };
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
@@ -1025,8 +1482,14 @@ async function checkGpu() {
       return;
     }
     const [, root, ...rest] = decodeURIComponent(url.pathname).split("/");
-    const dir = root === "branch" ? FRONTEND : root === "base" ? baseFront : null;
-    const file = dir ? path.resolve(dir, rest.join("/")) : null;
+    const sub = rest.join("/");
+    if (root === "probe" && (sub === "src/core/flamescapesGpu/kernels.js" || sub === "src/core/flamescapesGpu.js")) {
+      res.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store" });
+      res.end(sub.endsWith("kernels.js") ? copy.kernels : copy.gpu);
+      return;
+    }
+    const dir = root === "branch" || root === "probe" ? FRONTEND : root === "base" ? baseFront : null;
+    const file = dir ? path.resolve(dir, sub) : null;
     if (!file || !file.startsWith(dir)) {
       res.writeHead(404).end();
       return;
@@ -1046,9 +1509,12 @@ async function checkGpu() {
   const page = await browser.newPage();
   page.on("console", (msg) => console.log(`  [page] ${msg.text()}`));
   page.on("pageerror", (error) => console.log(`  [pageerror] ${error.message}`));
+  page.on("response", (res) => {
+    if (res.status() >= 400) console.log(`  [${res.status()}] ${res.url()}`);
+  });
   await page.goto(`${origin}/check.html`);
   page.setDefaultTimeout(0);
-  const r = await page.evaluate(gpuSuite, { branch: `${origin}/branch/src/core/`, base: `${origin}/base/src/core/`, only: [...ONLY] });
+  const r = await page.evaluate(gpuSuite, { branch: `${origin}/branch/src/core/`, base: `${origin}/base/src/core/`, probe: `${origin}/probe/src/core/`, only: [...ONLY] });
   await browser.close();
   server.close();
   if (r.error) {
@@ -1056,8 +1522,45 @@ async function checkGpu() {
     return;
   }
   report("e", "adapter", `${r.adapter.vendor} ${r.adapter.architecture} ${r.adapter.description ?? ""}`);
+  if (r.plumbing) report("plumbing", "the probe's wiring (not judged)", JSON.stringify(r.plumbing));
+  // ---- the second design: (e)1, the term from identical inputs (judged; 16.24, 16.28)
+  if (r.probe) {
+    const groups = new Map();
+    for (const row of r.probe.rows) {
+      const key = `${row.h}|${row.group}|${row.label}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    for (const [key, rows] of groups) {
+      const [h, group, label] = key.split("|");
+      const terms = rows.filter((x) => !x.skip), skips = rows.filter((x) => x.skip);
+      const worst = terms.reduce((m, x) => Math.max(m, x.ratio), 0);
+      const w = terms.find((x) => x.ratio === worst);
+      if (terms.length) judge("e1", `case ${group}, ${h} m, ${label}: ${terms.length} call(s), |t_GPU - t| over 2 E_t, the worst call`, terms.every((x) => x.ok), worst, 0, 1, { calls: terms.map((x) => ({ call: x.call, y: x.y, t: x.t, tGpu: x.tGpu, tol: x.tol, branch: x.branch, ratio: x.ratio })) });
+      if (w) report("e1", `case ${group}, ${h} m, ${label}, the worst call`, `call ${w.call}: y ${w.y.toExponential(6)}, t ${w.t.toExponential(9)}, t_GPU ${w.tGpu.toExponential(9)}, |t_GPU - t| ${Math.abs(w.tGpu - w.t).toExponential(3)}, 2 E_t ${w.tol.toExponential(3)} (${w.branch})`);
+      if (skips.length) judge("e1", `case ${group}, ${h} m, ${label}: calls whose change asks nothing (the guards); D unchanged bit for bit`, skips.every((x) => x.ok), skips.filter((x) => !x.ok).length, 0, 0);
+      judge("e1", `case ${group}, ${h} m, ${label}, with sourceExpansion 0: calls that change D`, rows.every((x) => x.flagOffD), rows.filter((x) => !x.flagOffD).length, 0, 0);
+      judge("e1", `case ${group}, ${h} m, ${label}: calls whose rho and Y differ with sourceExpansion 1 and 0 (bit for bit)`, rows.every((x) => x.sameRhoY), rows.filter((x) => !x.sameRhoY).length, 0, 0);
+    }
+    for (const cs of r.probe.cases) judge("e1", `case ${cs.group}, ${cs.h} m, ${cs.label}: other cells whose D the dispatch changed`, cs.others === 0, cs.others, 0, 0);
+  }
+  // ---- the second design: (e)2 and (e)3 from shared states (judged; 16.24)
+  for (const row of r.shared) {
+    judge("e2", `${row.label} (${row.cells} cells): fields written before the projection that differ on the CPU, item on against off`, row.cpuDiff.length === 0, row.cpuDiff.length, 0, 0, { names: row.cpuDiff });
+    judge("e2", `${row.label}: fields written before the projection that differ on the GPU, item on against off`, row.gpuDiff.length === 0, row.gpuDiff.length, 0, 0, { names: row.gpuDiff });
+    judge("e2", `${row.label}: fields that differ between two GPU steps, item off, from the same state (pass 2)`, row.repeatDiff.length === 0, row.repeatDiff.length, 0, 0, { names: row.repeatDiff });
+    judge("e3", `${row.label}: fields, D included, that differ between the probe copy's step and the branch's, item on`, row.copyDiff.length === 0, row.copyDiff.length, 0, 0, { names: row.copyDiff });
+    judge("e3", `${row.label}: ${row.called} open cells with calls; |dt (D_on - D_off) - P| over R_c, the worst cell`, row.called > 0 && row.fails === 0, row.worst, 0, 1, { worstAt: row.worstAt });
+    if (row.worstAt) report("e3", `${row.label}, the worst cell`, `cell ${row.worstAt.cell}: ${row.worstAt.calls} call(s), P ${row.worstAt.P.toExponential(6)}, dt D on ${row.worstAt.dtDOn.toExponential(6)}, off ${row.worstAt.dtDOff.toExponential(6)}; |dt (D_on - D_off) - P| ${row.worstAt.lhs.toExponential(3)}, R_c ${row.worstAt.Rc.toExponential(3)}`);
+    judge("e3", `${row.label}: open cells without a call whose D differs on and off (bit for bit)`, row.zeroFails === 0, row.zeroFails, 0, 0);
+    judge("e3", `${row.label}: cells of the domain's shell whose D is not 0 on and off`, row.shellFails === 0, row.shellFails, 0, 0);
+    report("e", `${row.label}, the first design's comparison (reported)`, `${row.cross.sources} cells with dD on the CPU, ${row.cross.gpuSources} on the GPU, largest |dD_CPU| ${row.cross.largest.toExponential(3)} /s; ${row.cross.beyond} cells beyond max(1e-3 |dD_CPU|, 8 float32 steps of D(off))`);
+    if (row.cell8974) report("e", `${row.label}, cell 8974 (16.18)`, `kind ${row.cell8974.kind}, fuel ${row.cell8974.fuel.toExponential(3)} kg, T_s at the start ${row.cell8974.TsStart.toFixed(3)} K; after the step: CPU on ${row.cell8974.cpuOn.toFixed(3)}, off ${row.cell8974.cpuOff.toFixed(3)}; GPU on ${row.cell8974.gpuOn.toFixed(3)}, off ${row.cell8974.gpuOff.toFixed(3)} K`);
+  }
+  // ---- the first design of (e) (16.19), run again: reported, not judged (16.24 section 3; 16.25 decision 2)
+  const firstDesign = (check, label, ok, figure, reference, tolerance) => report(check, `the first design, ${label}`, `${ok ? "within" : "BEYOND"} its tolerance: ${fmt(figure)}; reference ${fmt(reference)}; tolerance ${fmt(tolerance)}`);
   for (const row of r.e1) {
-    judge("e1", `${row.label} (${row.cells} cells of ${row.h} m; ${row.sources} cells with dD on the CPU, ${row.gpuSources} on the GPU, largest |dD| ${row.largest.toExponential(3)} /s): worst |dD_GPU - dD_CPU| over max(1e-3 |dD_CPU|, 8 float32 steps of D(off))`, row.sources > 0 && row.worst <= 1, row.worst, 0, 1, { at: row.at });
+    firstDesign("e1", `${row.label} (${row.cells} cells of ${row.h} m; ${row.sources} cells with dD on the CPU, ${row.gpuSources} on the GPU, largest |dD| ${row.largest.toExponential(3)} /s): worst |dD_GPU - dD_CPU| over max(1e-3 |dD_CPU|, 8 float32 steps of D(off))`, row.sources > 0 && row.worst <= 1, row.worst, 0, 1);
     if (row.at) report("e1", `${row.label}, the worst cell`, `cell ${row.at.cell}: dD CPU ${row.at.dCpu.toExponential(5)}, GPU ${row.at.dGpu.toExponential(5)}, D(off) on the GPU ${row.at.dOffGpu.toExponential(5)} /s`);
     if (row.beyond) {
       report("e1", `${row.label}, the cells beyond the tolerance (a diagnosis)`, `${row.beyond} cells; in ${row.beyondCpuZero} the CPU's term is 0, in ${row.beyondGpuZero} the GPU's; the largest |dD_GPU - dD_CPU| among them ${Math.abs(row.beyondCells[0].dGpu - row.beyondCells[0].dCpu).toExponential(3)} /s, against a largest |dD_CPU| of ${row.largest.toExponential(3)} /s`, { cells: row.beyondCells });
@@ -1081,7 +1584,7 @@ async function checkGpu() {
       }
       report("e2", `${phase} (${label}), step ${a.step}`, `|dT| GPU on max ${a.gpu.max.toExponential(3)} / p99 ${a.gpu.p99.toExponential(3)}; off ${b.gpu.max.toExponential(3)} / ${b.gpu.p99.toExponential(3)}; twin on ${a.twin.max.toExponential(3)} / ${a.twin.p99.toExponential(3)} K${a.sameState ? `; from the item-on run's own state with the item off (a diagnosis): GPU max ${a.sameState.offGpu.max.toExponential(3)} / p99 ${a.sameState.offGpu.p99.toExponential(3)} K, a step's T on and off bit for bit the same on the CPU ${a.sameState.cpuTSame}, on the GPU ${a.sameState.gpuTSame}` : ""}`);
     }
-    judge("e2", `${phase} (${label}): the GPU's largest and 99th percentile |dT| with the item on over twice the larger of the same off and the twin's on, worst checkpoint (step ${worstRow?.step}, ${worstRow?.stat}: ${worstRow?.on.toExponential(3)} K against off ${worstRow?.off.toExponential(3)}, twin ${worstRow?.twin.toExponential(3)})`, worst <= 1, worst, 0, 1);
+    firstDesign("e2", `${phase} (${label}): the GPU's largest and 99th percentile |dT| with the item on over twice the larger of the same off and the twin's on, worst checkpoint (step ${worstRow?.step}, ${worstRow?.stat}: ${worstRow?.on.toExponential(3)} K against off ${worstRow?.off.toExponential(3)}, twin ${worstRow?.twin.toExponential(3)})`, worst <= 1, worst, 0, 1);
   }
   for (const row of r.f) {
     judge("f", `heat-closure's mix box on ${row.h} m on the GPU (${row.cells} cells), 300 steps: fields that differ with the item on against off`, row.onOff.length === 0, row.onOff.length, 0, 0, { names: row.onOff });
@@ -1091,14 +1594,13 @@ async function checkGpu() {
 
 // ---------------------------------------------------------------- run
 
-console.log(`Item 16's checks (plan 16.19, 16.20) at ${execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim()}${execFileSync("git", ["status", "--porcelain", "--", "topologicpy-web-frontend/src", "tools/source-expansion-check.mjs"], { cwd: ROOT, encoding: "utf8" }).trim() ? " (with uncommitted changes)" : ""}`);
+console.log(`Item 16's checks (plan 16.19, 16.20; the second attempt, 16.24, 16.25, 16.28) at ${execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim()}${execFileSync("git", ["status", "--porcelain", "--", "topologicpy-web-frontend/src", "tools/source-expansion-check.mjs"], { cwd: ROOT, encoding: "utf8" }).trim() ? " (with uncommitted changes)" : ""}`);
 try {
   if (ONLY.has("a")) checkA();
   if (ONLY.has("b") || ONLY.has("d")) checkBD();
   if (ONLY.has("c")) checkC();
   if (ONLY.has("f")) await checkF();
-  if (ONLY.has("i")) checkI();
-  if ((ONLY.has("e") || ONLY.has("f")) && !args.includes("--no-gpu")) await checkGpu();
+  if ((ONLY.has("e") || ONLY.has("f") || ONLY.has("plumbing")) && !args.includes("--no-gpu")) await checkGpu();
   if (ONLY.has("h")) await checkH();
 } finally {
   if (baseDir) rmSync(baseDir, { recursive: true, force: true });
