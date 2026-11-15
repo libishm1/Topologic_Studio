@@ -9,11 +9,15 @@
  * reference and its tolerance; lines reported and not judged print REPORT.
  * No measured datum enters any of them.
  *
- *   node tools/vapour-enthalpy-check.mjs [--only a,b,c,d,e,f,g,h,n] [--cells 0.2,0.34]
+ *   node tools/vapour-enthalpy-check.mjs [--only a,b,c,d,d2,e,eu,eg,f,g,h,n] [--cells 0.2,0.34]
  *        [--no-gpu] [--json out.json] [--chrome path] [--headed] [--swiftshader]
  *        [--base-rev 27d52fe] [--horizon 600]
- *        [--gpu-on on.json --gpu-off off.json] (d)2 and (d)3
- *        [--gpu-base base1.json,base2.json --gpu-branch off1.json[,off2.json]] (e), GPU
+ *        [--gpu-on on.json[,...] --gpu-off off.json[,...]] (d)2 and (d)3 (part d2)
+ *        [--gpu-base base1.json,base2.json --gpu-branch off1.json[,off2.json]] (e), GPU (part eg)
+ *
+ * Parts: d is (d)1 (Chrome's WebGPU), d2 (d)2 and (d)3 from the GPU check's
+ * files; e is (e)'s fingerprints and its runs with no fuel, eu its unit
+ * suite (four workers), eg its GPU check comparison.
  *        [--bench-off off.json --bench-on on.json] (h), tools/backend-bench.mjs's files
  *
  * Every scene of (a), (c), (d)1 and (f) is a grid of cells built here by hand
@@ -111,7 +115,7 @@ const R = await imp(CORE, "flamescapesRun.js");
 const RC = await imp(CORE, "runCache.js");
 if (typeof F.vapourMix !== "function" || typeof F.chemistryStage !== "function") throw new Error("this solver has no vapourMix or chemistryStage (item 15 is not built)");
 
-const ONLY = new Set(flag("--only", "a,b,c,d,e,f,g,h,n").split(","));
+const ONLY = new Set(flag("--only", "a,b,c,d,d2,e,eu,eg,f,g,h,n").split(","));
 const CELLS = flag("--cells", "0.2,0.34").split(",").map(Number);
 const GPU_ON = !args.includes("--no-gpu");
 const BASE_REV = flag("--base-rev", "27d52fe");
@@ -637,7 +641,7 @@ async function inChrome(fn, payload) {
 async function checkD() {
   console.log("\n(d) CPU against GPU");
   const out = { stage: [], whole: null, design: null };
-  if (GPU_ON) {
+  if (GPU_ON && ONLY.has("d")) {
     // 1. One chemistry pass from one state on each path, item on and off: scenes (a)1 to (a)4 on 0.20 m.
     const scenes = scenesFor(0.2, [1, 2, 3, 4]);
     const dt = 0.1;
@@ -675,11 +679,15 @@ async function checkD() {
         out.stage.push({ id: sc.id, worst, worstRel, rows });
       }
     }
-  } else reported("d", "1 not run (--no-gpu)");
+  } else if (ONLY.has("d")) reported("d", "1 not run (--no-gpu)");
   // 2. and 3. From tools/flamescapes-gpu-check.mjs's files.
   const onFile = flag("--gpu-on", null), offFile = flag("--gpu-off", null);
-  if (onFile && offFile) {
-    const on = JSON.parse(readFileSync(onFile, "utf8")), off = JSON.parse(readFileSync(offFile, "utf8"));
+  if (!ONLY.has("d2")) {
+    // Part d2 not asked for.
+  } else if (onFile && offFile) {
+    // Each may list several files (one a phase), merged.
+    const merged = (list) => Object.assign({}, ...list.split(",").map((f) => JSON.parse(readFileSync(f, "utf8"))));
+    const on = merged(onFile), off = merged(offFile);
     out.whole = [];
     for (const run of on.agreement?.runs || []) {
       const twin = off.agreement.runs.find((r) => r.label === run.label);
@@ -708,11 +716,13 @@ async function checkD() {
       verdict("d", ok, `2 onestep from step ${row.step}: GPU's max |dT| from the CPU, item on, ${ex(row.gpu.T)} K against at most twice ${ex(ref)} K (item off ${ex(o.gpu.T)} K; the one-ulp twin's, item on, ${ex(row.twin.T)} K); the phase records the max only`);
       out.whole.push({ phase: "onestep", step: row.step, q: "max", on: row.gpu.T, off: o.gpu.T, twin: row.twin.T, ok });
     }
-    if (on.design || off.design) {
-      out.design = { on: on.design ?? null, off: off.design ?? null };
-      reported("d", `3 design (runScene on both paths), item on: ${JSON.stringify(on.design?.summary ?? on.design ?? null).slice(0, 600)}`);
-      reported("d", `3 design, item off: ${JSON.stringify(off.design?.summary ?? off.design ?? null).slice(0, 600)}`);
+    // 3. Phase design (the app's design fire through runScene on both paths), reported.
+    const brief = (r) => (r ? `released ${(r.released / 1e6).toFixed(2)} MJ, the item's ${r.item ? (r.item.released / 1e6).toFixed(2) : "-"} MJ, peak ${Math.max(...r.hrr).toFixed(0)} kW, head ${r.estimate ?? "-"} s, flame p50 ${r.flame?.p50 ?? "-"} K` : "-");
+    for (const row of on.design || []) {
+      const o = (off.design || []).find((x) => x.mode === row.mode);
+      reported("d", `3 design (${row.mode}), item on: CPU ${brief(row.cpu)}; GPU ${brief(row.gpu)}. Item off: CPU ${brief(o?.cpu)}; GPU ${brief(o?.gpu)}`);
     }
+    out.design = { on: on.design ?? null, off: off.design ?? null };
   } else reported("d", "2 and 3 not judged here: give --gpu-on and --gpu-off, tools/flamescapes-gpu-check.mjs --phase agreement/onestep/design --json files with the item on (a copy whose DEFAULTS set vapourEnthalpy 1) and off");
   report.checks.d = out;
 }
@@ -753,7 +763,8 @@ function baseTree() {
   const tar = path.join(tmpRoot, "base.tar");
   const r = spawnSync("git", ["archive", "-o", tar, BASE_REV, "topologicpy-web-frontend/src", "topologicpy-web-frontend/package.json", "tools"], { cwd: ROOT, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`git archive ${BASE_REV}: ${r.stderr}`);
-  const x = spawnSync("tar", ["-xf", tar, "-C", dir], { encoding: "utf8" });
+  // Relative paths: an MSYS tar reads "C:" as a remote host.
+  const x = spawnSync("tar", ["-xf", path.basename(tar), "-C", path.basename(dir)], { cwd: tmpRoot, encoding: "utf8" });
   if (x.status !== 0) throw new Error(`tar: ${x.stderr}`);
   junction(path.join(FRONTEND, "node_modules"), path.join(dir, "topologicpy-web-frontend/node_modules"));
   junction(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
@@ -843,25 +854,34 @@ function leaves(x, p = "", out = new Map()) {
   } else out.set(p, x);
   return out;
 }
-/** A timing leaf of the GPU check (wall times and the speeds measured from them). */
-const TIMING = /(^|\.)(ms|msPerStep|compileMs|seconds|wallSeconds|realTime|cpuMs|gpuMs|stepMs|perStep|msCpu|msGpu|timing|timings|speedup|fps|elapsed|wall)(\.|$|\[)|(^|\.)timing(\.|$)|Ms$|ms$|Seconds$/;
+/** A timing leaf of the GPU check: its wall times in ms (compileMs, ms, cpuMs, gpuMs, encodeMsPerStep, gpuGridOnlyMs), the leaf's last name. */
+const TIMING = /(^|\.)(compileMs|ms|cpuMs|gpuMs|encodeMsPerStep|gpuGridOnlyMs)$/;
 
 async function checkE() {
   console.log("\n(e) Off is off");
-  const out = {};
+  const out = report.checks.e || {};
   // The fingerprints with the item off (the committed default).
-  const fp = spawnSync(process.execPath, [path.join(ROOT, "tools/flamescapes-fingerprint.mjs")], { cwd: ROOT, encoding: "utf8" });
-  const got = { pilot: (fp.stdout.match(/pilot: .*fingerprint (\w+)/) || [])[1], design: (fp.stdout.match(/design fire: .*fingerprint (\w+)/) || [])[1] };
-  verdict("e", got.pilot === FP.pilot && got.design === FP.design, `tools/flamescapes-fingerprint.mjs (300 steps, item off): ${got.pilot} and ${got.design} against the base's ${FP.pilot} and ${FP.design}`);
-  out.fingerprints = got;
-  // The unit suite, item off, against the base's count.
-  if (!args.includes("--no-unit")) {
+  if (ONLY.has("e")) {
+    const fp = spawnSync(process.execPath, [path.join(ROOT, "tools/flamescapes-fingerprint.mjs")], { cwd: ROOT, encoding: "utf8" });
+    const got = { pilot: (fp.stdout.match(/pilot: .*fingerprint (\w+)/) || [])[1], design: (fp.stdout.match(/design fire: .*fingerprint (\w+)/) || [])[1] };
+    verdict("e", got.pilot === FP.pilot && got.design === FP.design, `tools/flamescapes-fingerprint.mjs (300 steps, item off): ${got.pilot} and ${got.design} against the base's ${FP.pilot} and ${FP.design}`);
+    out.fingerprints = got;
+  }
+  // The unit suite, item off, against the base's count (part eu).
+  if (ONLY.has("eu")) {
     const branch = unitSuite(FRONTEND);
     const base = unitSuite(path.join(baseTree(), "topologicpy-web-frontend"));
     verdict("e", branch.fail === 0 && branch.pass === base.pass && branch.tests === base.tests, `the unit suite, item off: ${branch.pass} of ${branch.tests} pass, ${branch.fail} fail, against the base (${BASE_REV}) ${base.pass} of ${base.tests}, ${base.fail} fail${branch.failed.length ? `; failed: ${branch.failed.join("; ")}` : ""}${base.failed.length ? `; base failed: ${base.failed.join("; ")}` : ""} (four workers, ${branch.seconds.toFixed(0)} s and ${base.seconds.toFixed(0)} s)`);
     out.unit = { branch, base };
   }
   // With the item on and no fuel in any cell: heat-closure's burner room, 60 s, every field and stats entry against the base solver.
+  if (ONLY.has("e")) await noFuel(out);
+  // The GPU check's state comparisons (part eg).
+  if (ONLY.has("eg")) gpuOff(out);
+  report.checks.e = out;
+}
+
+async function noFuel(out) {
   const B = baseTree();
   const Fb = await imp(path.join(B, "topologicpy-web-frontend/src/core"), "flamescapes.js");
   out.burner = [];
@@ -894,8 +914,10 @@ async function checkE() {
     verdict("e", !d.length && !firstDiff, `item on, no fuel: heat-closure's burner room on ${h} m, 60 s (${on.steps} steps), against the base solver (${BASE_REV}) each second and at the end: ${d.length ? `differs in ${d.join(", ")}` : `all ${keys} fields and stats entries bit-identical`}${firstDiff ? `; first difference at ${firstDiff.t} s in ${firstDiff.fields.join(", ")}` : ""}; the item's tallies ${on.stats.vapourEnthalpy} J, ${on.stats.vapourMass} kg`);
     out.burner.push({ h, differ: d, firstDiff, steps: on.steps });
   }
-  // With the item on and no fuel: one Steckler test of the suite for 30 s, against the base solver (--solver-rev).
-  const suite = (extra, file) => spawnSync(process.execPath, [path.join(ROOT, "tools/calibration/validation-suite.mjs"), "--datasets", "steckler", "--cells", "0.34", "--tests", "steckler/14$", "--horizon-cap", "30", "--jobs", "1", "--json", file, ...extra], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 2 ** 20 });
+  // With the item on and no fuel: one Steckler test of the suite, against the base solver (--solver-rev). Its full
+  // 300 s: at 30 s (--horizon-cap 30, 16.16's length) the suite's Steckler reduction stops the run with "no readings
+  // after 200 s" on both sides, and keeps none of its outputs.
+  const suite = (extra, file) => spawnSync(process.execPath, [path.join(ROOT, "tools/calibration/validation-suite.mjs"), "--datasets", "steckler", "--cells", "0.34", "--tests", "steckler/14$", "--jobs", "1", "--json", file, ...extra], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 2 ** 20 });
   const fBase = path.join(tmpRoot, "steckler-base.json"), fOn = path.join(tmpRoot, "steckler-on.json");
   const rb = suite(["--solver-rev", BASE_REV], fBase);
   const ro = suite(["--vapour-enthalpy"], fOn);
@@ -907,10 +929,13 @@ async function checkE() {
     const skip = /(^|\.)(wallSeconds|buildSeconds)$/;
     const differ = [...lb.keys()].filter((k) => !skip.test(k) && !Object.is(lb.get(k), lo.get(k)));
     const ledger = jo.runs[0]?.ledger?.at(-1);
-    verdict("e", differ.length === 0 && jb.runs.length === 1, `item on, no fuel: steckler/14 on 0.34 m, 30 s, through the suite with --vapour-enthalpy against --solver-rev ${BASE_REV}: ${lb.size} recorded outputs of the base, ${differ.length} differ${differ.length ? ` (${differ.slice(0, 8).join(", ")})` : ""}, wall times aside; the ledger's tallies at ${ledger?.t} s: vapourEnthalpy ${ledger?.vapourEnthalpy} MJ, vapourMassKg ${ledger?.vapourMassKg}, pyrolysisEndotherm ${ledger?.pyrolysisEndotherm} MJ, evaporationHeat ${ledger?.evaporationHeat} MJ`);
+    verdict("e", differ.length === 0 && jb.runs.length === 1 && jb.runs[0].health?.ok === true && jo.runs[0].health?.ok === true, `item on, no fuel: steckler/14 on 0.34 m, 300 s, through the suite with --vapour-enthalpy against --solver-rev ${BASE_REV}: ${lb.size} recorded outputs of the base, ${differ.length} differ${differ.length ? ` (${differ.slice(0, 8).join(", ")})` : ""}, wall times aside (health base ${JSON.stringify(jb.runs[0].health)}, on ${JSON.stringify(jo.runs[0].health)}); the ledger's tallies at ${ledger?.t} s: vapourEnthalpy ${ledger?.vapourEnthalpy} MJ, vapourMassKg ${ledger?.vapourMassKg}, pyrolysisEndotherm ${ledger?.pyrolysisEndotherm} MJ, evaporationHeat ${ledger?.evaporationHeat} MJ`);
     out.steckler = { outputs: lb.size, differ };
   }
-  // The GPU check's state comparisons, leaf by leaf, timings and the base's own run-to-run differences apart.
+}
+
+/** The GPU check's state comparisons, leaf by leaf, timings and the base's own run-to-run differences apart. */
+function gpuOff(out) {
   const gb = flag("--gpu-base", null), gr = flag("--gpu-branch", null);
   if (gb && gr) {
     const bases = gb.split(",").map((f) => leaves(JSON.parse(readFileSync(f, "utf8"))));
@@ -929,7 +954,6 @@ async function checkE() {
     verdict("e", own.size === 0, `tools/flamescapes-gpu-check.mjs, item off: ${bases.length} base runs differ from each other in ${baseOwn.size} of ${total} leaves (timings apart); the branch's ${branches.length} run(s) differ from the base runs in ${any.join(", ")} leaves, ${own.size} of them outside the base's own${own.size ? `: ${[...own].slice(0, 10).join(", ")}` : ""}`);
     out.gpu = { baseOwn: [...baseOwn], own: [...own], total, branchDiffers: any };
   } else reported("e", "the GPU check's comparison not judged here: give --gpu-base (two runs of the base) and --gpu-branch (the branch's runs, item off)");
-  report.checks.e = out;
 }
 
 // ------------------------------------------------------------ (g)
@@ -995,9 +1019,18 @@ function checkH() {
   const bo = flag("--bench-off", null), bn = flag("--bench-on", null);
   if (bo && bn) {
     const off = JSON.parse(readFileSync(bo, "utf8")), on = JSON.parse(readFileSync(bn, "utf8"));
-    const rowsOf = (j) => (j.results || j.cases || j.runs || []);
-    report.checks.h.bench = { off: rowsOf(off), on: rowsOf(on) };
-    reported("h", `tools/backend-bench.mjs: see the report's checks.h.bench (off ${bo}, on ${bn})`);
+    const rows = [];
+    for (const cs of on.cases || []) {
+      const o = (off.cases || []).find((x) => x.name === cs.name);
+      for (const [set, s1] of Object.entries(cs.sets || {})) {
+        const s0 = o?.sets?.[set];
+        const r1 = s1.runs?.[0], r0 = s0?.runs?.[0];
+        const line = (r, sx) => (r ? `${r.msPerStep.toFixed(2)} ms a step, ${r.realTime.toFixed(2)} times real time, ${r.hrr.length * 5} s of ${on.horizon} s, released ${r.releasedMJ.toFixed(3)} MJ, peak ${r.peakKw.toFixed(0)} kW, ${r.untenable} untenable nodes, ${sx.cells} cells` : "-");
+        reported("h", `tools/backend-bench.mjs ${cs.name} ${set} (one run): item off ${line(r0, s0)}; on ${line(r1, s1)}`);
+        rows.push({ name: cs.name, set, off: r0 ? { ...r0, hrr: undefined, cells: s0.cells } : null, on: r1 ? { ...r1, hrr: undefined, cells: s1.cells } : null });
+      }
+    }
+    report.checks.h.bench = rows;
   }
 }
 
@@ -1101,10 +1134,10 @@ try {
   if (ONLY.has("c")) checkC();
   if (ONLY.has("f")) checkF();
   if (ONLY.has("a")) checkA();
-  if (ONLY.has("d")) await checkD();
+  if (ONLY.has("d") || ONLY.has("d2")) await checkD();
   if (ONLY.has("b")) checkB();
   if (ONLY.has("h")) checkH();
-  if (ONLY.has("e")) await checkE();
+  if (ONLY.has("e") || ONLY.has("eu") || ONLY.has("eg")) await checkE();
   if (ONLY.has("g")) checkG();
   if (ONLY.has("n")) checkN();
 } finally {
