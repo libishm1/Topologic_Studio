@@ -30,8 +30,17 @@
  *           item 2). Every burner case also reports its soot's budget: the
  *           soot in the gas, on the surfaces and gone out of the domain, over
  *           the soot released.
+ *   contents: (plan 16.16 (b), item 15) the porous case with the burner's
+ *           cells holding class A contents of 2 kg a cell, which heat,
+ *           pyrolyse and burn, and the solver's vapourEnthalpy on (1; set
+ *           --solver vapourEnthalpy=0 for the item off). The closure counts
+ *           the gas's heat, the contents' own, C_s (T_s - Ta), what left, and
+ *           the heat that left the thermal books with the vapour, the pyrolysis
+ *           endotherm and the latent heats (stats.pyrolysisEndotherm,
+ *           evaporationHeat, kept only with the item on), over what was
+ *           released. Reported, not judged (plan 16.17, decision 6).
  *
- *   node tools/calibration/heat-closure.mjs [--cases mix,burner,porous,lumped,layered,soot] [--cells 0.20,0.27,0.34]
+ *   node tools/calibration/heat-closure.mjs [--cases mix,burner,porous,lumped,layered,soot,contents] [--cells 0.20,0.27,0.34]
  *        [--horizon 60] [--solver conservative=0,expansion=0] [--json out.json]
  */
 import { writeFile } from "node:fs/promises";
@@ -144,9 +153,10 @@ const board = (h) => {
  * The burner room; with `porous`, its burner's cells porous (contents of no
  * mass); with `walls` ("lumped" or "layered"), its walls gypsum boards that
  * exchange heat with the gas, lumped or one-dimensional; "soot", layered with
- * soot deposition on.
+ * soot deposition on; with `contents`, the porous cells holding class A
+ * contents of 2 kg a cell and the solver's vapourEnthalpy on (plan 16.16 (b)).
  */
-function burner(h, porous = false, walls = null) {
+function burner(h, porous = false, walls = null, contentsOn = false) {
   const W = 5, D = 4, H = 2.7, t = 0.2, door = [1.5, 2.4], doorH = 2.0, Q = 150e3, RAMP = 30;
   const boxes = [box(-t, -t, -t, W + t, 0, D + t), box(-t, H, -t, W + t, H + t, D + t), box(-t, 0, -t, W + t, H, 0), box(-t, 0, D, W + t, H, D + t), box(-t, 0, 0, 0, H, D), box(W, 0, 0, W + t, H, door[0]), box(W, 0, door[1], W + t, H, D), box(W, doorH, door[0], W + t, H, door[1])];
   const lo = [-t, -t, -t], hi = [W + t + 1.0, H + t + 0.2, D + t];
@@ -164,14 +174,24 @@ function burner(h, porous = false, walls = null) {
     }
   }
   // Contents of no mass make a cell porous with no fuel, water or heat capacity of its own: it burns nothing and holds no heat.
-  const contents = porous ? { cells: cellsOf, masses: cellsOf.map(() => 0) } : { cells: [], masses: [] };
+  // With contentsOn (plan 16.16 (b)), class A contents of 2 kg a cell, starting at ambient.
+  const contents = contentsOn ? { cells: cellsOf, masses: cellsOf.map(() => 2) } : porous ? { cells: cellsOf, masses: cellsOf.map(() => 0) } : { cells: [], masses: [] };
+  const contentsFuel = contentsOn ? fuelsFor("A").contentsFuel : INERT_FUEL;
   const scene = {
     grid, fraction, solid, contents, ignition: null, pilot: null,
     burner: { cells: cellsOf, hrr: [[0, 0], [RAMP, Q], [1e6, Q]], radiantFraction: 0, fuel: fuelsFor("A").ignitionFuel },
-    fuels: { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL },
+    fuels: { contentsFuel, ignitionFuel: INERT_FUEL },
   };
   const exchange = walls ? { emitAbove: 1e9, inert: [board(h), board(h), board(h)], wallLayers: walls === "lumped" ? 0 : 1, sootDeposition: walls === "soot" ? 1 : 0 } : ADIABATIC;
-  const sim = createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ...exchange, ...SOLVER });
+  const sim = createSolver(scene, { contentsFuel, ignitionFuel: INERT_FUEL, seed: 1, ...exchange, ...(contentsOn ? { vapourEnthalpy: 1 } : {}), ...SOLVER });
+  // The contents' own heat above ambient, C_s (T_s - Ta), as the solver's solidCapacity counts it (inert part, surface layer, water).
+  const contentsCells = contentsOn ? cellsOf.filter((c) => sim.kind[c] !== SOLID) : [];
+  const cfContents = contentsFuel.heatCapacity ?? sim.P.fuelHeatCapacity;
+  const contentsHeat = () => {
+    let e = 0;
+    for (const c of contentsCells) e += (sim.inertC[c] + Math.min(sim.fuelMass[c], sim.P.skinDensity * sim.area[c]) * cfContents + sim.moisture[c] * 4186) * (sim.Ts[c] - TA);
+    return e;
+  };
   const wallHeat = () => {
     let e = 0;
     for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] === SOLID) e += sim.inertC[c] * (sim.Ts[c] - TA);
@@ -186,12 +206,17 @@ function burner(h, porous = false, walls = null) {
       const now = inventory(sim);
       const put = sim.stats.released + sim.stats.pilotHeat;
       const inWalls = wallHeat();
+      // With contents (plan 16.16 (b)): their own heat, and the endotherm and latent heats (0 with the item off, which keeps no tally of them).
+      const own = contentsOn ? contentsHeat() : 0;
+      const sinks = contentsOn ? (sim.stats.pyrolysisEndotherm ?? 0) + (sim.stats.evaporationHeat ?? 0) : 0;
       rows[s] = {
         releasedMJ: +(put / 1e6).toFixed(3),
         gas: +((now.heat - start.heat) / put).toFixed(3),
         ...(walls ? { walls: +(inWalls / put).toFixed(3) } : {}),
+        ...(contentsOn ? { contents: +(own / put).toFixed(3), sinks: +(sinks / put).toFixed(3), sinksTallied: sim.stats.pyrolysisEndotherm !== undefined, contentsReleasedMJ: +((put - (sim.burner?.released ?? 0)) / 1e6).toFixed(3), vapourEnthalpyMJ: sim.stats.vapourEnthalpy !== undefined ? +(sim.stats.vapourEnthalpy / 1e6).toFixed(4) : null, vapourMassKg: sim.stats.vapourMass !== undefined ? +sim.stats.vapourMass.toFixed(4) : null } : {}),
         left: +(sim.stats.shellHeat / put).toFixed(3),
-        closure: +((now.heat - start.heat + inWalls + sim.stats.shellHeat) / put).toFixed(3),
+        closure: +((now.heat - start.heat + inWalls + own + sim.stats.shellHeat + sinks) / put).toFixed(3),
+        ...(contentsOn ? { closureExact: (now.heat - start.heat + inWalls + own + sim.stats.shellHeat + sinks) / put } : {}),
         maxT: Math.round(sim.stats.maxT),
         // Where a closure short of 1 can go: the mass the transport's floor added, and faces it clamped to a Courant number of 1.
         floorKg: +(sim.stats.massFloor ?? 0).toFixed(4),
@@ -209,14 +234,14 @@ function burner(h, porous = false, walls = null) {
   });
   const porousCells = porous ? cellsOf.filter((c) => sim.kind[c] !== SOLID).length : 0;
   // The hottest gas over the run, read each second.
-  return { case: walls || (porous ? "porous" : "burner"), cell: h, ...(porous ? { porousCells } : {}), ...(walls ? { wallCells: sim.wall?.cells.length ?? 0 } : {}), peakT: Math.round(peakT), rows };
+  return { case: contentsOn ? "contents" : walls || (porous ? "porous" : "burner"), cell: h, ...(porous ? { porousCells } : {}), ...(walls ? { wallCells: sim.wall?.cells.length ?? 0 } : {}), peakT: Math.round(peakT), rows };
 }
 
 const results = [];
 for (const h of cells) {
   for (const name of cases) {
     const t0 = performance.now();
-    const r = name === "mix" ? mix(h) : burner(h, name === "porous", ["lumped", "layered", "soot"].includes(name) ? name : null);
+    const r = name === "mix" ? mix(h) : burner(h, name === "porous" || name === "contents", ["lumped", "layered", "soot"].includes(name) ? name : null, name === "contents");
     r.wallSeconds = +((performance.now() - t0) / 1000).toFixed(1);
     results.push(r);
     console.log(JSON.stringify(r));
@@ -246,6 +271,11 @@ for (const h of cells) {
     results.push({ case: `${name} verdict`, cell: h, closure: last.closure, walls: last.walls, pass: ok });
     console.log(`${name} walls, cell ${h} m: closure ${last.closure} (0.9 to 1.0; the walls hold ${last.walls} of the heat, ${r.wallCells} one-dimensional walls): ${ok ? "passes" : "fails"}; soot closure ${last.soot.closure} (deposited ${last.soot.deposited}, gone ${last.soot.left})`);
   }
+}
+// The contents case (plan 16.16 (b)): its closure at each row, reported and not judged (16.17, decision 6) beside the burner cases' band of 0.9 to 1.0.
+for (const r of results.filter((x) => x.case === "contents")) {
+  const at = Object.entries(r.rows).filter(([t]) => Number(t) > 0).map(([t, row]) => `${t} s ${row.closure} (gas ${row.gas}, contents ${row.contents}, left ${row.left}, sinks ${row.sinks}${row.sinksTallied ? "" : ", not tallied"})`).join("; ");
+  console.log(`contents, cell ${r.cell} m: closure ${at}; reported, not judged (the burner cases' band is 0.9 to 1.0)`);
 }
 if (jsonOut) {
   await writeFile(path.resolve(jsonOut), JSON.stringify({ generated: new Date().toISOString(), solver: SOLVER, adiabatic: ADIABATIC, results }, null, 1));
