@@ -20,6 +20,7 @@
  *        [--window 5] [--pv 0.5] [--compare] [--json out.json]
  *   node tools/step-convergence-diag.mjs --part design [--dt 0.1] [--horizon 200] [--window 20]
  *        [--frame 5] [--compare] [--json out.json]
+ *   either part: [--opts '{"porousRate":1}'] for further solver options
  *
  * trace: the first item's cell, per window: the O2 its gas holds at the
  *   chemistry stage, the O2 each stage adds or takes, the transport's inflow
@@ -58,6 +59,8 @@ const PV = flag("--pv", null);
 const FRAME = Number(flag("--frame", "0"));
 const COMPARE = args.includes("--compare");
 const JSON_OUT = flag("--json", null);
+// --opts '{"porousRate":1}': further solver options (item 19's build reports the trace with the item on, plan 16.31 (g)4).
+const EXTRA = JSON.parse(flag("--opts", "{}"));
 if (!["trace", "design"].includes(PART) || !["nextdoor", "pilot"].includes(SCENE)) throw new Error("--part trace|design, --scene nextdoor|pilot");
 
 // ---- the patched copy
@@ -127,7 +130,7 @@ if (PART === "trace" && SCENE === "nextdoor") {
     scene = R.buildScene(geometry, { upAxis: "y", fire: [2.5, 0, 2.0], maxCells: 30000, contentsFuel, ignitionFuel, item, designFire: FC.designFireFor("A", "class"), fireLoad: 780e6, seed: 1 });
   }
 }
-const opts = { contentsFuel: scene.fuels.contentsFuel, ignitionFuel: scene.fuels.ignitionFuel, embers: false, dt: DT, seed: 1, ...(PV !== null ? { porousVelocity: Number(PV) } : {}) };
+const opts = { contentsFuel: scene.fuels.contentsFuel, ignitionFuel: scene.fuels.ignitionFuel, embers: false, dt: DT, seed: 1, ...(PV !== null ? { porousVelocity: Number(PV) } : {}), ...EXTRA };
 const sim = F.createSolver(scene, opts);
 const base = COMPARE ? Fb.createSolver(scene, opts) : null;
 const g = sim.grid, h = g.h, Vc = sim.V, NS = F.NS, O2 = F.SPECIES.O2, N = sim.N;
