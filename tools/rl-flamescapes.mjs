@@ -6,7 +6,7 @@
  *
  *   node tools/rl-flamescapes.mjs [--labels corpus-1,duplex-apartment] [--starts 2]
  *        [--horizon 120] [--departs 0,30,60] [--growths ultra-fast] [--bins 0,3-5]
- *        [--pair class] [--pair-bins 0] [--pair-starts 1]
+ *        [--pair class] [--pair-bins 0] [--pair-starts 1] [--step-metres 0.7072]
  *        [--cache DIR] [--fires DIR] [--samples DIR] [--out FILE]
  *   node tools/rl-flamescapes.mjs --summary FILE [FILE ...]
  *
@@ -94,6 +94,10 @@ const PAIR = option("--pair", "class") || null;
 const PAIR_BINS = option("--pair-bins", "0").split(",");
 const PAIR_STARTS = Number(option("--pair-starts", 1));
 const FIRE_BINS = option("--bins", "0,3-5").split(",");
+// The length of one step on the clock (m): by default the median link (rl.js's unit); a
+// longer one (0.7072, the diagonal of the 0.5 m lattice) makes the clock conservative for
+// every link up to that length.
+const STEP_METRES = option("--step-metres", null);
 const SCALES = [0.9, 0.75, 0.5];
 const H = 200; // the page's step limit (useStudio rlMaxSteps)
 const EPISODES = 400; // the page's episodes (useStudio rlEpisodes)
@@ -530,7 +534,7 @@ async function main() {
     console.log(summarize(argv.slice(i + 1).filter((a) => !a.startsWith("--"))));
     return;
   }
-  const results = { date: new Date().toISOString().slice(0, 10), machine: { cpu: os.cpus()[0]?.model?.trim(), logicalCores: os.cpus().length, node: process.version }, settings: { horizon: HORIZON, departs: DEPARTS, growths: GROWTHS, pair: PAIR, pairBins: PAIR_BINS, pairStarts: PAIR_STARTS, bins: FIRE_BINS, starts: STARTS, stepLimit: H, episodes: EPISODES, anyTrials: ANY_TRIALS, walk: WALK, hopSpeed: HOP_SPEED, scales: SCALES, untenableC: 60, visibilityM: 10, grid: "standard, 30000 cells, CPU", fireClass: "A" }, models: [] };
+  const results = { date: new Date().toISOString().slice(0, 10), machine: { cpu: os.cpus()[0]?.model?.trim(), logicalCores: os.cpus().length, node: process.version }, settings: { horizon: HORIZON, departs: DEPARTS, growths: GROWTHS, pair: PAIR, pairBins: PAIR_BINS, pairStarts: PAIR_STARTS, bins: FIRE_BINS, stepMetres: STEP_METRES ? Number(STEP_METRES) : "median link", starts: STARTS, stepLimit: H, episodes: EPISODES, anyTrials: ANY_TRIALS, walk: WALK, hopSpeed: HOP_SPEED, scales: SCALES, untenableC: 60, visibilityM: 10, grid: "standard, 30000 cells, CPU", fireClass: "A" }, models: [] };
   const out = option("--out", path.join(ROOT, "benchmark", "results", `${results.date}-rl-flamescapes.json`));
   for (const model of modelList()) {
     const t0 = performance.now();
@@ -538,7 +542,7 @@ async function main() {
     const n = graph.nodes.length / 3;
     const lengths = Array.from(edgeLengths(graph)).sort((a, b) => a - b);
     const unit = lengths[Math.floor(lengths.length / 2)] || 1;
-    const stepSeconds = unit / WALK;
+    const stepSeconds = (STEP_METRES ? Number(STEP_METRES) : unit) / WALK;
     const entry = { label: model.label, nodes: n, exits: exits.length, unit: round(unit, 4), stepSeconds: round(stepSeconds, 4), fires: [], rows: [] };
     results.models.push(entry);
     const list = scenarios(graph, exits, model.sha256, STARTS).filter((sc) => FIRE_BINS.includes(sc.bin));
