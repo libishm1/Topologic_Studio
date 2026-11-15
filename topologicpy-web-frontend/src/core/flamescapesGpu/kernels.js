@@ -199,6 +199,10 @@ export const PARAMS = [
   // whose emitting faces are all at or below emitAbove (surfaceWarmRays; else
   // `rays`).
   ["surfaceFloor", "f32"], ["surfaceWarmRays", "u32"],
+  // A porous cell's exchanges in conduction solved together (flamescapes.js
+  // porousExchange, plan 16.26 item 17): conductShares and conductTogether
+  // run in place of conductPorous, and the nine face passes skip them.
+  ["porousExchange", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -334,6 +338,9 @@ export const KERNELS = {
   reduceFinish: { uses: [0, 10], threads: () => WG },
   cullFlameFront: { uses: [0, 3, 7, 9], threads: particles },
   conductPorous: { uses: [0, 1, 2, 3], threads: cells },
+  // Item 17 (porousExchange): each cell's conductances and its stage-start temperatures, then its exchanges solved together.
+  conductShares: { uses: [0, 1, 2, 3], threads: cells },
+  conductTogether: { uses: [0, 1, 2, 3], threads: cells },
   conduct_x0: { uses: [0, 1, 2, 3], threads: cells },
   conduct_x1: { uses: [0, 1, 2, 3], threads: cells },
   conduct_y0: { uses: [0, 1, 2, 3], threads: cells },
@@ -2349,6 +2356,8 @@ fn conductGas(s: u32, g: u32, Cs: f32) {
 /** Solid c's +axis face to n: solid-solid conduction (Eq. 18) or the interface with gas (Eq. 19). */
 fn conductForward(c: u32, n: u32) {
   if (kindOf(c) == GAS) { return; }
+  // Item 17 (porousExchange): a porous cell's exchanges were solved together (conductTogether).
+  if (U.porousExchange != 0u && (kindOf(c) == POROUS || kindOf(n) == POROUS)) { return; }
   // A one-dimensional wall exchanges through its own profile (walls), with no solid beside it.
   if (wallOf(c) != NO_CELL || wallOf(n) != NO_CELL) { return; }
   let Cs = solidCap(c);
@@ -2370,10 +2379,137 @@ fn conductForward(c: u32, n: u32) {
 /** Solid c's -axis face to n, when n is gas (a solid there met c across its own +axis face). */
 fn conductBackward(c: u32, n: u32) {
   if (kindOf(c) == GAS || kindOf(n) != GAS || wallOf(c) != NO_CELL) { return; }
+  // Item 17 (porousExchange): a porous cell's gas faces were solved together (conductTogether).
+  if (U.porousExchange != 0u && kindOf(c) == POROUS) { return; }
   let Cs = solidCap(c);
   if (!(Cs > 0.0)) { return; }
   conductGas(c, n, Cs);
 }
+
+// ------------------------------------------------------------------ item 17: a porous cell's exchanges solved together
+
+/**
+ * Calibration plan 16.26, item 17 (flamescapes.js porousTogether): the
+ * exchanges that touch a porous cell whose solid holds heat, solved together
+ * from the stage's starting temperatures. A body is a cell's solid or its gas;
+ * S sums its conductances over these exchanges, and in each exchange it takes
+ * the share G / S of its capacity. conductShares keeps each cell's starting T
+ * and Ts and its two sums in the cf buffer's vorticity scratch (wx, wy, wz,
+ * mag: vortCurl rewrites all four for every cell before any read, so they are
+ * free from the chemistry pass to the next step's vortCurl); conductTogether
+ * then solves every exchange a cell takes part in, its own body first in
+ * exchange's arguments, so the two cells of an exchange compute the same
+ * heat with opposite signs, and writes only its own cell.
+ */
+fn pairG(c: u32, n: u32) -> f32 {
+  let kk = 0.5 * (max(cf[ix(fInertK, c)], 0.1) + max(cf[ix(fInertK, n)], 0.1));
+  return (kk * U.h * U.h) / U.h;
+}
+fn holdsHeat(n: u32) -> bool { return kindOf(n) == POROUS && solidCap(n) > 0.0; }
+
+${perCell("conductShares", `
+  let k = kindOf(c);
+  let A = U.h * U.h;
+  var Ss = 0.0;
+  var Sg = 0.0;
+  let p = vec3<i32>(coords(c));
+  if (k == POROUS) {
+    if (solidCap(c) > 0.0) {
+      let Gown = U.convection * max(cf[ix(fArea, c)], A);
+      Ss = Gown;
+      Sg = Gown;
+      for (var d = 0u; d < 6u; d++) {
+        let r = p + dirv(d);
+        if (!inside(r)) { continue; }
+        let n = atI(r);
+        if (wallOf(n) != NO_CELL) { continue; }
+        if (kindOf(n) == GAS) {
+          Ss += U.convection * A;
+        } else if (solidCap(n) > 0.0) {
+          Ss += pairG(c, n);
+        }
+      }
+    }
+  } else if (k == GAS) {
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      if (holdsHeat(atI(r))) { Sg += U.convection * A; }
+    }
+  } else if (wallOf(c) == NO_CELL && solidCap(c) > 0.0) {
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (holdsHeat(n)) { Ss += pairG(c, n); }
+    }
+  }
+  cf[ix(fWx, c)] = cf[ix(fT, c)];
+  cf[ix(fWy, c)] = cf[ix(fTs, c)];
+  cf[ix(fWz, c)] = Ss;
+  cf[ix(fMag, c)] = Sg;`)}
+
+${perCell("conductTogether", `
+  let Ss = cf[ix(fWz, c)];
+  let Sg = cf[ix(fMag, c)];
+  if (!(Ss > 0.0) && !(Sg > 0.0)) { return; }
+  let k = kindOf(c);
+  let A = U.h * U.h;
+  let p = vec3<i32>(coords(c));
+  let Ts0 = cf[ix(fWy, c)];
+  let T0 = cf[ix(fWx, c)];
+  var dS = 0.0;
+  var dG = 0.0;
+  if (k == POROUS) {
+    let Cs = solidCap(c);
+    let Cg = gasCap(c);
+    let Gown = U.convection * max(cf[ix(fArea, c)], A);
+    let q = exchange(Ts0, T0, Cs * (Gown / Ss), Cg * (Gown / Sg), Gown, U.dt);
+    dS -= q / Cs;
+    dG += q / Cg;
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (wallOf(n) != NO_CELL) { continue; }
+      if (kindOf(n) == GAS) {
+        let G = U.convection * A;
+        let qn = exchange(Ts0, cf[ix(fWx, n)], Cs * (G / Ss), gasCap(n) * (G / cf[ix(fMag, n)]), G, U.dt);
+        dS -= qn / Cs;
+      } else {
+        let Cn = solidCap(n);
+        if (Cn > 0.0) {
+          let G = pairG(c, n);
+          let qn = exchange(Ts0, cf[ix(fWy, n)], Cs * (G / Ss), Cn * (G / cf[ix(fWz, n)]), G, U.dt);
+          dS -= qn / Cs;
+        }
+      }
+    }
+  } else if (k == GAS) {
+    let Cg = gasCap(c);
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (!holdsHeat(n)) { continue; }
+      let G = U.convection * A;
+      let qn = exchange(T0, cf[ix(fWy, n)], Cg * (G / Sg), solidCap(n) * (G / cf[ix(fWz, n)]), G, U.dt);
+      dG -= qn / Cg;
+    }
+  } else {
+    let Cs = solidCap(c);
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (!holdsHeat(n)) { continue; }
+      let G = pairG(c, n);
+      let qn = exchange(Ts0, cf[ix(fWy, n)], Cs * (G / Ss), solidCap(n) * (G / cf[ix(fWz, n)]), G, U.dt);
+      dS -= qn / Cs;
+    }
+  }
+  if (Ss > 0.0) { cf[ix(fTs, c)] = Ts0 + dS; }
+  if (Sg > 0.0) { cf[ix(fT, c)] = T0 + dG; }`)}
 ${conductPass(0, 0)}
 ${conductPass(0, 1)}
 ${conductPass(1, 0)}
