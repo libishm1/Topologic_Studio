@@ -863,8 +863,9 @@ function unitSuite(frontendDir) {
   const t0 = performance.now();
   const r = spawnSync(process.execPath, ["--test", "--test-concurrency=4", "src/core/*.test.mjs"], { cwd: frontendDir, encoding: "utf8", maxBuffer: 256 * 2 ** 20 });
   const text = `${r.stdout}\n${r.stderr}`;
-  const num = (k) => Number((text.match(new RegExp(`^# ${k} (\\d+)`, "m")) || [])[1] ?? NaN);
-  const failed = [...text.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1]);
+  // The summary as the tap reporter ("# pass N") or the spec reporter ("ℹ pass N", Node's default) prints it.
+  const num = (k) => Number((text.match(new RegExp(`^(?:#|\\u2139) ${k} (\\d+)`, "m")) || [])[1] ?? NaN);
+  const failed = [...text.matchAll(/^not ok \d+ - (.+)$/gm), ...text.matchAll(/^\s*✖ (.+)$/gm)].map((m) => m[1]);
   return { tests: num("tests"), pass: num("pass"), fail: num("fail"), failed, seconds: (performance.now() - t0) / 1000 };
 }
 
