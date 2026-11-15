@@ -241,11 +241,20 @@ function enthalpy(sim, fuelCells, sinks = sim.stats) {
 /** The fields a call can change, copied. */
 const snapshot = (sim) => ({ T: sim.T.slice(), Ts: sim.Ts.slice(), rho: sim.rho.slice(), Y: sim.Y.slice(), fuel: sim.fuelMass.slice(), moist: sim.moisture.slice(), inertC: sim.inertC.slice(), kind: sim.kind.slice() });
 
-/** R of (a): 10 2^-24 sum (C_s T_s + rho V cp T) over the cells a call changed, from their values before it. */
-function boundR(before, sim, beforeSim, fuelCells) {
+/**
+ * R of (a): 10 2^-24 sum (C_s T_s + rho V cp T) over the cells a call
+ * changed, from their values before it. A cell the call changed is one it
+ * stored into: the fuel cell whose block ran and its gas cell (`stored`),
+ * and any cell whose stored values differ after it. (Corrected after the
+ * tool's first run, plan 16.18: that run counted only the cells whose
+ * stored values differ, so a call whose every store rounded back to its
+ * value, magnesium's from its fourth call on 0.34 m, had R = 0 while its
+ * float64 tallies moved E by 1.6e-4 J.)
+ */
+function boundR(before, sim, beforeSim, fuelCells, stored = []) {
   let r = 0;
   for (let c = 0; c < sim.N; c += 1) {
-    let changed = before.T[c] !== sim.T[c] || before.Ts[c] !== sim.Ts[c] || before.rho[c] !== sim.rho[c] || before.fuel[c] !== sim.fuelMass[c] || before.moist[c] !== sim.moisture[c] || before.inertC[c] !== sim.inertC[c] || before.kind[c] !== sim.kind[c];
+    let changed = stored.includes(c) || before.T[c] !== sim.T[c] || before.Ts[c] !== sim.Ts[c] || before.rho[c] !== sim.rho[c] || before.fuel[c] !== sim.fuelMass[c] || before.moist[c] !== sim.moisture[c] || before.inertC[c] !== sim.inertC[c] || before.kind[c] !== sim.kind[c];
     for (let s = 0; s < NS && !changed; s += 1) changed = before.Y[c * NS + s] !== sim.Y[c * NS + s];
     if (!changed) continue;
     if (fuelCells.includes(c)) r += beforeSim.Cs[c] * before.Ts[c];
@@ -275,7 +284,9 @@ function runA(sc, dt, calls) {
     on.steps += 1;
     off.steps += 1;
     const dE = enthalpy(on, fuelCells) - e0;
-    const R = boundR(before, on, { Cs }, fuelCells);
+    // The cells the call stored into: each fuel cell whose block ran, and its gas cell (the open cell of the box).
+    const stored = fuelCells.filter((c) => before.fuel[c] > 0 && before.kind[c] !== F.GAS).flatMap((c) => [c, sc.spec.open[0]]);
+    const R = boundR(before, on, { Cs }, fuelCells, stored);
     const ratio = R > 0 ? Math.abs(dE) / R : dE === 0 ? 0 : Infinity;
     if (ratio > worst) [worst, worstR, worstCall] = [ratio, R, k];
     sum += dE;
@@ -283,7 +294,7 @@ function runA(sc, dt, calls) {
     offSum += dOff;
     if (Math.abs(dOff) > Math.abs(offWorst)) offWorst = dOff;
     if (k === 0) offFirst = dOff;
-    if (k < 2) first.push({ Ein: on.stats.vapourEnthalpy - vin0, endotherm: on.stats.pyrolysisEndotherm - endo0, offImbalance: dOff, dE, R });
+    if (k < 2) first.push({ Ein: on.stats.vapourEnthalpy - vin0, endotherm: on.stats.pyrolysisEndotherm - endo0, offImbalance: dOff, dE, R, Ts: on.Ts[sc.spec.fuelCell] });
     for (const c of fuelCells) if (on.Ts[c] !== off.Ts[c] || on.fuelMass[c] !== off.fuelMass[c] || on.moisture[c] !== off.moisture[c]) sameSolid = false;
   }
   return { worst, worstR, worstCall, sum, offWorst, offSum, offFirst, first, sameSolid, stats: { ...on.stats }, Ts: on.Ts[sc.spec.fuelCell], fuel: on.fuelMass[sc.spec.fuelCell] };
@@ -305,14 +316,18 @@ function checkA() {
   }
   // 16.16's hand figures for scene 1 on 0.20 m, fuel 0.04 kg, N2 at 900 K.
   const fig = out.find((x) => x.id.startsWith("(a)1 N2 fuel 0.5 skin, gas 900 K 0.2") && x.dt === 0.1);
-  if (fig) reported("a", `16.16's size, scene 1 on 0.20 m, fuel 0.04 kg, N2 900 K, dt 0.1 s: first call E_in ${fx(fig.first[0].Ein, 1)} J (16.16: 4411 J), R ${ex(fig.first[0].R)} J (0.039 J); second call E_in ${fx(fig.first[1].Ein, 3)} J (about 5.3 J), endotherm ${fx(fig.first[1].endotherm, 3)} J (1.9 J), the present rule's imbalance ${fx(fig.first[1].offImbalance, 3)} J (4.0 J)`);
+  if (fig) reported("a", `16.16's size, scene 1 on 0.20 m, fuel 0.04 kg, N2 900 K, dt 0.1 s: first call E_in ${fx(fig.first[0].Ein, 1)} J (16.16: 4411 J), R ${ex(fig.first[0].R)} J (0.039 J); second call, T_s ${fx(fig.first[0].Ts, 2)} K after the water's latent heat, E_in ${fx(fig.first[1].Ein, 3)} J (16.16, at 650 K: about 5.3 J), endotherm ${fx(fig.first[1].endotherm, 3)} J (1.9 J), the present rule's imbalance ${fx(fig.first[1].offImbalance, 3)} J (4.0 J)`);
   report.checks.a = out.map(({ first, stats, ...x }) => ({ ...x, first, stats }));
   // Not judged: the box stepped whole, pressure zones on, sealed and adiabatic: its internal energy against its start.
   wholeBox();
 }
 
-/** Internal energy of the box: the gas's m c_v (T - Ta), every non-gas cell's heat above ambient, the explicit heats, less what was released. */
-function internalEnergy(sim, sinks) {
+/**
+ * Internal energy of the box: the gas's m c_v (T - Ta), every non-gas cell's
+ * heat above ambient, the explicit heats, less what was released; with
+ * `cp`, the gas's m c_p (T - Ta) instead (the enthalpy form of (a)).
+ */
+function internalEnergy(sim, sinks, cp = false) {
   let u = 0;
   for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] !== F.SOLID) {
@@ -322,7 +337,7 @@ function internalEnergy(sim, sinks) {
         rest -= sim.Y[c * NS + s];
       }
       inv += Math.max(0, rest) / 0.028;
-      const cv = F.mixtureCp(sim.Y, c * NS) - F.R_GAS * inv;
+      const cv = F.mixtureCp(sim.Y, c * NS) - (cp ? 0 : F.R_GAS * inv);
       u += sim.rho[c] * sim.V * cv * (sim.T[c] - TA);
     }
     if (sim.kind[c] !== F.GAS) u += solidCap(sim, c) * (sim.Ts[c] - TA);
@@ -338,11 +353,11 @@ function wholeBox() {
     const sim = buildBox(F, withOpt(sc.spec, { vapourEnthalpy: ve, leakage: [], wallConvection: 0, emitAbove: 1e9 }));
     const probe = ve ? null : attachProbe(sim);
     const sinks = () => (ve ? { endotherm: sim.stats.pyrolysisEndotherm, latent: sim.stats.evaporationHeat } : { endotherm: probe.totals.endotherm, latent: probe.totals.latent });
-    const u0 = internalEnergy(sim, sinks());
+    const u0 = internalEnergy(sim, sinks()), h0 = internalEnergy(sim, sinks(), true);
     for (let s = 0; s < steps; s += 1) (probe ? probe.wrapStep(0.1) : F.step(sim, 0.1));
-    const u1 = internalEnergy(sim, sinks());
-    rows[label] = { u0, u1, change: u1 - u0, zonePi: sim.zones?.pi ? Array.from(sim.zones.pi) : null, moved: ve ? sim.stats.vapourMass : probe.totals.mass };
-    reported("a", `the box stepped whole (${sc.id}, pressure zones on, sealed, adiabatic, ${steps} steps of 0.1 s), item ${label}: internal energy ${fx(u1 - u0, 2)} J from its start (the solid gave its gas ${ex(rows[label].moved)} kg); not judged (a zone's compression conserves it to first order, 16.16)`);
+    const u1 = internalEnergy(sim, sinks()), h1 = internalEnergy(sim, sinks(), true);
+    rows[label] = { u0, u1, change: u1 - u0, enthalpyChange: h1 - h0, zonePi: sim.zones?.pi ? Array.from(sim.zones.pi) : null, moved: ve ? sim.stats.vapourMass : probe.totals.mass, Ein: ve ? sim.stats.vapourEnthalpy : probe.totals.Ein };
+    reported("a", `the box stepped whole (${sc.id}, pressure zones on, sealed, adiabatic, ${steps} steps of 0.1 s), item ${label}: internal energy ${fx(u1 - u0, 2)} J from its start, ${fx(h1 - h0, 2)} J with the gas's c_p (the solid gave its gas ${ex(rows[label].moved)} kg and ${fx(rows[label].Ein, 1)} J above ambient); not judged (a zone's compression conserves it to first order, 16.16)`);
   }
   report.checks.aWhole = rows;
 }
