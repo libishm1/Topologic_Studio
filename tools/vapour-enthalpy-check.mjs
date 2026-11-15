@@ -17,7 +17,9 @@
  *
  * Parts: d is (d)1 (Chrome's WebGPU), d2 (d)2 and (d)3 from the GPU check's
  * files; e is (e)'s fingerprints and its runs with no fuel, eu its unit
- * suite (four workers), eg its GPU check comparison.
+ * suite (four workers), eg its GPU check comparison; dx (not in the default)
+ * the onestep phase's states, one step on and off from one state on each
+ * path, reported (added after (d)2's onestep lines failed).
  *        [--bench-off off.json --bench-on on.json] (h), tools/backend-bench.mjs's files
  *
  * Every scene of (a), (c), (d)1 and (f) is a grid of cells built here by hand
@@ -727,6 +729,92 @@ async function checkD() {
   report.checks.d = out;
 }
 
+// ------------------------------------------------------------ (d)2's onestep states, from one state on and off (reported, part dx)
+
+/**
+ * Runs in the page: the GPU check's onestep phase (its app scene, bare: no
+ * particles or radiation) on the item-on trajectory, and at each checkpoint
+ * one step from that one state with the item on and with it off, on the CPU,
+ * its one-ulp twin and the GPU: each path's largest |dT| from the CPU and
+ * its cell, and the chemistry pass alone (chemistryStage, chemistryPass)
+ * at that cell. Not pre-registered: added after (d)2's onestep lines failed,
+ * to read whether the item or the state parts the paths.
+ */
+async function onestepStates({ base, steps }) {
+  const V = await import(base + "voxelize.js");
+  const F = await import(base + "flamescapes.js");
+  const R = await import(base + "flamescapesRun.js");
+  const G = await import(base + "flamescapesGpu.js");
+  const box = (x0, y0, z0, x1, y1, z1, material) => {
+    const p = [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1];
+    const f = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3];
+    return { positions: Float32Array.from(p), indices: Uint32Array.from(f), material };
+  };
+  const S = V.MATERIAL.STONE, W = 5, D = 4, H = 2.7, t = 0.2;
+  const meshes = [box(-t, -t, -t, W + t, 0, D + t, S), box(-t, H, -t, W + t, H + t, D + t, S), box(-t, 0, -t, W + t, H, 0, S), box(-t, 0, D, W + t, H, D + t, S), box(-t, 0, 0, 0, H, D, S), box(W, 0, 0, W + t, H, 1.5, S), box(W, 0, 2.4, W + t, H, D, S), box(W, 2.0, 1.5, W + t, H, 2.4, S)];
+  // The GPU check's own class A fuel and app scene (tools/flamescapes-gpu-check.mjs, appScene and bare).
+  const classA = { heatOfCombustion: 17.5e6, yields: { co2: 1.27, co: 0.004, soot: 0.015 }, embers: true, ignitionTemperature: 300 };
+  const scene = R.buildScene({ floors: [meshes[0]], roofs: [meshes[1]], walls: meshes.slice(2) }, { upAxis: "y", fire: [2.5, 0, 2.0], maxCells: 400000, contentsFuel: classA, ignitionFuel: classA, ventilation: null });
+  const sim0 = F.createSolver(scene, { contentsFuel: classA, ignitionFuel: classA, dt: 0.1, maxParticles: 0, emitAbove: 1e9, vapourEnthalpy: 1 });
+  const cloneSim = (sim, P) => {
+    const c = { ...sim, P: { ...P, seed: 1 }, topo: null, random: V.rng(1), stats: { ...sim.stats }, parts: { ...sim.parts } };
+    for (const key of Object.keys(sim)) if (ArrayBuffer.isView(sim[key])) c[key] = sim[key].slice();
+    for (const key of Object.keys(sim.parts)) if (ArrayBuffer.isView(sim.parts[key])) c.parts[key] = sim.parts[key].slice();
+    for (const k of ["wall", "zones"]) if (sim[k]) {
+      c[k] = { ...sim[k] };
+      for (const key of Object.keys(sim[k])) if (ArrayBuffer.isView(sim[k][key])) c[k][key] = sim[k][key].slice();
+    }
+    c.work = {};
+    return c;
+  };
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) return { error: "No WebGPU adapter in this browser." };
+  const runner = await G.createGpuRunner(adapter);
+  if (!runner) return { error: "createGpuRunner returned null." };
+  const rows = [];
+  let s = 0;
+  for (const target of steps) {
+    while (s < target) { F.step(sim0, 0.1); s += 1; }
+    const row = { step: target };
+    for (const [label, ve] of [["on", 1], ["off", 0]]) {
+      const P = { ...sim0.P, vapourEnthalpy: ve };
+      const a = cloneSim(sim0, P), tw = cloneSim(sim0, P);
+      for (let c = 0; c < tw.N; c += 1) if (tw.kind[c] !== 2) tw.T[c] = Math.fround(tw.T[c] * (1 + 2 ** -23));
+      const gpu = runner.createSim(cloneSim(sim0, P), {});
+      F.step(a, 0.1);
+      F.step(tw, 0.1);
+      gpu.step(0.1);
+      const g = await gpu.readFields();
+      gpu.destroy();
+      let worst = 0, wc = -1, twin = 0;
+      for (let c = 0; c < a.N; c += 1) {
+        if (a.kind[c] === 2) continue;
+        const d = Math.abs(a.T[c] - g.T[c]);
+        if (d > worst) [worst, wc] = [d, c];
+        twin = Math.max(twin, Math.abs(a.T[c] - tw.T[c]));
+      }
+      const ca = cloneSim(sim0, P);
+      F.chemistryStage(ca, 0.1);
+      const gc = runner.createSim(cloneSim(sim0, P), {});
+      const fc = await gc.chemistryPass({ dt: 0.1 });
+      gc.destroy();
+      row[label] = { worst, cell: wc, twin, T: [a.T[wc], g.T[wc]], Ts0: sim0.Ts[wc], Ts: [a.Ts[wc], g.Ts[wc]], fuel0: sim0.fuelMass[wc], chemTs: [ca.Ts[wc], fc.Ts[wc]], chemT: [ca.T[wc], fc.T[wc]] };
+    }
+    rows.push(row);
+  }
+  return { cells: scene.grid.cells, rows };
+}
+
+async function checkDx() {
+  console.log("\n(d) 2, the onestep states: one step from one state, item on and off, on each path (reported, not judged; added after (d)2 failed)");
+  const r = await inChrome(onestepStates, { steps: [100, 300, 450, 500, 550, 590] });
+  for (const row of r.rows) {
+    const f = (x) => `GPU - CPU max ${ex(x.worst)} K in cell ${x.cell} (twin ${ex(x.twin)} K; T CPU ${fx(x.T[0], 3)}, GPU ${fx(x.T[1], 3)} K; T_s before ${fx(x.Ts0, 2)}, after CPU ${fx(x.Ts[0], 2)}, GPU ${fx(x.Ts[1], 2)} K; fuel ${ex(x.fuel0)} kg; the chemistry pass alone T_s CPU ${fx(x.chemTs[0], 4)}, GPU ${fx(x.chemTs[1], 4)} K, T CPU ${fx(x.chemT[0], 4)}, GPU ${fx(x.chemT[1], 4)} K)`;
+    reported("d", `2 onestep state at step ${row.step} of the item-on run (${r.cells} cells): item on, ${f(row.on)}; item off from the same state, ${f(row.off)}`);
+  }
+  report.checks.dx = r;
+}
+
 // ------------------------------------------------------------ helpers for (e), (g), (h)
 
 const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "vapour-check-"));
@@ -1140,6 +1228,7 @@ try {
   if (ONLY.has("f")) checkF();
   if (ONLY.has("a")) checkA();
   if (ONLY.has("d") || ONLY.has("d2")) await checkD();
+  if (ONLY.has("dx")) await checkDx();
   if (ONLY.has("b")) checkB();
   if (ONLY.has("h")) checkH();
   if (ONLY.has("e") || ONLY.has("eu") || ONLY.has("eg")) await checkE();
