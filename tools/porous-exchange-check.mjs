@@ -767,12 +767,20 @@ function leaves(x, p = "", out = new Map()) {
 const TIMING = /(^|\.)(compileMs|ms|cpuMs|gpuMs|encodeMsPerStep|gpuGridOnlyMs)$|(^|\.)ms\.|(^|\.)timing(\[|\.|$)/;
 /**
  * The GPU runScene result a leaf belongs to (16.27, decision 4: a run of one
- * phase): the path up to and including its first `gpu` key, or null for a
- * leaf of no GPU run (the CPU side, and the deterministic phases).
+ * phase), or null for a leaf of no GPU run: the CPU side of every phase, and
+ * every leaf of the deterministic phases (agreement, onestep, radiation,
+ * systems' agreement, walls, soot, zones, manyzones), which are judged bit for
+ * bit. The runScene phases' GPU runs: each sprinklers and design run's `gpu`,
+ * each systems run's, embers' and the worker's `gpu`, the ensemble's GPU
+ * members together, and phase full's GPU run, which holds every leaf of
+ * that phase that is not the CPU's or the scene's size (its `gpu` figures, and
+ * the GPU's means and the CPU-GPU comparisons computed from them).
  */
 function gpuRunOf(k) {
-  const m = k.match(/^(.*?(?:^|\.)gpu)(?:\.|\[|$)/);
-  return m ? m[1] : null;
+  const m = k.match(/^((?:sprinklers|design)\[\d+\]|systems\.runs\[\d+\]|embers|worker|ensemble\.runs)\.gpu(?:\.|\[|$)/);
+  if (m) return `${m[1]}.gpu`;
+  if (/^full\./.test(k) && !/(^|\.)cpu(\.|\[|$)|Cpu$/.test(k) && !/^full\.(cells|nodes|frames|horizon|detectors\.count)$/.test(k)) return "full.gpu";
+  return null;
 }
 
 // ------------------------------------------------------------ (f)
