@@ -10,6 +10,8 @@
  *   node tools/porous-rate-check.mjs --part a [--item 1|0] [--json out.json]
  *   node tools/porous-rate-check.mjs --part b --scene nextdoor|pilot|design [--item 1|0]
  *        [--steps 0.1,0.05,0.025,0.0125] [--seeds 2,3] [--json out.json]
+ *   node tools/porous-rate-check.mjs --part b-run --scene S --dt D --seed N --json DIR/b-S-itemI-dtD-sN.json
+ *   node tools/porous-rate-check.mjs --part b-judge --scene S [--item 1|0] --dir DIR   (the runs side by side, then judged)
  *
  * --item 0 runs the parts 16.31 reports with the item off (the present rule);
  * it judges nothing.
@@ -224,7 +226,7 @@ if (PART === "a") {
 }
 
 // ---------------------------------------------------------------- (b)
-if (PART === "b") {
+if (PART === "b" || PART === "b-run" || PART === "b-judge") {
   const SCENE = flag("--scene", "nextdoor");
   const STEPS = flag("--steps", "0.1,0.05,0.025,0.0125").split(",").map(Number);
   const SEEDS = flag("--seeds", "2,3").split(",").filter(Boolean).map(Number);
@@ -263,50 +265,88 @@ if (PART === "b") {
     const Q = sim.stats.released - (sim.burner?.released || 0);
     return { dt, seed, Q, clamped: sim.stats.courantClamped, frames };
   };
-  const rows = [];
-  for (const dt of STEPS) {
-    const r = run(dt, 1);
-    rows.push(r);
-    console.log(`  ${SCENE}, item ${ITEM ? "on" : "off"}, dt ${dt} s, seed 1: Q ${(r.Q / 1e6).toFixed(4)} MJ, clamped face-steps ${r.clamped}`);
-  }
-  // The three finest consecutive clamp-free steps; more steps added, to 0.1/2^6, where fewer.
-  const free = () => {
-    const ok = rows.filter((r) => r.clamped === 0).sort((a, b) => b.dt - a.dt);
-    for (let q = ok.length - 1; q >= 2; q -= 1) {
-      const [a, b, c] = [ok[q - 2], ok[q - 1], ok[q]];
-      if (Math.abs(a.dt / b.dt - 2) < 1e-9 && Math.abs(b.dt / c.dt - 2) < 1e-9 && c.dt === Math.min(...rows.map((r) => r.dt))) return [a, b, c];
+  // 16.31 (b): the steps 0.1/2^k, k = 0 to 3, then k = 4, 5 and 6 added in turn while fewer than three
+  // consecutive steps clamp no face; the trio is the three finest consecutive clamp-free steps among those
+  // of the sequence so far (seed 1). Runs at steps beyond the sequence's present end are not used.
+  const free = (rows) => {
+    const one = rows.filter((r) => r.seed === 1);
+    const byK = (k) => one.find((r) => Math.abs(r.dt - 0.1 / 2 ** k) < 1e-12);
+    for (let K = 3; K <= 6; K += 1) {
+      if (!byK(K)) return { need: 0.1 / 2 ** K };
+      for (let c = K; c >= 2; c -= 1) {
+        const t = [byK(c - 2), byK(c - 1), byK(c)];
+        if (t.every((r) => r && r.clamped === 0)) return { trio: t };
+      }
     }
-    return null;
+    return { none: true };
   };
-  let trio = free();
-  while (!trio && Math.min(...rows.map((r) => r.dt)) > 0.1 / 2 ** 6 + 1e-12) {
-    const dt = Math.min(...rows.map((r) => r.dt)) / 2;
-    const r = run(dt, 1);
-    rows.push(r);
-    console.log(`  ${SCENE}, item ${ITEM ? "on" : "off"}, dt ${dt} s added, seed 1: Q ${(r.Q / 1e6).toFixed(4)} MJ, clamped face-steps ${r.clamped}`);
-    trio = free();
-  }
-  report.rows = rows;
-  if (!trio) {
-    judge(`(b) ${SCENE}`, false, "no three consecutive steps clamp no face by 0.1/2^6 s");
-  } else {
+  const verdict = (rows, trio) => {
     const [A, B, C] = trio;
-    const seeds = [C.Q];
-    for (const seed of SEEDS) {
-      const r = run(C.dt, seed);
-      rows.push(r);
-      seeds.push(r.Q);
-      console.log(`  ${SCENE}, item ${ITEM ? "on" : "off"}, dt ${C.dt} s, seed ${seed}: Q ${(r.Q / 1e6).toFixed(4)} MJ`);
-    }
+    const seeds = rows.filter((r) => r.dt === C.dt).map((r) => r.Q);
     const delta = Math.max(...seeds) - Math.min(...seeds);
     const d1 = A.Q - B.Q, d2 = B.Q - C.Q;
-    judge(`(b) ${SCENE} pass 1`, Math.abs(d2) <= Math.max(0.1 * C.Q, delta), `|Q_b - Q_c| ${(Math.abs(d2) / 1e6).toFixed(4)} MJ against max(0.10 Q_c, delta) = max(${((0.1 * C.Q) / 1e6).toFixed(4)}, ${(delta / 1e6).toFixed(4)}) MJ; steps ${A.dt}, ${B.dt}, ${C.dt} s`);
+    judge(`(b) ${SCENE} pass 1`, Math.abs(d2) <= Math.max(0.1 * C.Q, delta), `|Q_b - Q_c| ${(Math.abs(d2) / 1e6).toFixed(4)} MJ against max(0.10 Q_c, delta) = max(${((0.1 * C.Q) / 1e6).toFixed(4)}, ${(delta / 1e6).toFixed(4)}) MJ; steps ${A.dt}, ${B.dt}, ${C.dt} s; seeds at ${C.dt} s: ${rows.filter((r) => r.dt === C.dt).map((r) => r.seed).join(", ")}`);
     judge(`(b) ${SCENE} pass 2`, Math.abs(d2) <= Math.abs(d1) + delta, `|Q_b - Q_c| ${(Math.abs(d2) / 1e6).toFixed(4)} MJ against |Q_a - Q_b| + delta = ${((Math.abs(d1) + delta) / 1e6).toFixed(4)} MJ`);
     const p = Math.log2(Math.abs(d1) / Math.abs(d2));
     const rich = p > 0 ? C.Q + (C.Q - B.Q) / (2 ** p - 1) : null;
     const gci = p > 0 ? (1.25 * Math.abs(d2)) / ((2 ** p - 1) * C.Q) : null;
     console.log(`REPORT (b) ${SCENE}: Q_a ${(A.Q / 1e6).toFixed(4)}, Q_b ${(B.Q / 1e6).toFixed(4)}, Q_c ${(C.Q / 1e6).toFixed(4)} MJ; delta ${(delta / 1e6).toFixed(4)} MJ; observed order ${p.toFixed(3)}${rich !== null ? `, Richardson ${(rich / 1e6).toFixed(4)} MJ, GCI ${(100 * gci).toFixed(2)} %` : ""}`);
-    report.verdict = { A: A.dt, B: B.dt, C: C.dt, QA: A.Q, QB: B.Q, QC: C.Q, delta, p, rich, gci };
+    report.verdict = { A: A.dt, B: B.dt, C: C.dt, QA: A.Q, QB: B.Q, QC: C.Q, delta, p, rich, gci, seeds };
+  };
+  const show = (r) => console.log(`  ${SCENE}, item ${ITEM ? "on" : "off"}, dt ${r.dt} s, seed ${r.seed}: Q ${(r.Q / 1e6).toFixed(4)} MJ, clamped face-steps ${r.clamped}`);
+  if (PART === "b-run") {
+    // One run (scene, dt, seed), for running the runs side by side; b-judge reads them.
+    const r = run(Number(flag("--dt", "0.1")), Number(flag("--seed", "1")));
+    show(r);
+    report.run = { scene: SCENE, item: ITEM, ...r };
+  } else if (PART === "b-judge") {
+    const dir = flag("--dir", ".");
+    const rows = [];
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.startsWith(`b-${SCENE}-item${ITEM}-`) || !f.endsWith(".json")) continue;
+      const j = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      if (j.run) rows.push(j.run);
+    }
+    rows.sort((x, y) => y.dt - x.dt || x.seed - y.seed);
+    rows.forEach(show);
+    report.rows = rows;
+    const one = rows.filter((r) => r.seed === 1).map((r) => r.dt);
+    for (const dt of STEPS) if (!one.includes(dt)) throw new Error(`b-judge: no seed-1 run at ${dt} s`);
+    const f = free(rows);
+    const trio = f.trio;
+    if (f.need) console.log(`NEEDS (b) ${SCENE}: a seed-1 run at ${f.need} s (fewer than three consecutive clamp-free steps so far)`);
+    else if (f.none) judge(`(b) ${SCENE}`, false, "no three consecutive steps clamp no face by 0.1/2^6 s");
+    else {
+      const have = rows.filter((r) => r.dt === trio[2].dt).map((r) => r.seed);
+      const missing = SEEDS.filter((x) => !have.includes(x));
+      if (missing.length) console.log(`NEEDS (b) ${SCENE}: seeds ${missing.join(", ")} at ${trio[2].dt} s`);
+      else verdict(rows, trio);
+    }
+  } else {
+    const rows = [];
+    for (const dt of STEPS) {
+      const r = run(dt, 1);
+      rows.push(r);
+      show(r);
+    }
+    let f = free(rows);
+    while (f.need) {
+      const r = run(f.need, 1);
+      rows.push(r);
+      show(r);
+      f = free(rows);
+    }
+    const trio = f.trio;
+    if (!trio) judge(`(b) ${SCENE}`, false, "no three consecutive steps clamp no face by 0.1/2^6 s");
+    else {
+      for (const seed of SEEDS) {
+        const r = run(trio[2].dt, seed);
+        rows.push(r);
+        show(r);
+      }
+      verdict(rows, trio);
+    }
+    report.rows = rows;
   }
 }
 
