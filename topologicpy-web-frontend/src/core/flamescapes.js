@@ -69,11 +69,16 @@
  *     lumped solid or a one-dimensional wall emits from 10 K above ambient,
  *     not from 500 K (surfaceFloorOf), and what it omits below that floor,
  *     what the cap holds back and the stage's float32 round-off are counted.
+ *   - With timberLinings (plan 16.11 item 13; off by default; CPU only), a
+ *     one-dimensional wall's timber layer facing gas ignites at its ignition
+ *     temperature and burns from a char front at that isotherm, its vapour
+ *     fuel of its own kind in the gas (timberSetup, timberFaces, timberVapour).
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
 import { T_BOIL, TERMINAL_SPEED, VAPOUR_CP, WATER_CP, WATER_TEMPERATURE, evansFactor } from "./suppression.js";
 import { STATE } from "./suppressionSystems.js";
+import { FIRE_CLASSES } from "./fireClasses.js";
 
 export const R_GAS = 8.314462618; // J / (mol K)
 export const SIGMA = 5.670374419e-8; // W / (m^2 K^4)
@@ -114,6 +119,38 @@ export const INERT = [
   { name: "glass", rho: 2500, c: 840, k: 1.0, eps: 0.9 },
   { name: "metal", rho: 7850, c: 470, k: 52.5, eps: 0.7 },
 ];
+
+/**
+ * Item 13's reference timber (calibration plan 16.11, point 3; 16.12,
+ * decision 1): southern pine after Tran and White (1992), every constant
+ * held constant. Oven-dry density 508 kg/m^3 (their Table 1); ignition and
+ * char-front temperature 593.15 K (320 C, their Table 3); apparent thermal
+ * inertia k rho c 0.183 (kJ)^2/(m^4 K^2 s) (their Table 3); k from Janssens
+ * (1991) eqs. 15 and 16 at T = (293 + 593.15) / 2, 0.1895 W/(m K), and c =
+ * k rho c / (k rho), 1901 J/(kg K); emissivity 0.88 (Janssens 1991, 174); char
+ * yield 0.24 and the volatiles' heat 13.88 MJ/kg of dry mass lost (the means
+ * of their Tables 5 and 4); its layers graded by 1.5 (point 10, a numerical
+ * choice). A material's layer is timber when it carries `timber` (timberLayer).
+ */
+const PINE_RHO = 508;
+const PINE_K = (0.0237 + 2e-4 * PINE_RHO) * ((293 + 593.15) / 2 / 293);
+export const TIMBER_SOUTHERN_PINE = Object.freeze({
+  name: "southern pine (Tran and White 1992)",
+  rho: PINE_RHO,
+  c: 0.183e6 / (PINE_K * PINE_RHO),
+  k: PINE_K,
+  eps: 0.88,
+  stretch: 1.5,
+  timber: Object.freeze({ ignition: 593.15, charYield: 0.24, heat: 13.88e6 }),
+});
+
+/** The thickest timber layer item 13 takes, m (16.12, decision 8): a thicker one stays inert, and the run says so (wall.timberRefused). */
+export const TIMBER_MAX_THICKNESS = 0.1;
+
+/** A layer of the reference timber (or `wood`, of TIMBER_SOUTHERN_PINE's shape) `thickness` m thick, as a material's `layers` entry. */
+export function timberLayer(thickness, wood = TIMBER_SOUTHERN_PINE) {
+  return { thickness, rho: wood.rho, c: wood.c, k: wood.k, stretch: wood.stretch, timber: wood.timber };
+}
 
 /**
  * Solver parameters. Defaults follow the supplement's wind-driven structure
@@ -253,6 +290,17 @@ export const DEFAULTS = Object.freeze({
   // number; null casts `rays`, as before (plan 13.26, "An option that holds
   // the cost down"; the coordinator's decision 9).
   surfaceWarmRays: null,
+  // Timber linings (calibration plan 16.11, item 13; 16.12's decisions;
+  // timberSetup, timberFaces, timberVapour): with 1, an end face of a
+  // one-dimensional wall whose layer at that end carries `timber` starts to
+  // pyrolyse when its end node first reaches the timber's ignition
+  // temperature; a char front at that isotherm then advances by conduction,
+  // and 1 - charYield of the charred mass enters the open cell beyond the face
+  // as fuel vapour of its own kind (2), with no heat of its own, burnt by the
+  // gas combustion at the timber's heat. A timber layer over
+  // TIMBER_MAX_THICKNESS stays inert. CPU only. 0 keeps every layer inert, as
+  // before. Off until its checks pass (plan 16.11, "Default").
+  timberLinings: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -424,6 +472,11 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   }
   const fuels = [contentsFuel, ignitionFuel];
   const stoich = fuels.map(stoichiometry);
+  // Item 13 (plan 16.11, point 9): the timber vapour's fuel, kind 2, made only when a timber face exists.
+  if (wall?.timber) {
+    fuels.push(wall.timber.fuel);
+    stoich.push(stoichiometry(wall.timber.fuel));
+  }
   // A design-fire first item is the scene's burner, not fuel in the grid.
   if (scene.ignition && !scene.ignition.designFire) {
     const { cell, mass } = scene.ignition;
@@ -508,7 +561,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}) },
+    // With timber faces (item 13, plan 16.11 point 12): the timber pyrolysed and sent out of the grid (kg), its endotherm and its
+    // vapour's heat released in the gas (J), and the faces past onset.
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}) },
   };
 }
 
@@ -1815,6 +1870,8 @@ function chemistry(sim, dt) {
           sim.T[c] += heat / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
+          // Item 13: timber vapour's heat (kind 2 exists only with timber faces).
+          if (kindF === 2) sim.stats.timberReleased += heat;
           sim.burning[c] = 1;
           if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
         }
@@ -1825,6 +1882,9 @@ function chemistry(sim, dt) {
   sim.stats.released += released;
   sim.stats.burnt += burnt;
 }
+
+/** The chemistry stage alone, for the checks (tools/timber-lining-check.mjs); no run calls it. */
+export const chemistryStage = chemistry;
 
 /**
  * The sprinklers' spray (suppression.js; sprinkler-physics-2026-11-07.md
@@ -2126,7 +2186,9 @@ export const WALL_NODES_MAX = 24;
  * steep early profile under a heated face is resolved. Per unit area: node
  * capacities C (J/(m^2 K), half of each interval beside the node) and the
  * conductances G between neighbouring nodes (k / interval, W/(m^2 K)); heat,
- * their sum; x, the nodes' depths.
+ * their sum; x, the nodes' depths; intervals, each layer's count. A layer
+ * that gives its own `stretch` (item 13's timber, plan 16.11 point 10) is
+ * graded by it in place of `stretch`.
  */
 export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS.wallStretch) {
   const n = Math.min(WALL_NODES_MAX, Math.max(layers.length + 1, nodes | 0));
@@ -2145,10 +2207,11 @@ export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS
   let q = 0;
   layers.forEach((l, li) => {
     const m = intervals[li];
+    const st = l.stretch ?? stretch;
     let sum = 0;
-    for (let i = 0; i < m; i += 1) sum += stretch ** Math.min(i, m - 1 - i);
+    for (let i = 0; i < m; i += 1) sum += st ** Math.min(i, m - 1 - i);
     for (let i = 0; i < m; i += 1) {
-      const d = (l.thickness * stretch ** Math.min(i, m - 1 - i)) / sum;
+      const d = (l.thickness * st ** Math.min(i, m - 1 - i)) / sum;
       G[q] = l.k / d;
       C[q] += (l.rho * l.c * d) / 2;
       C[q + 1] += (l.rho * l.c * d) / 2;
@@ -2156,7 +2219,7 @@ export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS
       q += 1;
     }
   });
-  return { n, C, G, x, heat: C.reduce((a, b) => a + b, 0), thickness: x[n - 1] };
+  return { n, C, G, x, heat: C.reduce((a, b) => a + b, 0), thickness: x[n - 1], intervals };
 }
 
 const wallCp = new Float64Array(WALL_NODES_MAX);
@@ -2283,7 +2346,7 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
   // Each stack's heat from its float32 capacities, as both paths sum them.
   const heat = Float32Array.from(stacks, (s, k) => C.subarray(k * n, (k + 1) * n).reduce((a, b) => a + b, 0));
   for (let w = 0; w < W; w += 1) inertC[cells[w]] = heat[meta[w] >> 2] * h * h;
-  return {
+  const wall = {
     n,
     cells: Int32Array.from(cells),
     index,
@@ -2296,6 +2359,203 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     heat,
     thickness: Float32Array.from(stacks, (s) => s.thickness),
   };
+  // Item 13 (plan 16.11): timber faces, built only with the switch on.
+  if (P.timberLinings > 0) timberSetup(wall, grid, usable, stacks, stackOf, inert);
+  return wall;
+}
+
+/**
+ * Item 13's timber faces (calibration plan 16.11, points 1 to 12; 16.12's
+ * decisions), with timberLinings on. An end face of a one-dimensional wall
+ * is a timber face when the layer at that end carries `timber` ({ignition K,
+ * charYield, heat J/kg}); a layer over TIMBER_MAX_THICKNESS stays inert and
+ * is listed in wall.timberRefused (16.12, decision 8). A single timber layer
+ * gives its wall two faces that share it (partners): together their fronts
+ * stop at its thickness. Sets wall.timber (left unset when no face exists):
+ * per face its wall, its end node (0 or n - 1) and the step inward, its
+ * outward direction (DIRS), its layer's record (ends), its partner, and its
+ * state: delta (char depth, m), charAt (the end of the step of onset, s;
+ * Infinity before) and released (kg); per wall its first face and count;
+ * the vapour's fuel (kind 2); and toGas (kg the gas cells were given) and
+ * roundoff (J, the endotherm writes' float32 rounding, (stored - meant) x
+ * capacity), for the checks.
+ */
+function timberSetup(W, grid, usable, stacks, stackOf, inert) {
+  const n = W.n;
+  const refused = [];
+  // Per stack and end (node 0, node n - 1): an index into `ends`, or -1.
+  const endOf = stacks.map(() => [-1, -1]);
+  const ends = [];
+  let heat = null;
+  usable.forEach((layers, m) => {
+    if (!layers) return;
+    const last = layers.length - 1;
+    const ok = (l) => {
+      if (!l.timber) return false;
+      if (l.thickness <= TIMBER_MAX_THICKNESS) return true;
+      if (!refused.some((r) => r.material === m && r.thickness === l.thickness)) refused.push({ material: m, name: inert[m].name ?? null, thickness: l.thickness });
+      return false;
+    };
+    const base = stackOf[m];
+    // The base stack has its first layer at node 0; its reversed twin, at node n - 1.
+    for (const [s, layerAt] of [[base, [0, last]], [base + 1, [last, 0]]]) {
+      const st = stacks[s];
+      for (const e of [0, 1]) {
+        const li = layerAt[e], l = layers[li];
+        if (!ok(l)) continue;
+        if (heat === null) heat = l.timber.heat;
+        else if (l.timber.heat !== heat) throw new Error("Timber linings: one timber vapour a run (every timber layer's heat must be the same)");
+        const count = stacks[base].intervals[li] + 1;
+        const depth = new Float64Array(count);
+        for (let i = 1; i < count; i += 1) depth[i] = Math.abs(st.x[e ? n - 1 - i : i] - st.x[e ? n - 1 : 0]);
+        depth[count - 1] = l.thickness; // the layer's own thickness at its last node (point 6)
+        endOf[s][e] = ends.length;
+        ends.push({ count, depth, L: l.thickness, rho: l.rho, yc: l.timber.charYield, tp: l.timber.ignition, shared: last === 0 });
+      }
+    }
+  });
+  if (refused.length) W.timberRefused = refused;
+  const Wn = W.cells.length;
+  const first = new Int32Array(Wn).fill(-1), count = new Uint8Array(Wn);
+  const wall = [], node = [], inward = [], dir = [], end = [], partner = [];
+  for (let w = 0; w < Wn; w += 1) {
+    const s = W.meta[w] >> 2, axis = W.meta[w] & 3;
+    for (const e of [0, 1]) {
+      if (endOf[s][e] < 0) continue;
+      if (first[w] < 0) first[w] = wall.length;
+      count[w] += 1;
+      wall.push(w);
+      node.push(e ? n - 1 : 0);
+      inward.push(e ? -1 : 1);
+      // Node 0 faces down the axis (an odd direction), node n - 1 up it.
+      dir.push(e ? 2 * axis : 2 * axis + 1);
+      end.push(endOf[s][e]);
+      partner.push(-1);
+    }
+    if (count[w] === 2 && ends[end[first[w]]].shared) {
+      partner[first[w]] = first[w] + 1;
+      partner[first[w] + 1] = first[w];
+    }
+  }
+  const F = wall.length;
+  // No timber face: the wall stays as with the switch off (no `timber`).
+  if (!F) return;
+  const N = grid.nx * grid.ny * grid.nz;
+  W.timber = {
+    faces: F,
+    wall: Int32Array.from(wall),
+    node: Int32Array.from(node),
+    inward: Int8Array.from(inward),
+    dir: Uint8Array.from(dir),
+    end: Int32Array.from(end),
+    partner: Int32Array.from(partner),
+    ends,
+    first,
+    count,
+    delta: new Float64Array(F),
+    charAt: new Float64Array(F).fill(Infinity),
+    released: new Float64Array(F),
+    // Class A's CO and soot yields and its carbon for CO2 (fireClasses.js), at the timber's heat (point 9).
+    fuel: { name: "timber vapour", heatOfCombustion: heat, yields: { ...FIRE_CLASSES.A.fuel.yields }, embers: false },
+    gas: new Float64Array(N),
+    touched: [],
+    toGas: 0,
+    roundoff: 0,
+  };
+}
+
+/**
+ * Item 13 (plan 16.11, points 5 to 8 and 11): wall w's timber faces after its
+ * wallStep, before its mean is written. A face starts to pyrolyse when its
+ * end node first reaches T_p (its onset). Then its char depth delta becomes
+ * the largest of delta and d*, the largest depth in its layer at which the
+ * nodes' temperatures, linear between neighbouring nodes, are at least T_p
+ * (the layer's thickness when its last node is). For a layer two faces share,
+ * d* is read along the run of nodes at or above T_p from the face, and the two
+ * depths together stop at the layer's thickness. The charred mass's 1 - Y_c,
+ * rho (1 - Y_c) h^2 (delta' - delta), goes to the open cell beyond the face
+ * (gathered in float64; timberVapour adds it), or out of the grid on its side
+ * (stats.timberOut); its endotherm, pyrolysisHeat a kg, leaves the deepest
+ * node of the layer at or above T_p within the new depth.
+ */
+function timberFaces(sim, TB, w, c, o, co, dt) {
+  const W = sim.wall, g = sim.grid, A = g.h * g.h, st = sim.stats;
+  for (let f = TB.first[w], last = f + TB.count[w]; f < last; f += 1) {
+    const e = TB.ends[TB.end[f]], q0 = TB.node[f], s = TB.inward[f], tp = e.tp;
+    if (TB.charAt[f] === Infinity) {
+      if (!(W.T[o + q0] >= tp)) continue;
+      TB.charAt[f] = sim.time + dt;
+      if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+      st.timberFaces += 1;
+    }
+    const m = e.count - 1, z = e.depth;
+    let top = -1;
+    if (e.shared) {
+      while (top < m && W.T[o + q0 + s * (top + 1)] >= tp) top += 1;
+    } else {
+      for (let i = m; i >= 0; i -= 1) {
+        if (W.T[o + q0 + s * i] >= tp) {
+          top = i;
+          break;
+        }
+      }
+    }
+    if (top < 0) continue;
+    let reach = e.L;
+    if (top < m) {
+      const a = W.T[o + q0 + s * top], b = W.T[o + q0 + s * (top + 1)];
+      reach = z[top] + ((a - tp) / (a - b)) * (z[top + 1] - z[top]);
+    }
+    const p = TB.partner[f];
+    const next = Math.min(Math.max(TB.delta[f], reach), p >= 0 ? e.L - TB.delta[p] : e.L);
+    if (!(next > TB.delta[f])) continue;
+    const dm = e.rho * (1 - e.yc) * A * (next - TB.delta[f]);
+    TB.delta[f] = next;
+    TB.released[f] += dm;
+    st.timberPyrolysed += dm;
+    // The endotherm from the deepest node at or above T_p no deeper than the new front.
+    let k = top;
+    while (k > 0 && z[k] > next) k -= 1;
+    const E = sim.P.pyrolysisHeat * dm;
+    if (E !== 0) {
+      const q = q0 + s * k, cap = W.C[co + q] * A;
+      const meant = W.T[o + q] - E / cap;
+      W.T[o + q] = meant;
+      TB.roundoff += (W.T[o + q] - meant) * cap;
+      st.timberEndotherm += E;
+    }
+    const nb = openNeighbour(sim, c % g.nx, Math.floor(c / g.nx) % g.ny, Math.floor(c / (g.nx * g.ny)), TB.dir[f]);
+    if (nb < 0) {
+      // Along its normal a one-dimensional wall has no solid beside it: this face is on the grid's side.
+      st.timberOut += dm;
+    } else {
+      if (TB.gas[nb] === 0) TB.touched.push(nb);
+      TB.gas[nb] += dm;
+    }
+  }
+}
+
+/**
+ * Item 13 (plan 16.11, point 7): each open cell beside a timber face takes
+ * the vapour gathered in walls as fuel of kind 2, its gas keeping its
+ * enthalpy above ambient, m c_p (T - T_a), as the burner's fuel does
+ * (burnInCell): the vapour brings no heat of its own.
+ */
+function timberVapour(sim, TB) {
+  const list = TB.touched;
+  if (!list.length) return;
+  const Ta = sim.P.ambient;
+  sim.fuelVapourKind ??= new Uint8Array(sim.N);
+  for (let q = 0; q < list.length; q += 1) {
+    const c = list[q], dm = TB.gas[c];
+    TB.gas[c] = 0;
+    const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+    addGas(sim, c, SPECIES.FUEL, dm);
+    sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+    sim.fuelVapourKind[c] = 2;
+    TB.toGas += dm;
+  }
+  list.length = 0;
 }
 
 /** Wall w's area on a side face (not on its normal): its edge, its thickness by the cell, at most the face. */
@@ -2430,6 +2690,8 @@ export function walls(sim, dt) {
   const { nx, ny, h } = g;
   const A = h * h, hc = P.wallConvection, n = W.n;
   const out = wallOut;
+  // Item 13's timber faces (timberSetup): null unless the switch is on and a face exists.
+  const TB = W.timber;
   for (let w = 0; w < W.cells.length; w += 1) {
     const c = W.cells[w];
     const axis = W.meta[w] & 3, s = W.meta[w] >> 2;
@@ -2457,6 +2719,7 @@ export function walls(sim, dt) {
     wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, lo >= 0 ? hc : 0, lo >= 0 ? sim.T[lo] : 0, hi >= 0 ? hc : 0, hi >= 0 ? sim.T[hi] : 0, out);
     W.Q[w * 6 + 2 * axis + 1] = out[0] * A;
     W.Q[w * 6 + 2 * axis] = out[1] * A;
+    if (TB && TB.count[w] > 0) timberFaces(sim, TB, w, c, o, co, dt);
     mean = 0;
     for (let q = 0; q < n; q += 1) mean += W.C[co + q] * W.T[o + q];
     sim.Ts[c] = (mean * A) / total;
@@ -2480,6 +2743,8 @@ export function walls(sim, dt) {
       }
     }
   }
+  // Item 13: the timber faces' vapour, once every wall has stepped.
+  if (TB) timberVapour(sim, TB);
 }
 
 const wallOut = [0, 0];
