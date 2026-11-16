@@ -2,8 +2,9 @@
 /**
  * The checks of physics item 18, burn-out's last heat and the flame front of
  * a solid that holds no heat (wiki/research/fire-calibration-plan-2026-11-11.md,
- * 16.33, "Checks", read with the coordinator's decisions in 16.34 and the
- * corrections in 16.38; src/core/flamescapes.js burnoutHeat, chemistry,
+ * 16.33, "Checks", read with the coordinator's decisions in 16.34, the
+ * corrections in 16.38 and the second attempt's two lines in 16.41;
+ * src/core/flamescapes.js burnoutHeat, chemistry,
  * spawnSolidT; flamescapesGpu/kernels.js chemCell, spawnSolidT). Each judged
  * line prints PASS or FAIL with its figure, its reference and its tolerance;
  * lines reported and not judged print REPORT. No measured data enters any.
@@ -47,13 +48,20 @@
  * (c)1 GPU against CPU, one chemistry stage from identical inputs (every
  *     isolated scene; chemistryPass): for every body (each cell's T and T_s),
  *     |D_item,GPU - D_item,CPU| <= max(1e-3 |D_item,CPU|, 8 float32 steps),
- *     D_item = X_on - X_off on each path; kind, fuel and flag equal; the
- *     burnt-out centre's T_s float32(T_a) on both.
+ *     D_item = X_on - X_off on each path; the burnt-out centre's T_s
+ *     float32(T_a) on both. 16.41: the kind and the flag equal on both paths;
+ *     where the centre burns out, its fuel equal on both; in every scene, the
+ *     centre's fuel item difference (on minus off) equal on both paths, bit
+ *     for bit. Reported: the paths' fuel difference, on and off, and the first
+ *     attempt's clause (kind, fuel and flag equal), not judged.
  * (c)2 One full step from one shared state, on each path, on and off: the bare
  *     room before step 427; with radiation and particles on, before each of
  *     the first six burn-out steps; the design fire before the first particle
  *     stage at which a cell of no capacity burns. Judged by (c)1's rule: the
- *     burnt-out cells' T and T_s (16.38). Then one more step, on: every
+ *     burnt-out cells' T. 16.41: with the item on, each burnt-out cell's T_s
+ *     equals float32(T_a) on both paths, exactly; reported: their T_s item
+ *     difference on each path, the off paths' T_s, and the first attempt's
+ *     T_s line by (c)1's rule (16.38), not judged. Then one more step, on: every
  *     flame-front particle alive carries a value its source gives (a cell's
  *     T, or the T_s of a non-gas cell that holds heat, or T_a, at the stage;
  *     or a temperature it already had), so the particles of a burnt-out cell
@@ -107,7 +115,7 @@ const CENTRE = 13;
 
 const verdicts = {};
 const lines = [];
-const report = { tool: "tools/burnout-heat-check.mjs", plan: "wiki/research/fire-calibration-plan-2026-11-11.md 16.33, 16.34, 16.38", dt: DT, seed: 1, cells: CELLS, ambient: TA, checks: {} };
+const report = { tool: "tools/burnout-heat-check.mjs", plan: "wiki/research/fire-calibration-plan-2026-11-11.md 16.33, 16.34, 16.38, 16.41", dt: DT, seed: 1, cells: CELLS, ambient: TA, checks: {} };
 function verdict(check, ok, text) {
   verdicts[check] = (verdicts[check] ?? true) && ok;
   const line = `  (${check}) ${ok ? "PASS" : "FAIL"}: ${text}`;
@@ -628,10 +636,20 @@ async function checkC(doC1, doC2) {
           if (x.d / x.tol > (worst.d / worst.tol || 0)) worst = { ...x, f, c };
         }
       }
-      const same = ["kind", "fuel", "burning"].every((k) => on.cpu[k].every((v, q) => v === on.gpu[k][q]));
+      const equal = (k) => on.cpu[k].every((v, q) => v === on.gpu[k][q]);
       const burntOut = on.cpu.kind[CENTRE] === 0;
       const tsOk = !burntOut || (Object.is(on.cpu.Ts[CENTRE], TA32) && Object.is(on.gpu.Ts[CENTRE], TA32));
-      verdict("c1", fails === 0 && same && tsOk, `${cs.h} m ${cs.id}: ${fails} bodies outside max(1e-3 |D|, 8 float32 steps); worst ${worst.f ? `${worst.f} of cell ${worst.c}: D_CPU ${ex(worst.dc)}, D_GPU ${ex(worst.dg)}, ${ex(worst.d)} against ${ex(worst.tol)}` : "none"}; kind, fuel and flag equal: ${same}${burntOut ? `; the centre's T_s ${on.cpu.Ts[CENTRE]} and ${on.gpu.Ts[CENTRE]} (float32 T_a)` : ""}`);
+      // 16.41: the kind and the flag equal on both paths; where the centre burns out, its fuel equal on both;
+      // in every scene, the centre's fuel item difference (on minus off) equal on both paths, bit for bit.
+      const kindFlag = equal("kind") && equal("burning");
+      const fuelOut = !burntOut || Object.is(on.cpu.fuel[CENTRE], on.gpu.fuel[CENTRE]);
+      const dFuelCpu = on.cpu.fuel[CENTRE] - off.cpu.fuel[CENTRE], dFuelGpu = on.gpu.fuel[CENTRE] - off.gpu.fuel[CENTRE];
+      const dFuelOk = Object.is(dFuelCpu, dFuelGpu);
+      verdict("c1", fails === 0 && kindFlag && fuelOut && dFuelOk && tsOk, `${cs.h} m ${cs.id}: ${fails} bodies outside max(1e-3 |D|, 8 float32 steps); worst ${worst.f ? `${worst.f} of cell ${worst.c}: D_CPU ${ex(worst.dc)}, D_GPU ${ex(worst.dg)}, ${ex(worst.d)} against ${ex(worst.tol)}` : "none"}; kind and flag equal: ${kindFlag}; ${burntOut ? `the burnt-out centre's fuel ${on.cpu.fuel[CENTRE]} and ${on.gpu.fuel[CENTRE]} kg, equal: ${fuelOut}` : "the centre does not burn out"}; the centre's fuel item difference D_CPU ${ex(dFuelCpu)}, D_GPU ${ex(dFuelGpu)} kg, bit-equal: ${dFuelOk}${burntOut ? `; the centre's T_s ${on.cpu.Ts[CENTRE]} and ${on.gpu.Ts[CENTRE]} (float32 T_a)` : ""}`);
+      const pathFuel = (s) => { const d = s.gpu.fuel[CENTRE] - s.cpu.fuel[CENTRE]; return `${ex(d)} kg (${(d / ulp(s.cpu.fuel[CENTRE])).toFixed(1)} float32 steps)`; };
+      reported("c1", `${cs.h} m ${cs.id}: the paths' fuel at the centre, GPU minus CPU: on ${pathFuel(on)}, off ${pathFuel(off)}`);
+      const same = equal("kind") && equal("fuel") && equal("burning");
+      reported("c1", `${cs.h} m ${cs.id}: the first attempt's line (16.33), not judged: ${fails === 0 && same && tsOk ? "would PASS" : "would FAIL"}; kind, fuel and flag equal: ${same}`);
       // (a) on the GPU: the gas against the reference from the GPU's own stored rho' and Y', with (c)1's tolerance; T_s, kind, fuel and flag exactly.
       if (cs.kind === "i" || cs.kind === "ii" || cs.kind === "iii") {
         const sim = isolated(F, V, { ...isolatedCases(cs.h).find((k) => k.id === cs.id).spec, on: 1 });
@@ -660,10 +678,15 @@ async function checkC(doC1, doC2) {
     for (const st of r.c2) {
       const { on, off } = st;
       for (const c of st.cells) {
-        for (const f of ["T", "Ts"]) {
-          const x = itemRule(on.cpu[f][c], off.cpu[f][c], on.gpu[f][c], off.gpu[f][c]);
-          if (!st.noCapacity) verdict("c2", x.ok, `${st.id}, burnt-out cell ${c}, ${f}: D_CPU ${ex(x.dc)}, D_GPU ${ex(x.dg)} K, ${ex(x.d)} against ${ex(x.tol)} K`);
-        }
+        if (st.noCapacity) continue;
+        const x = itemRule(on.cpu.T[c], off.cpu.T[c], on.gpu.T[c], off.gpu.T[c]);
+        verdict("c2", x.ok, `${st.id}, burnt-out cell ${c}, T: D_CPU ${ex(x.dc)}, D_GPU ${ex(x.dg)} K, ${ex(x.d)} against ${ex(x.tol)} K`);
+        // 16.41: with the item on, each burnt-out cell's T_s equals float32(T_a) on both paths, exactly.
+        const tsOn = Object.is(on.cpu.Ts[c], TA32) && Object.is(on.gpu.Ts[c], TA32);
+        verdict("c2", tsOn, `${st.id}, burnt-out cell ${c}, T_s on: CPU ${on.cpu.Ts[c]}, GPU ${on.gpu.Ts[c]} K, against float32(T_a) ${TA32} K exactly`);
+        const y = itemRule(on.cpu.Ts[c], off.cpu.Ts[c], on.gpu.Ts[c], off.gpu.Ts[c]);
+        reported("c2", `${st.id}, burnt-out cell ${c}, T_s: item difference D_CPU ${ex(y.dc)}, D_GPU ${ex(y.dg)} K; off: CPU ${ex(off.cpu.Ts[c])}, GPU ${ex(off.gpu.Ts[c])} K`);
+        reported("c2", `${st.id}, burnt-out cell ${c}, the first attempt's T_s line (16.38), not judged: ${y.ok ? "would PASS" : "would FAIL"}; ${ex(y.d)} against ${ex(y.tol)} K`);
       }
       if (on.step1 && st.burner) {
         const atTs = (s) => [...s.step1.atTs.map((a) => (a.cpu ?? 0) + (a.gpu ?? 0)), ...s.step2.atCellT.map((a) => (a.cpuAtTs ?? 0) + (a.gpuAtTs ?? 0))].reduce((x, y) => x + y, 0);
