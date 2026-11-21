@@ -33,7 +33,10 @@
  *     CPU's own flags): each transport sweep a pass in which every cell
  *     computes both its faces, a sealed region's mean expansion a float32
  *     tree over the regions the CPU's topology found at upload; the CPU's
- *     tallies of the mass floor and the shell's heat are not kept.
+ *     tallies of the mass floor and the shell's heat are not kept. With
+ *     sourceExpansion (plan 16.19 item 16), each changeGas adds its moles'
+ *     ln(1 + dn/n) to its cell's D field, in float32, cleared at the step's
+ *     start; the CPU's tallies of it are not kept.
  *   - The initial state is the CPU's createSolver, uploaded, so both paths
  *     start from the same state; node cells are the CPU's headCells.
  *   - Per frame only the node readings, the frame's per-step heat release,
@@ -226,6 +229,8 @@ class GpuSim {
     // Proposal F, as the CPU's flags: the conserved transport and the expansion.
     this.conservativeOn = P.conservative > 0;
     this.expansionOn = P.expansion > 0;
+    // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16): only with the expansion.
+    this.sourceExpansionOn = this.expansionOn && P.sourceExpansion > 0;
     // Pressure zones (flamescapes.js pressureZones): the sealed regions with a pressure each, when the CPU has them.
     this.zonesOn = P.pressureZones > 0 && sim.zones !== null && topology(sim).sealed.some((x) => x);
     this.sealed = this.expansionOn || this.zonesOn ? sealedRegions(sim) : null;
@@ -418,6 +423,8 @@ class GpuSim {
       // Surfaces emit from just above ambient (flamescapes.js surfaceFloorOf, plan 13.26 item 11): theta with the item on, else
       // emitAbove (every comparison as before); and a warm surface's rays, `rays` unless surfaceWarmRays acts.
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),
+      // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16).
+      sourceExpansion: this.sourceExpansionOn ? 1 : 0,
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -638,6 +645,8 @@ class GpuSim {
     enc.clearBuffer(buf.atom, AT_FIELDS * N * 4, this.gsSlots * 4);
     // The step's starting T, from which the expansion reads what the heat sources did (the CPU's expansionStart).
     if (this.expansionOn) enc.copyBufferToBuffer(buf.cf, CF.T * N * 4, buf.snap, this.snapAt.expand * 4, N * 4);
+    // Item 16 (plan 16.19 point 9): the D field gathers the step's source moles (changeGas) from the burner on, so it starts at 0.
+    if (this.sourceExpansionOn) enc.clearBuffer(buf.cf, CF.D * N * 4, N * 4);
     let pass = enc.beginComputePass();
     // Ignition source, then particles (lines 8 to 14).
     if (this.burner) this.dispatch(pass, "burner");

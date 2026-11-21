@@ -51,7 +51,11 @@ import { checkStorage, reportMemoryProblem } from "./memoryNotice.js";
 // 13 (2026-11-12): plan 13's physics, walls conducting through their layers,
 // soot settling on surfaces, a pressure for each sealed region and leakage
 // from it (fire-calibration-plan-2026-11-11.md, 13.8 to 13.13).
-export const RUN_CACHE_VERSION = 13;
+// 14 (2026-11-21): items 12, 14 and 16 in one solver (the merge of their two
+// branches, each at 13, for the rerun R0). With every item off the solver's
+// results are those of 13; the number rises so that no run kept by either
+// branch's build is played by this one.
+export const RUN_CACHE_VERSION = 14;
 export const BUDGET = 256 * 2 ** 20;
 export const MAX_RUN = 96 * 2 ** 20;
 
@@ -65,8 +69,9 @@ export const MAX_RUN = 96 * 2 ** 20;
  * surfaceWarmRays whenever a run sets it (its default, null, casts `rays`).
  * Item 12's burnerFlameRays (plan 16.10) and item 14's flameRadiantOnce
  * (plan 16.14) are keyed the same way; the app sets none of them.
+ * Item 16's sourceExpansion (plan 16.19) is keyed the same way.
  */
-export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce"]);
+export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion"]);
 export function switchesKey(solverOptions) {
   return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
 }

@@ -3841,3 +3841,948 @@ The two drafts above are the physics agent's, written blind (13.12, rule 2). The
 **Two findings, recorded here and not yet items.**
 1. **The double count.** A sooty test fuel's flame cells radiate χ_r Q, and their soot also emits by Eq. 17 (`radiation` 968 to 980). It is present in every run of 13.A and 13.B; its size is not measured. Phase 1 screens χ_r, so it is drafted blind as item 14, under Phase 0 (16.3), before Phase 1 begins.
 2. **The contents' vapour.** It enters the gas at the cell's temperature with no enthalpy taken. So energy appears with every kilogram the contents pyrolyse. 13.A's Lean theorems cover the transport and the burner, not the contents. Its size is measured first, by a read-only run. Then it is drafted blind as item 15, under Phase 0.
+
+
+### 16.14 Item 14: a flame radiates its radiant fraction once (2026-11-15, before any code or run of it)
+
+Drafted blind to every validation result, as 13.12 sets, and as 16.12's finding 1 asks. Nothing below changes after a run of it; anything added later is dated, with its commit. Line numbers are those of `next/calibration-16` at 40f8ea9, whose `src/core` equals main's be32e34 (`git diff be32e34 40f8ea9 -- topologicpy-web-frontend/src` is empty), so they are 16.10's. The figures called "hand calculation" below were worked for this draft from the formulas cited beside them. None is the solver's output, and none is a fire result.
+
+**What the drafter read that reports results, declared as 13.26's coordinator note declares it.**
+- The plan's headings, 12.4 and 12.6, 13.12, 13.19 with its coordinator's decisions (they state that the rooms read hot), 13.25 and 13.26 with the coordinator's decisions (model figures, and the direction item 11 leans), and 16 to 16.12.
+  - 16.1 states that the test burners' rooms read 35 to 54 % hot and the chairs' rooms cold, that 13.35 and 13.36 rule out surface radiation, and the size of the O₂ bias.
+  - 16.9 states Phase 0's findings: its O₂ pairs, its D*/δx counts and correlations, the share of the burner's radiant output on the floor under it (16 to 36 % on 0.27 m) and that floor's temperatures, and its excess-heat estimates.
+  - 16.10 quotes Phase 0's 4 to 22 % of the radiant output dropped at 40 crossings in NIST/NRC's room.
+- The titles of the last three commits on this branch, in the git log. They report no result.
+- The coordinator's brief, which states that item 8 (13.19) was not made.
+- The suite's code only (`validation-suite.mjs` 1 to 130, 225 to 315, 436 to 475). No reduced data file in `tools/calibration/data/` was opened, so which datasets' fuels carry soot was not read.
+- No file in `benchmark/results/` was opened.
+
+The item was conceived after results were read: 13.19 named the double count (its qualification 3), 16.10 declared it as a limit, and 16.12 recorded it as finding 1. Its size has not been measured. Its checks are therefore closed forms only: equalities bit for bit, one formula in float64, energy balances within the float32 rounding the tool computes. No measured datum enters any of them.
+
+#### What the solver does now
+
+The claim to check (16.12, finding 1): a sooty test fuel's flame cells radiate χ_r Q through the burner's radiant part, and their soot also emits by Eq. 17. The code bears it out.
+
+- **The burner splits each step's heat.** `burnerStep` (`flamescapes.js` 3600 to 3642) burns its fuel in its cells (3610, 3612, 3615). Each cell's gas takes (1 − χ_r) of the heat of what burnt there, and the fuel's products (`burnInCell`, 3577 to 3586; the factor at 3584; `addProducts`, 2043 to 2053). The products carry the fuel's soot, `soot` × kg burnt (2048; `stoichiometry`, 357).
+- **The radiant part is cast at once.** χ_r of all that burnt (3622 to 3624) leaves along `rays` directions from the axis cell's centre (3625 to 3637), as 16.10 describes. Each ray is absorbed by soot in every gas cell but the axis cell (`march`, 1145 to 1153), the flame's other cells included. χ_r defaults to 0.2 (3395). The validation passes the FDS input's χ_r with 16 rays and the test fuel's soot yield (`validation-suite.mjs` 276 to 287).
+- **Then the flame cells emit by their soot.** The `pilot` stage, which steps the burner (3305 to 3306), runs before `radiation` (`STAGES`, 3665 and 3667). In `radiation`'s gas branch (968 to 980) every gas cell above `emitAbove` (500 K, 227) with soot emits 4 κ_s Y_s σ (T⁴ − T_a⁴) V dt, κ_s = `sootAbsorption` = 500 (171), capped at half its heat above ambient (974). Nothing in the branch knows whether the burner burnt in that cell this step.
+- **So a sooty flame radiates χ_r Q plus its cells' Eq. 17 emission,** less what its own soot takes of the burner's rays. Its gas keeps (1 − χ_r) Q less that emission. `stats.released` counts Q once (3641), so energy closes; the split between radiation and convection is what departs from χ_r.
+- **Who is affected.** Only a burner with χ_r > 0 and a sooty fuel. Methane carries no soot (`METHANE`, 3336). The app's design fire has χ_r 0 and no rays (`flamescapesRun.js` 281 to 282), so its flame radiates once, by Eq. 17. The contents and the first item burn by the gas combustion and have no prescribed radiant part. A validation burner runs on the CPU only (`flamescapesGpu.js` `supported`, 1091).
+- **How large it can be, by hand.** Eq. 17 per unit volume is 113 kW/m³ at 1000 K with Y_s = 10⁻³ (κ_s 0.5 m⁻¹), and 1.17 MW/m³ at 1200 K with Y_s = 5 × 10⁻³ (hand calculation). The 12 flame cells of 16.10 (c), 0.096 m³ on 0.20 m cells, would emit 10.8 kW and 112 kW, below their cap, against the 30 kW a 100 kW burner casts at χ_r 0.3. The flame's real Y_s and T on these grids are not known to this draft; the figures show only that the double count need not be small.
+
+#### What FDS does with a radiant fraction
+
+FDS 6.11.1, commit ff928db, read for this draft.
+- **χ_r belongs to the cells that burn.** "RADIATIVE_FRACTION only applies to gas cells with combustion and not to gas in a hot upper layer where the cell temperature can reliably be used in the RTE" (User Guide, `FDS_User_Guide.tex` 5787).
+- **By default the flaming region's emission is scaled, never added to.** In every gas cell where χ_r q''' exceeds `QR_CLIP` (1 kW/m³: `cons.f90` 489; User Guide 5840 and its table at 13221), the emission source, κ 4σT⁴ with soot's κ in it, is multiplied by one factor (`radi.f90` 4072 to 4086). The factor is Σ (χ_r q''' + κU) V over Σ κ 4σT⁴ V in those cells (`radi.f90` 4013 to 4050), a running mean weighted 0.9 (`main.f90` 1617 to 1642, 1634), bounded by 0.1 and 100 (`cons.f90` 490 to 491). "The adjustment ensures that the net radiative emission from the combusting region (i.e. the fire) is the specified RADIATIVE_FRACTION multiplied by the total combustion energy generated in this region. Elsewhere, hot and cold gases emit and absorb thermal radiation according to their bulk temperature and radiative properties" (User Guide 5842; Technical Reference Guide, `Radiation_Chapter.tex` 336 to 342).
+- **With the correction off, emission follows the heat released.** Each gas cell emits χ_r q''' + κU (`radi.f90` 4052 to 4066), so a cell loses exactly χ_r of its heat release, whatever its soot.
+- **Either way the soot in the flaming region is counted within χ_r.** Its emission is the radiant fraction, scaled or replaced, never added to it. What a flame cell absorbs (κU) it gives back.
+- **The energy equation takes all of q'''.** The gas loses χ_r q''' only through the radiative source κ(U − 4πI_b) (`Radiation_Chapter.tex` 325 to 334). With radiation off FDS takes −χ_r q''' directly (`radi.f90` 3696).
+
+The solver already follows the second form for the burner: it gives the gas (1 − χ_r) Q (3584) and casts χ_r Q itself (3624), which 16.10 keeps ("emission by heat released is FDS's own alternative"). What it lacks is FDS's other half: the flame cells' own emission is replaced, not added.
+
+#### The method
+
+Chosen: in each step, the cells in which the burner burnt cast nothing by Eq. 17, and the burner's rays cross them without loss. This is FDS's emission by heat released (`radi.f90` 4052 to 4066) in the flaming region only. The flame's radiation is then the χ_r Q the burner casts, once.
+
+1. **Scope.** A burner with χ_r > 0 (`radiantFraction`, 3395), with rays or without. A burner with χ_r 0 (the design fire), the contents, the first item, the gas combustion, surfaces and every other gas cell are as now.
+2. **The flame of a step.** With the item on and χ_r > 0, `burnInCell` stamps each cell in which it burnt fuel (`burnt` > 0, 3580): `flameStamp[c] = sim.steps + 1`.
+   - `flameStamp` is a Uint32Array of N cells, made only when this item or item 12 is on. It is the stamp of 16.10's point 6, one array for both items.
+   - The stage that reads it runs in the same step: `pilot` before `radiation` (3665, 3667), and `sim.steps` rises only at the step's end (3715). A substep is a step (`validation-suite.mjs` 455), so the flame is the cells that burnt in that substep.
+   - `+ 1` keeps 0 for "never": an array filled with 0 and stamped with `sim.steps` would mark every cell in the first step.
+3. **The silence.** In `radiation`'s gas branch (968 to 980), a cell whose stamp equals `sim.steps + 1` casts no rays and its T is not lowered. The emission the branch would have computed for it, with its cap (973 to 974), is added to `stats.flameSilenced` (13.19 point 9's name), not to `stats.radiated` (986).
+4. **The flame is clear to the burner's rays.** A burner ray takes nothing in a stamped cell; everywhere else soot absorbs it as now (1145 to 1153).
+   - With item 12 on, this is its point 6, unchanged. This item adds nothing there.
+   - With item 12 off, the burner's present rays (3625 to 3637) are marched by the burner's copy of `march` (16.12, decision 4), which differs from `march` only by the stamp test and the tallies of point 6. Everything else is the present path's: the origin (3459), the 16 directions and their turn (3628 to 3634), `rayReach` (1135), the axis cell skipped (`from`, 1145), immediate deposits. If item 12 is not made, this item builds that copy. `march` itself stays byte for byte as it is.
+   - Reason: without it, a sooty flame takes part of its own radiant output, and its output falls below χ_r Q. FDS gives that back (κU in the numerator, `radi.f90` 4037). With item 12 off, the axis cell is clear now, and the flame's other cells are not.
+5. **Unchanged.** χ_r and the convective part (3584). Which cells burn, and how much. Products, oxygen and `pending`. The number of rays and each ray's share. The flame cells' absorption of rays cast by other gas cells and by surfaces (1145 to 1153), declared below. Every other stage.
+6. **Tallies, in J, only with the item on.**
+   - `stats.flameSilenced`: point 3. It is the double count's emission, before any of it is reabsorbed.
+   - `stats.flameCleared`: what the stamped cells' soot would have taken of the burner's rays under the present rule. Each burner ray carries a shadow energy, from its share, multiplied by e^{−τ} in every gas cell it crosses but `from` (τ = 500 Y_s ℓ, as 1147); in a stamped cell the shadow's loss is added to the tally. The ray itself is not changed by it.
+   - `stats.burnerRadiatedOut` (16.10 point 9's name): what the burner's rays carry beyond the grid.
+   - `b.rayFate`, for the step, float64: the J the burner's rays left in stamped cells, in other gas, in solids and walls' ends, and beyond the grid. The check tool reads it.
+7. **CPU only.** `supported` (`flamescapesGpu.js` 1089 to 1094) gains one condition: with the item on, a burner with χ_r > 0 runs on the CPU. A validation burner does already (1091); a design-fire burner with χ_r > 0 is made by no caller (`flamescapesRun.js` 281). The kernels are not touched.
+8. **The harness** passes the switch as a run option, as it passes `surfaceRayStart` (`validation-suite.mjs` 300 to 304), and its ledger (436 to 475) records `flameSilenced`, `flameCleared` and `burnerRadiatedOut` beside `radiated`. The ledger compares them with nothing and decides nothing (13.15).
+
+With the item on, a flame that nothing else irradiates closes exactly. Its gas gains (1 − χ_r) Q dt (3584) and loses nothing by radiation, and χ_r Q dt lands outside it. Its total radiant output is χ_r Q.
+
+Considered and set aside:
+- **FDS's default: the flame cells' Eq. 17 emission scaled to χ_r Q, with no burner rays.** It drops the rays item 12 places, and it needs a global factor with a running mean and bounds of 0.1 and 100 that FDS itself calls "somewhat arbitrary" (`Radiation_Chapter.tex` 342). It would follow T⁴ of flame cells this grid does not resolve (D*/δx below 4 in 159 to 175 of 178 tests, 16.9). 16.10 set it aside for the same reasons.
+- **Counting the flame's soot within χ_r by casting χ_r Q less it.** The burner casts before the radiation stage (3665, 3667), so its share would wait a stage. And the soot's emission can exceed χ_r Q (hand calculation above: 112 kW against 30 kW), so the remainder would need a floor at 0, a rule with no source.
+- **Lowering χ_r for sooty fuels.** It moves an input that 16.4 screens and 16.5 calibrates.
+- **The silence alone, with item 12 off.** The flame would still take its own rays from the present origin, so its output would fall below χ_r Q.
+
+#### How it combines with item 12
+
+| Switches | Where the burner's rays leave | Flame clear to them | Flame cells' Eq. 17 | The flame's radiant output |
+|---|---|---|---|---|
+| Neither (now) | the axis cell's centre, 16 fixed directions | the axis cell only (1145) | emitted | χ_r Q, less what its soot takes of its rays, plus its Eq. 17 emission that leaves it |
+| Item 12 alone | uniform in the flame cells, by their heat | yes (16.10 point 6) | emitted | χ_r Q plus its Eq. 17 emission that leaves it |
+| Item 14 alone | as now | yes (point 4) | silent | χ_r Q |
+| Both | as item 12 | yes (16.10 point 6) | silent | χ_r Q |
+
+- **Shared.** One stamp array, one copy of `march` for the burner, and one `burnerRadiatedOut`. With both on, item 12's rays, deferred float64 deposits (its point 8) and full reach (its point 7) apply; this item adds the silence and its tallies.
+- **Item 12 alone keeps the double count.** Its declared limit says so (16.10, "A possible double count").
+- **Item 14 alone keeps item 12's geometry.** Half the output still leaves downward from h/2 above the burner (13.26 decision 3; 16.9 point 3).
+- **Phase 1** (16.4) screens a gaseous burner's χ_r from 0.15 to 0.45. Without this item, a sooty burner radiates more than its input χ_r, so the screen would read the input, not the flame's radiant fraction.
+
+#### The switch
+
+`flameRadiantOnce`: 0 (default), as now; 1, the method above. With 0, `burnerStep` and `radiation` each test the flag once, the gas branch tests one null reference for each sooty gas cell above `emitAbove`, and every output is bit-identical to the base (check (g)). `RUN_CACHE_VERSION` (`runCache.js` 54, now 13) rises only with a default (13.25, decision 14), and a cached run's key carries the switch.
+
+#### Cost
+
+- **With the item on.** One 32-bit write for each cell the burner burns in, a step. One compare for each sooty gas cell above `emitAbove`. Each silenced cell casts no rays: 8 fewer rays (`DEFAULTS` 228) for each flame cell above 500 K with soot, against the burner's 16. The burner's march gains one compare and, in stamped cells, one exponential for the shadow, for each cell a burner ray crosses. Memory: 4 bytes a cell, shared with item 12. The stage should cost less on than off; check (i) reports it.
+- **With it off.** Two flag tests a step and one null test for each sooty gas cell above 500 K.
+- **The app.** Its design fire has χ_r 0, so nothing is stamped and no app run changes on the CPU or the GPU. Vienna on the web is untouched.
+
+#### Checks (fixed now, before any run)
+
+All but (g) to (i) run in a new tool, `tools/flame-radiant-check.mjs`. It builds each scene by hand, as `tools/surface-rays-check.mjs` does and item 12's `tools/burner-rays-check.mjs` will.
+- **The box.** 13.25's 12 × 10 × 14 inner cells, y up, walls two cells thick of stone (`INERT[0]`, lumped). Cells of 0.20 m and 0.34 m. dt 0.1 s, seed 1.
+- **The flame.** 16.10 (c)'s 12 cells, i ∈ {5, 6}, j ∈ {0, 1, 2}, k ∈ {6, 7}, built by `createBurner` from `layers` with no `diameter`, so each takes an equal share (`burnerCells`, 3534). χ_r 0.3, 16 rays, the table held at 100 kW: 10 kJ a step, of which 3.0 kJ is radiant.
+- **The fuels.** F1: `METHANE` with a soot yield of 0.1 kg/kg (16.10 (f)'s). F2: class A's fuel (`fireClasses.js` 79: 18.0 MJ/kg, soot 0.015). F1₀ and F2₀: the same with soot yield 0.
+- **The state before each step,** set by the tool and restored after it. Every gas cell at T_a = 293.15 K, air, no soot, at rest. The 12 flame cells at T_f ∈ {800, 1200} K with Y_s ∈ {10⁻³, 10⁻²} (κ_s 0.5 and 5 m⁻¹), O₂ at 0.232 (1 − Y_s), nitrogen the rest, ρ by `gasDensity`. Every solid at T_a, so no surface emits (below 500 K). Oxygen is to spare: a 0.20 m flame cell at 1200 K holds the oxygen for 6.9 kJ, against 0.83 kJ a step (hand calculation, Huggett's 13.03 MJ/kg, 88).
+- **A step.** `burnerStep`, then `radiationStage` (1093), then the readings, then the restore; `sim.steps` rises by 1. 200 steps a case. That is 2 fuels × 2 temperatures × 2 soot levels × 2 cell sizes, 16 cases, each with the item on, with it off (reported), and with item 12 on as well if item 12 is made.
+- **What it reads,** in float64 from the stored state. H_f = Σ ρ V c_p (T − T_a) over the flame cells, in `burnInCell`'s order of operations (3582), before `burnerStep`, after it, and after `radiationStage`. H_g, the same over the other gas cells. H_s = Σ C_s (T_s − T_a) over the solids. `b.released`, `b.radiant`, `b.rayFate`, `stats.radiated`, `stats.flameSilenced`, `stats.flameCleared` and `stats.burnerRadiatedOut`.
+
+u(T) below is the float32 spacing at T: 3.05 × 10⁻⁵ K from 256 to 512 K, 1.22 × 10⁻⁴ K from 1024 to 2048 K.
+
+(a) **The silence, exactly.** With the item on, in every step of every case:
+1. The stamped cells are the 12 flame cells and no other. An equality.
+2. `radiationStage` leaves every flame cell's T, Y and ρ bit-identical to their values after `burnerStep`, every solid's T_s unchanged, and `stats.radiated` unchanged. An equality: nothing else in the scene is above 500 K.
+3. `stats.flameSilenced` rises by Σ over the flame cells above 500 K of min(4 κ_s Y_s σ (T⁴ − T_a⁴) V dt, ½ ρ c_p V (T − T_a)), from their state after `burnerStep`, within 10⁻¹² of it. From the same state with the item off, `stats.radiated` rises by the same sum within 10⁻¹². Reason: one formula in float64.
+
+(b) **The flame's radiant output is χ_r Q.** In every step, the output is burnt − (H_f after `radiationStage` − H_f before `burnerStep`), burnt being the rise of `b.released`. The reference is χ_r × burnt, 3.0 kJ.
+- **Pass** when |output − χ_r burnt| ≤ Σ over the flame cells of ½ u(T) ρ c_p V, plus 10⁻¹² burnt. The bound is the float32 rounding of `burnInCell`'s one write of each flame cell's T (3584), the only departure from an exact balance. The tool computes it from the stored state. By hand it is below 10⁻² J on both cell sizes, 3 × 10⁻⁶ of the reference.
+- **And** `b.rayFate` holds 0 J in stamped cells, exactly, and its other three parts sum to χ_r × burnt within 10⁻⁹ of it. Reason: float64 sums of 16 deposits err by about 10⁻¹⁵.
+- **Reported beside, with the item off:** output − χ_r burnt, and the parts the tallies give it (the flame's Eq. 17 emission, and what its soot took of the burner's rays). That is the double count in a scene fixed here. It decides nothing.
+
+(c) **The flame is clear, bit for bit.** Each case of F1 and F2 with the item on gives every solid's T_s after `burnerStep` bit-identical to the same case with the item off, fuel F1₀ or F2₀, and Y_s 0 in the flame cells. With item 12 on, the same with item 12 on in both. Reason: with the flame clear and the rest of the gas free of soot, every ray reaches the same surface with the same energy. F1 and F1₀ share a heat of combustion and Huggett's oxygen (354), so each cell burns the same mass and `radiant` is the same to the bit; so do F2 and F2₀.
+
+(d) **Energy closes.**
+1. In every step of every case, on and off: burnt = ΔH_f + ΔH_g + ΔH_s + `burnerRadiatedOut`'s rise, within Σ k ½ u(T) C over the cells written in the step. k counts the writes a cell can take: 3 for a gas cell (`burnInCell`, its own emission, the stage's deposits) and 17 for a solid (one a burner ray, one for the stage's deposits). Item 12's deferred float64 deposits count as one write. By hand, ½ u C is 1.3 J a write for a 0.34 m stone cell near 293 K.
+2. An open side: the box with its x-high side the grid's side and no wall there (16.10 (e)'s), F1, T_f 1200 K, Y_s 10⁻², both cell sizes, item on. `burnerRadiatedOut` is above 0 and 1 holds.
+
+(e) **A soot-free burner and the design fire are unchanged.** 300 full steps, flow on, item on and off:
+1. The burner of (b) with plain `METHANE`, at the floor's centre of 13.19 (f)'s box (3.0 × 2.4 × 3.0 m, a door 0.8 × 2.0 m to open cells beyond), 0.20 m cells. Every field and every `stats` entry is bit-identical, but the new tallies: `flameSilenced` and `flameCleared` read 0. Reason: with no soot anywhere, Eq. 17 emits nothing (971) and no ray is absorbed (1148).
+2. The app's design fire (χ_r 0): `tools/flamescapes-fingerprint.mjs` gives the same fingerprints on and off, CPU and GPU.
+
+(f) **A sooty burner with the flow.** (e)1's scene with fuel F2, 120 s, item on. In every step: no stamped cell casts a ray or changes its T in `radiation`; `b.rayFate` holds 0 in stamped cells unless a ray ended its 40 crossings in one (counted, and reported); its parts sum to χ_r × burnt within 10⁻⁹. Reported, not judged: `flameSilenced` and `flameCleared` as shares of χ_r Q over the run, and 13.15's ledger on and off.
+
+(g) **Off is off.** With `flameRadiantOnce` 0:
+- `tools/flamescapes-fingerprint.mjs` (300 steps, both cases) gives the base's fingerprints;
+- the unit suite passes with the same count;
+- `tools/flamescapes-gpu-check.mjs`'s phases give the base's state comparisons bit for bit, timings aside;
+- 16.10 (i)'s validation-burner scene (χ_r 0.2, 16 rays, one cell on the floor of an 8 × 8 × 8 box on 0.20 m cells), with fuel F2, stepped 300 full steps, gives every field and every `stats` entry bit-identical to the base;
+- with item 12 on and this item off, the same scene is bit-identical to item 12 alone;
+- `supported` returns what it returns now.
+
+(h) **The unit suite passes unbent** with the default set to 1 for the run (a one-line change, not committed). A test that fails is not edited, and its failure is reported. Only a test whose reference is the present double count itself may be rewritten, disclosed as written after a failure (13.25, decision 13).
+
+(i) **Speed, reported, not judged.** `radiation`'s and `burnerStep`'s ms on and off over (f)'s run. The ms a step on and off over a 30 s run of Steckler test 14 and of NIST/NRC test 3 on 0.27 m, as the suite builds them, of which only times are read. With 0, the fingerprint tool's ms a step against the base.
+
+A failure of (a) means the flame still emits, or the wrong cells are silent. A failure of (b) or (c) means the flame takes its own rays, or the item has touched χ_r or the convective part. A failure of (d) means heat is lost or made. A failure of (e) or (g) means the item acts where it should not.
+
+#### Default
+
+Off. Passing (a) to (h) makes the switch available to the harness and to the solver's options. The app's default has no burner with χ_r > 0, so it does not change. Made after 13.B began, it gets its own full rerun on 13.B's flags, reported beside 13.B verdict by verdict (13.12, rule 5; 13.19, decision 11). If item 12 is made as well, the rerun with both is reported beside R12. The harness's own default follows 13.25's decision 14: it changes only with the user's agreement, given with the reruns before them.
+
+#### What ends this line
+
+If any check of (a) to (h) fails in any case, the attempt fails, and it is reported with its numbers and commit (13.12, rule 3). No tolerance moves and nothing is fitted. The method has no free constant: χ_r is the test's, and the flame is the cells that burnt.
+
+Every check has a reference that the method meets exactly: bit for bit, by one formula in float64, or within the float32 rounding the tool computes. So a failure is a fault of the code against the method, and 13.25's decision 13 applies: corrected code, run again in full, is the same attempt, reported with both commits. A change to the method ends the attempt.
+
+If the line ends, the double count stays a declared limit of every verdict with a sooty test fuel (16.12, finding 1), and Phase 1 reads a gaseous burner's χ_r as the part the burner casts, with its flame's soot emission on top. No second attempt is drafted. It would need the user's word and a new method written here first.
+
+#### Declared limits
+
+- **The flame keeps what it absorbs from others.** Rays cast by other gas cells and by surfaces are absorbed by the flame's soot as now, and the flame's gas keeps that heat. FDS gives it back (κU, `radi.f90` 4037, 4063). In a hot room the flame's net radiative loss is then χ_r Q less what it absorbs.
+- **The flame is the cells that burnt in the step.** Soot carried out of them radiates by Eq. 17 in the plume and the layer, as FDS's gas outside its flaming region does (User Guide 5842). So the room's gas radiates more than χ_r Q in all. That is the smoke's own radiation, not a double count.
+- **Every cell that burnt is silent,** however little it burnt. FDS's threshold, χ_r q''' > 1 kW/m³, is not taken, so that one stamp serves both items. At χ_r 0.3 it would spare a 0.20 m cell burning below 27 W (hand calculation).
+- **One step's flame.** A cell that burnt in the last step and not in this one emits as gas.
+- **With item 12 off,** the present geometry stays: one origin h/2 above the burner, half of the output downward. A ray that ends its 40 crossings inside a stamped cell leaves its remainder there, as now; that needs a flame more than 40 cells long, and it is counted (`b.rayFate`).
+- **χ_r is the input.** The item moves no radiant fraction. It makes the input the flame's.
+- **Gray, soot only.** CO₂ and H₂O do not radiate (item 8, 13.19, was not made).
+- **CPU only,** as the validation burner is now.
+
+#### Not verified
+
+- The size of the double count in any validation run. `flameSilenced` and `flameCleared` report it in the rerun.
+- The cost on the suite's rooms (check (i) reports it).
+- Which datasets' fuels carry soot. The reduced data files were not opened; the suite passes each test fuel's soot yield (`validation-suite.mjs` 276 to 277).
+- FDS's Verification Guide cases for the radiative fraction were not read.
+
+#### Sources (read, or run for this draft)
+
+- This repository at 40f8ea9:
+  - `flamescapes.js` 60 to 116, 123 to 301, 325 to 376, 400 to 516, 896 to 1187, 2001 to 2062, 3300 to 3718, and by search 1651, 1762 and 1818 (`sim.burning`, set by the chemistry, not by the burner);
+  - `flamescapesGpu.js` 1088 to 1094, and by search its burner's references;
+  - `flamescapesGpu/kernels.js` 155 and 957, by search;
+  - `flamescapesRun.js` 236 to 287;
+  - `fireClasses.js` 70 to 92;
+  - `tools/calibration/validation-suite.mjs` 1 to 130, 225 to 315 and 436 to 475 (code only);
+  - `runCache.js` 54.
+- FDS 6.11.1, tag FDS-6.11.1, commit ff928dbf68a2623ced3a007be75391c6dc6c9f90 (`github.com/firemodels/fds`), fetched for this draft:
+  - `Source/radi.f90` 3688 to 3700 and 3940 to 4095;
+  - `Source/main.f90` 963 and 1612 to 1642;
+  - `Source/cons.f90` 242 and 486 to 491;
+  - `Manuals/FDS_User_Guide/FDS_User_Guide.tex` 5780 to 5852 and 13210 to 13221;
+  - `Manuals/FDS_Technical_Reference_Guide/Radiation_Chapter.tex` 320 to 346.
+- No DOI is cited for FDS 6.11.1's guides. On Crossref, doi:10.6028/NIST.SP.1019 and doi:10.6028/NIST.SP.1018 resolve to the User Guide and Technical Reference Guide of FDS version 4 (2004 and 2006), not to the text read here.
+- Run for this draft: hand calculations of Eq. 17 per unit volume and per flame, of the cap, of the flame cells' oxygen, and of float32 spacings. No solver, no fire simulation, no result file.
+
+### 16.15 The coordinator's decisions on 16.14, two corrections, and finding 2's size (2026-11-15, before any code of item 14)
+
+**Item 14.** The draft is the agent's, written blind before it measured finding 2. Each decision takes the draft's choice or the stricter reading.
+1. **Its own switch,** `flameRadiantOnce`, 0 by default and bit-identical when off. CPU only, with the draft's guard in `supported`.
+2. **One stamp for every cell that burnt,** shared with item 12, as drafted. No QR_CLIP threshold, so the two items read the same cells.
+3. **No κU term.** A flame cell does not give back what it absorbs from other rays, because item 12 makes the flame clear to its own rays. That is a declared limit.
+4. **The `flameCleared` tally is kept.** It is reported and enters no statistic.
+5. **Reruns** (13.12, rule 5):
+   - R12 (item 12 alone) and R12+14 (both) on all three cells;
+   - item 14 alone on 0.27 m only, the app's tested grid, so its effect is read alone at a third of the cost;
+   - each reported beside 13.B.
+6. **Order of the builds:** item 14 is built after item 12 passes, on item 12's branch.
+
+**Two corrections to the plan's text, neither changing any method.**
+- **16.10** names FDS's `QR_CLIP` as 1 W/m³. FDS's value is 1 kW/m³ (FDS User Guide; `cons.f90` 489). Item 12's method does not use it, because it stamps every cell that burnt.
+- **12.4's bullet on the burner's fuel** is out of date. It stays as it was, and this note supersedes it.
+
+Item 12's stamp must not confuse an unset cell with step 0. That is an implementation detail, passed to item 12's build.
+
+**Finding 2's size** (16.12; measured read-only, after item 14's draft was written). The energy that appears is 2051 × dPy × (T_cell − T_a) J. The code adds the species' own c_p; the cell's mixture c_p would give 0.76 to 0.88 of it.
+
+| Run | Energy that appears | As a share of the heat released |
+| --- | --- | --- |
+| The app's design fire, fingerprint room, 600 s | 37.1 MJ | 5.8 % (13.2 % of the contents' own heat); per 5 s frame, median 5.5 %, at most 13.9 % |
+| The 200 kW pilot case, 600 s | 8.7 MJ | 62 % (33 % counting the pilot's heat) |
+| Chair test RedAccent_Open_Back_1, 0.27 m, 900 s | 0 | 0 |
+
+The validation suite gives every run empty contents (`validation-suite.mjs` 289), so **finding 2 touches no validation verdict.** It touches every app run and study run where contents burn. Steam from moisture and the products of surface oxidation enter the gas the same way; with them, the design fire's total is 7.2 %.
+
+Item 15, a fix for finding 2, is drafted blind by an agent that has not seen these figures.
+
+
+### 16.16 Item 15: the solid's vapour enters the gas with the heat the solid gives up (2026-11-15, before any code or run of it)
+
+Drafted blind to every validation result and to finding 2's size, as 13.12 sets and as 16.12's finding 2 asks. Nothing below changes after a run of it; anything added later is dated, with its commit. Line numbers are those of `next/calibration-16` at a2eefe4, whose `src/core` equals main's be32e34 (`git diff be32e34 a2eefe4 -- topologicpy-web-frontend/src` is empty). The figures called "the reference" below are closed forms evaluated by hand for this draft, in float64, from the solver's own constants. They are not the solver's output, and none is a fire result.
+
+**What the drafter read that reports results, declared as 13.26's coordinator note declares it.**
+- The plan's headings; 12.4 and 12.6 (12.6's addendum reports how many Steckler runs the grid does not represent); 13.12; 13.25 and 13.26 with the coordinator's decisions (model figures, and the direction item 11 leans); section 16 from its head to 16.12. 16.1 states the hot and cold readings of 13.B and the chairs. 16.9 states Phase 0's findings. 16.12 states findings 1 and 2, with no size.
+- The coordinator's brief, which quotes finding 2.
+- The one-line titles of the branch's last five commits. One of them (a2eefe4) names "finding 2's size" and 17.8, and gives no figure.
+- Comments in the solver and in `tools/calibration/heat-closure.mjs` that quote earlier results of the transport, the walls and the sprinklers (for example, the porous burner's closure of 1.27 before 2026-11-12). None concerns the contents' vapour.
+- Not opened: 16.14, 16.15, 13.15, section 17 beyond its headings, any file in `benchmark/results/`, and every result file of the calibration runs.
+
+The item was conceived after results were read: 16.12's finding 2 came from the coordinator's reading of the code. So its checks are closed forms only: conservation, a mixing formula, parity and bit-identity. No measured datum enters any of them.
+
+#### What the solver does now
+
+The contents (porous cells), a first item that is not a design fire, and fuel in a solid cell react in `chemistry` (`flamescapes.js` 1642 to 1827). A solid cell trades with its first open neighbour, upward first; a porous cell with its own gas (1659 to 1676). Four paths move mass from the solid to that gas cell, g:
+- **Evaporation** of the surface layer's water (1683 to 1688): `addGas(H2O, dw)`.
+- **A liquid's evaporation** (1697 to 1725): `addGas(FUEL, dv)`.
+- **Oxidation** (1753 to 1763): `addProducts` (1759). O₂ leaves the gas; CO₂, CO, soot and water enter it; dOx kg net (2043 to 2053).
+- **Pyrolysis** (1764 to 1772): fuel vapour and soot, 0.9 and 0.1 of dPy (`pyrolysisFuel`, `DEFAULTS` 262), through `addGas` (1767, 1768).
+
+**The gas.** `addGas` calls `changeGas` (2030 to 2035; 2007 to 2025). It adds the mass, renormalises Y and sets ρ = total / V. T does not change. So the mass enters at the cell's temperature T_g, and the cell's sensible heat above ambient, m c_p,mix (T_g − T_a), rises by Σ_k Δm_k c_p,k (T_g − T_a), taken from nowhere. This confirms 16.12's finding 2. Every other stage that adds heat does so through T, at constant pressure: gas combustion (1815); the burner, which keeps the cell's excess enthalpy as its fuel enters (3582 to 3584); the spray (1862); the vent leaks' inflow (2885 to 2887).
+
+**The solid.** Its heat is held as C_s (T_s − T_a), with C_s from `solidCapacity` (815 to 817): the inert part, the surface layer's fuel at c_f (`fuelCp`, 805 to 807; wood's 2000 J/(kg K), `DEFAULTS` 265) and its water at 4186 J/(kg K). The fresh fuel that replaces what reacted is mixed in at T_a (1774 to 1783). So each kilogram that leaves takes c_f (T_s − T_a) out of the solid's heat (4186 (T_s − T_a) for water), through the change of C_s at the T_s of that moment. That heat goes to nothing. The explicit heats are separate: the latent heats (1686, 1712), the endotherm `pyrolysisHeat` (1766; 0.25 MJ/kg, `DEFAULTS` 259) and the oxidation's heat (1758).
+
+**The volume.** After the heat sources, `updateDensity` sets every open cell's ρ to the gas law's at its T and Y (stage `density2`, 3688; 2653 to 2657). The next transport does the same (1350). The expansion asks the flow only for the change of T (2622 to 2627, 2633 to 2642). The vent leaks' inflow is the one mass source that adds its volume (2888, 2645). So in an open region the moles the solid adds take the place of the cell's own, and those vanish with their heat at the density stage. Of the vapour's addition, the cell keeps by the end of the step only the change of the mixture's molar heat capacity, (p V / (R T)) (T − T_a) Δ(M̄ c_p,mix).
+
+**A sealed region.** `changeGas` adds the mass to the zone's source (2022 to 2024). `pressureZones` keeps it (2965) and compresses the zone adiabatically (2908 to 2921, 2980 to 2990). There the mass is kept, and it enters as gas at the cell's temperature.
+
+So the present rule makes heat in the gas and destroys heat in the solid with every kilogram, and in an open region it also destroys the gas that the vapour displaces. The net depends on T_g against T_s and on the region. This draft does not estimate it.
+
+**The GPU** (`flamescapesGpu/kernels.js`).
+- `chemCell` (2136 to 2278) follows the CPU in the same order: evaporation (2155 to 2160), a liquid (2161 to 2191), oxidation (2211 to 2225), pyrolysis (2226 to 2232), fresh fuel (2235 to 2242), burn-out (2243 to 2246).
+- Its `addGas` and `changeGas` (869 to 874; 831 to 850) leave T unchanged, and add a sealed cell's mass to its zone (849).
+- It runs only porous cells. A scene with fuel in a solid cell runs on the CPU (`flamescapesGpu.js` `supported`, 1089 to 1094).
+- The chemistry pass runs after `expandBefore` and before `expandEnd` (`flamescapesGpu.js` 675, 684, 707, 724). `densityBoundaries` resets ρ by the gas law (2552 to 2563). The expansion reads only T (1660 to 1667).
+
+**The app and the validation.**
+- The app's first item is a design-fire burner (`flamescapesRun.js` 206 to 211, 246), whose rule already keeps the cell's excess enthalpy on both paths (CPU 3582 to 3584; GPU 951 to 958). The room's contents are porous cells (`flamescapesRun.js` 161, 212 to 224) and take the paths above, on the CPU and on the GPU.
+- No validation scene holds fuel in a cell: the suite builds every scene with no contents and no first item (`validation-suite.mjs` 289), and the chair series prescribes its measured heat release (170). So no validation run reaches these paths.
+
+#### What FDS does with a pyrolysate's enthalpy
+
+Read for this draft in FDS's source at commit ff928db, as 16.10 cites it:
+- **The solid.** The heat of reaction is taken at the surface temperature: `H_R = ML%H_R(J,ITMP)`, ITMP the nearest kelvin of T_s (`wall.f90` 3553 to 3555). It enters the solid's source as q_s''' = −Σ r H_R (3559).
+- **The heat of reaction follows the enthalpies.** With `ADJUST_H` true, the default (`read.f90` 7467), FDS sets H_R(T) so that its change with T equals the products' enthalpy less the reactant's (7795 to 7820). This is Kirchhoff's law. With it, the solid, the gas and the reaction's heat together conserve energy at any T_s.
+- **Through a burning wall.** The pyrolysate enters through the face, with the face's density at the surface temperature (`wall.f90` 1443) and a normal velocity ṁ''/ρ_F (1428, 1447 to 1448). The volume it takes at the surface temperature enters with it.
+- **From a thin obstruction or a particle.** The mass is a source in the adjacent gas cell. It adds its moles to the divergence, ṁ''' (R_α/R̄)/ρ_g (1414, 1521). The energy to bring the pyrolysate from T_s to the gas's temperature, Σ ν r (h_α(T_g) − h_α(T_s)) (`Q_DOT_G_PPP`, 3170, 3566 to 3574), is taken from the gas through the divergence (1422, 1539).
+
+So in FDS the pyrolysate leaves the solid at T_s; the gas receives it with its enthalpy at T_s and with its volume; and the heat of reaction carries the difference of specific heats.
+
+#### The method
+
+Chosen: **the gas keeps its own sensible heat and receives exactly the sensible heat the solid gives up with the mass that leaves it, and the mass's volume is asked of the flow.** It is the burner's rule (3582 to 3584) with one source term, and FDS's divergence for a mass source (`wall.f90` 1414).
+
+Considered and set aside:
+- **The burner's rule alone** (the vapour at T_a, the cell's sensible heat kept). The solid's update already gives up c_f (T_s − T_a) a kilogram, so that heat would vanish. It would destroy energy where the present rule makes it.
+- **The vapour at a reference temperature, its enthalpy taken from the solid.** The solid's update already takes it, by the change of C_s. Taking it again would count it twice.
+- **FDS's arrangement**: the vapour at T_s exactly with the gas's specific heats, and the difference (c_s − c_p,g)(T_s − T_a) a kilogram counted as Kirchhoff's change of the reaction's heat. It puts steam at its surface's temperature, where the chosen method puts it about 100 K above (declared limits). It needs one more tally, and for the pyrolysate it gives the gas 51 J/(kg K) × (T_s − T_a) a kilogram more than the solid gave, from that tally. Left to the coordinator (note 1).
+- **A temperature-dependent endotherm or latent heat in the solid.** Not minimal. The solid's update stays as it is, line for line.
+- **The mixing without the volume.** In an open region the density stage would then remove the displaced gas and its heat, as now (above).
+
+1. **Scope.** With `vapourEnthalpy` 1, every solid-fuel block of `chemistry` (CPU 1659 to 1792; GPU `chemCell` 2143 to 2251): porous contents, a first item that is not a design fire, a liquid pool, a metal, and fuel in a solid cell (CPU only). Unchanged: the gas combustion (1795 to 1822; GPU 2252 to 2276), the burner, the spray, the leaks, deposition and every other stage.
+
+2. **The gas's heat before.** At the start of a block, before its first change to g, read H₀ = ρ V c_p,mix(Y) (T_g − T_a) and the cell's moles n₀ = ρ V (Σ_k Y_k/M_k + Y_N₂/M_N₂), as `gasDensity` sums them (325 to 335). Float64 on the CPU, float32 on the GPU.
+
+3. **What the solid gives up, E_in.** E_in is the sensible heat above T_a that the solid's own update removes from C_s (T_s − T_a) by changing C_s, each change at the T_s of that moment. In the code's order (CPU lines; the GPU's in brackets), E_in gains:
+   - **water** (1685 to 1686 [2157 to 2158]): 4186 × (water before − water after) × (T_s − T_a), T_s after its latent heat is taken;
+   - **a liquid** (1711 to 1712 [2181 to 2182]): c_f × (skin before − skin after) × (T_s − T_a), T_s after its latent heat, with skin = min(fuel, `skinDensity` × area) (810 to 812 [792]); it is 0 while the pool holds more than its skin;
+   - **oxidation** (1754 to 1756 [2212 to 2217]): c_f × (skin before − skin after) × (T_s − T_a), less a metal's ash, (inertC after − inertC before) × (T_s − T_a), T_s before the oxidation's heat is added (1758 [2219]);
+   - **pyrolysis** (1765 [2227]): c_f × (skin before − skin after) × (T_s − T_a), T_s before the endotherm (1766 [2228]);
+   - **fresh fuel** (1776 to 1782 [2235 to 2241]): c_f × fresh × (T_s − T_a), T_s before the mixing; the fresh water enters at T_a and changes nothing;
+   - **burn-out** (1717 to 1718 and 1785 to 1786 [2186 to 2187 and 2243 to 2244]): c_f × (skin before − skin after) × (T_s − T_a) for the last 10⁻⁷ kg or less, which is zeroed; its heat goes to the gas and its mass is dropped, as now.
+
+   The masses are the stored values (float32), so each term is the exact change of the solid's books. These are all the changes of C_s in a block; the explicit heats change T_s, not C_s. So, in exact arithmetic, with 0 and 1 the block's start and end,
+
+   E_in = C_s,0 (T_s,0 − T_a) − C_s,1 (T_s,1 − T_a) + Q_ox − L_p dPy − L_w dw − L_liq dv.
+
+   Check (a) tests this.
+
+4. **The gas's heat after.** After the block's last change to g (after the fresh fuel and burn-out), T_g = T_a + (H₀ + E_in) / (ρ' V c_p,mix(Y')), with ρ' and Y' as `changeGas` left them. This is mixing at constant pressure. The gas's own sensible heat is kept through the change of composition, as the burner keeps it (3582 to 3584), and the mass brings E_in. Because c_p,mix is linear in Y (338 to 346), it is the same as adding the mass at an entry temperature T_in with Σ_k Δm_k c_p,k (T_in − T_a) = E_in. The O₂ that oxidation takes leaves its heat in the gas, carried by the products.
+
+5. **The volume.** If `expansion` is on (`DEFAULTS` 193), the gas cell's expansion gains ln(1 + Δn/n₀), where Δn = Σ_k Δm_k / M_k are the moles the block added (O₂ taken counts negative), with the solver's molar masses (`MOLAR`, 94).
+   - The CPU adds it to `work.expand[g]` (2624); the GPU to its own cell's `fD` (`CF.D`, 216), by `lnOnePlus` (1777).
+   - `expansionEnd` (2633 to 2642 [1663 to 1667]) then adds the T change that point 4 made, ln(T/T₁), divides by dt and holds the shell at 0.
+   - The sum is ln(V'/V), the volume the cell's gas takes at constant pressure (an ideal gas, V ∝ n T). It is FDS's ṁ''' (R_α/R̄)/ρ_g (`wall.f90` 1414) over a step, and the vent leaks already add theirs this way (2888).
+   - In a sealed region the projection takes the region's mean off (3161 to 3178) and the zone keeps the mass (2965), as for heat.
+   - The low-Mach form, in which the flow's divergence carries the volume that heat and mass sources make at the background pressure, is Rehm and Baum's (1978).
+
+6. **The solid is unchanged.** Every line of the solid's update stays: the rates, latent heats, endotherm, oxidation heat, fresh fuel and burn-out. Its surface balance in the stage is d[C_s (T_s − T_a)] = Q_ox − L_p dPy − L_w dw − L_liq dv − E_in, and the gas receives exactly E_in. So nothing is made or destroyed. L_p, L_w and L_liq become the vapour's chemical and latent enthalpy, as now, and are counted (point 8).
+
+7. **Order on the CPU.** A solid cell's gas cell is its neighbour. Blocks run in cell order, each reading H₀ at its start and writing T_g at its end, so a gas cell shared by two solid cells takes both. A porous cell's own gas combustion (1795 to 1822) then reads the new T, as it reads T now.
+
+8. **Tallies, CPU, only with the item on.**
+   - `stats.vapourEnthalpy` (J): Σ E_in.
+   - `stats.vapourMass` (kg): the net mass the solids gave the gas.
+   - `stats.pyrolysisEndotherm` (J): Σ L_p dPy.
+   - `stats.evaporationHeat` (J): Σ L_w dw + Σ L_liq dv.
+
+   The validation suite's ledger records them beside its entries when the item is on, as 16.12's decision 6 records item 12's. They enter no statistic.
+
+9. **Exports for the checks** (no run calls them): `chemistryStage`; `solidCapacity`; and `vapourMix(m, Y, T, Δm, E_in, T_a)`, the pure function that points 4 and 5 use, which returns T' and ln(1 + Δn/n₀).
+
+10. **The GPU.**
+    - `PARAMS` gains `vapourEnthalpy` (u32), set from `P.vapourEnthalpy` where `surfaceRayStart` is set (`flamescapesGpu.js` 417).
+    - In `chemCell`, with it 1: points 2 to 5 in float32 for the porous cell's own gas, with `mixtureCp` (763), `molarInv` (859) and `capOf`'s terms (793 to 795).
+    - No buffer, pass or reduction is added. The GPU keeps no tallies (note 4).
+    - A scene with fuel in a solid cell stays on the CPU, as now.
+
+11. **What stays exactly as now.** The solid's update and every rate; the gas combustion; the validation burner and the design fire's burner; the spray; the leaks; deposition; the transport and the projection. Every scene with no fuel in any cell.
+
+#### How it relates to item 13 and to the burner
+
+One rule covers all three: **the gas keeps its sensible heat above T_a, and a source adds only what a ledger entry supplies.**
+- **The burner** (3582 to 3584): the source is (1 − χ_r) of the heat burnt. The fuel brings no heat of its own.
+- **Item 13's timber** (16.11, point 7): the vapour brings no heat of its own. Its wall keeps its nodes' capacities as the char front passes (16.11, point 11), so the solid gives up no sensible heat with the vapour, and its E_in is 0. **Item 13's rule already agrees.** The 0.66 MJ/kg its vapour would carry stays in the wall, as 16.11 declares.
+- **The contents** (this item): the skin's capacity falls as mass leaves (815 to 817, 1774 to 1783), so E_in is what it gives up.
+
+Item 13's vapour enters through `addGas` as the contents' does (16.11, point 7), so it shares the open region's lost volume. Point 5 applies to its release as it stands. Whether item 13 takes point 5 is left to the coordinator (note 3).
+
+#### The switch
+
+`vapourEnthalpy`: 0 (default), as now; 1, the method.
+- With 0, `chemistry` tests one flag a stage and one a solid-fuel cell, keeps no new array and adds no `stats` key. The GPU tests one uniform per porous fuel cell. Every output is bit-identical to the base (check (e)).
+- With 1 and no fuel in any cell, every output is bit-identical too.
+- `RUN_CACHE_VERSION` (`runCache.js` 54, now 13) rises only with a default (13.25, decision 14), and a cached run's key carries the switch.
+
+#### Cost
+
+- **With the item on.** Per reacting fuel cell and step: two sums of c_p,mix and one of moles over six species, about thirty operations, one division and one log1p. The CPU adds four scalar tallies and no array. The GPU does the same in the chemistry thread, with no buffer and no pass. The chemistry stage already evaluates two Arrhenius rates for each such cell.
+- **With it off.** One test of a flag per solid-fuel cell and step.
+- **The flow.** With the item on, burning contents ask the projection for the vapour's volume. The projection's sweeps are fixed (`projection` 30, `DEFAULTS` 223), so its cost does not change.
+- **The app.** Every app scene with contents is affected on both paths. Check (h) reports the step's cost, Vienna on the web included.
+
+#### Checks (fixed now, before any run)
+
+All but (b), (d)2, (e), (g) and (h) run in a new tool, `tools/vapour-enthalpy-check.mjs`. It builds each scene as a grid of cells by hand, as `flamescapes.wall.test.mjs` builds its mask, and calls the chemistry stage alone (`chemistryStage`), adding 1 to `sim.steps` after each call. No other stage runs: no transport, density, zones, conduction, radiation or walls. Cells of 0.20 and 0.34 m. No measured datum enters any check.
+
+(a) **A sealed, adiabatic box conserves its enthalpy.**
+- **Why enthalpy.** With the stage alone, no gas moves (sealed) and nothing exchanges heat (adiabatic). Every change in the stage is at constant pressure, the solver's convention for its heat sources (`pressureZones` comment, 2910 to 2911). The invariant of a closed, adiabatic system at constant pressure is its enthalpy (the first law).
+- **The total.** E = Σ_open cells ρ V c_p,mix (T − T_a) + Σ_fuel cells C_s (T_s − T_a) + `stats.pyrolysisEndotherm` + `stats.evaporationHeat` − `stats.released`, in float64 from the stored fields, C_s from `solidCapacity`.
+- **The scenes.** Each at dt 0.1 s for 2000 calls and at dt 0.05 s for 4000.
+  1. Inert gas (N₂: every Y 0). One porous cell of class A contents (`fireClasses.js` 79) with its water as `createSolver` sets it (440), its fuel at 0.5 and at 4 times `skinDensity` × area (so the skin is not full, then full), T_s 650 K, the gas at 400 K and at 900 K.
+  2. Air, with `gasA` 0 so that no gas burns (the rate at 1809 is 0, so dF is 0 and 1812 does nothing): the same cells, with oxidation, pyrolysis and evaporation together.
+  3. A heptane pool, class B's first item (`fireClasses.js` 105), T_s 400 K, in N₂ at 400 K, its fuel above and below its skin.
+  4. A magnesium first item, class D (ash 1.658 kg/kg, 1023 J/(kg K); `fireClasses.js` 169 to 170), in air with `gasA` 0, T_s 500 K.
+  5. CPU only: a solid cell of stone holding class A fuel, its one open neighbour above it (the path at 1663 to 1676), in N₂ and in air with `gasA` 0. The check sets its fuel, area and water by hand, since no scene feeds this path (16.11).
+- **Pass.** At every call, |E_after − E_before| ≤ R, with R = 10 × 2⁻²⁴ × Σ (C_s T_s + ρ V c_p,mix T) over the cells the call changed, from their values before it.
+- **Reason for R.** Point 4 computes T_g from the stored ρ' and Y', so the gas's books carry one rounding, the store of T_g. The solid's books carry at most four stores of T_s and the water stored with fresh fuel. Each store moves E by at most 2⁻²⁴ times the absolute heat stored, C_s T_s or ρ V c_p,mix T. 10 covers them with a margin of 2. Float64 sums err by about 10⁻¹⁵.
+- **Its size.** In scene 1 on 0.20 m cells (fuel 0.04 kg, water 0.004 kg, C_s 96.7 J/K, T_s 650 K, N₂ at 900 K), R is 0.039 J a call. The first call takes the water (E_in 4411 J). Then each call's E_in is about 5.3 J and its endotherm 1.9 J. With E_in left out (the burner's rule) a call would be 5.3 J out; with the present rule, 4.0 J. (Hand evaluations of the closed forms.)
+- **Reported beside, with the item off:** each call's imbalance and their sum.
+
+Also reported, not judged: the same box stepped whole with pressure zones on, its internal energy against its start, on and off. A zone's adiabatic compression conserves internal energy only to first order in its pressure step (2908 to 2921), which is outside this item.
+
+(b) **Energy closure in the solver's ledger.** A new case `contents` in `tools/calibration/heat-closure.mjs`.
+- **The scene.** The tool's burner room (`burner`, 5 × 4 × 2.7 m with a door), its burner's cells porous and holding class A contents of 2 kg a cell, the burner's 150 kW ramp as in its burner case, walls adiabatic and radiation off (`ADIABATIC`), the item on; 60 s on 0.20, 0.27 and 0.34 m.
+- **The closure.** [H_gas(t) − H_gas(0) + Σ_porous C_s (T_s − T_a) + `stats.shellHeat` + `stats.pyrolysisEndotherm` + `stats.evaporationHeat`] / [`stats.released` + `stats.pilotHeat`], with H_gas the tool's inventory (mixture c_p, open cells off the shell). The contents start at T_a.
+- **Pass.** Within 0.9 to 1.0 at 30 s and at 60 s on each cell: the band the tool sets for its burner cases (`heat-closure.mjs` 226 to 247).
+- **Reported beside:** the burner case on the same cell; the same case with the item off, read without the two sinks, which the item off does not tally; and the soot budget (released, in the gas, deposited, gone) on and off.
+
+(c) **Constant-pressure mixing against a closed form.**
+1. **The pure function.** `vapourMix` against the reference T' = T_a + (H₀ + E_in) / (m' c_p,mix(Y')), the mixing of two ideal-gas streams with constant specific heats at constant pressure, and ln(1 + Δn/n₀), each computed by the check in float64 from the closed forms. Pass within 10⁻¹² relative. The cases, on a 0.20 m cell at ambient pressure, the gas's mass by the gas law (rounded here for print):
+
+   | Case | Gas before | Added | E_in (J) | T' (K) | T', E_in 0 (K) | ln(1 + Δn/n₀) |
+   |---|---|---|---|---|---|---|
+   | i | N₂, 900 K, 3.0331 g | 10 mg of pyrolysate, from T_s 700 K | 8.1370 | 898.643 | 896.080 | 0.0035325 |
+   | ii | N₂, 400 K, 6.8245 g | the same | 8.1370 | 400.835 | 399.692 | 0.0015715 |
+   | iii | air, 400 K, 7.0283 g | 10 mg of steam, from water at 373.15 K | 3.3488 | 400.190 | 399.721 | 0.0022768 |
+   | iv | air, 800 K, 3.5142 g | 1 mg of class A oxidised, at T_s 700 K | 0.81370 | 800.0069 | 799.7782 | 0.00031361 |
+
+   E_in is c_f (T_s − T_a) a kilogram of fuel and 4186 (T_s − T_a) of water. The present rule leaves T' at 900, 400, 400 and 800 K and asks no volume. As a cross-check, case i in absolute enthalpies, with the vapour at T_in = T_a + E_in / (Δm 2051 J/(kg K)) = 689.88 K, gives the same T'.
+2. **Through the stage.** Scene (a)1 with the skin full and no water, N₂ at 400 and at 900 K, one call, the check having zeroed `work.expand`.
+   - Then fresh fuel replaces what pyrolysed and the skin's capacity does not change, so E_in = c_f dPy (T_s,c − T_a), with dPy = `stats.vapourMass` and T_s,c = fround(T_s,0 − dPy L_p / C_s,0).
+   - Pass: T_g within one float32 step of T_a + (H₀ + E_in) / (ρ' V c_p,mix(Y')), from the stored state before and after.
+   - Pass: the expansion's increment within 10⁻¹² relative of ln(1 + dPy (0.9/0.030 + 0.1/0.012) / n₀).
+   - Reason: one float32 store of T_g; the rest is float64.
+
+(d) **CPU against GPU.**
+1. **One stage.** Scenes (a)1 to (a)4 on 0.20 m cells (the GPU refuses (a)5). From one state, one chemistry pass on each path, item on and item off, through a hook the build adds (as 13.25 (g) did for `radEmit`).
+   - Per cell, the item's change ΔT = T(on) − T(off) on each path agrees within max(10⁻³ |ΔT_CPU|, 8 float32 steps of T).
+   - The expansion's increment agrees within 10⁻³ relative.
+   - Reason: the GPU evaluates the same closed forms in float32 from the same inputs. Its H₀, E_in and moles differ from float64 by about 10⁻⁶ relative, and its float32 Arrhenius rates by about 10⁻⁵ or less. 10⁻³ keeps a margin of 100. The 8 steps cover a ΔT near 0, where the two terms of the mix nearly cancel.
+2. **Whole steps.** `tools/flamescapes-gpu-check.mjs` phases `agreement` (200 steps of its room, contents on its floor) and `onestep`, with the item on. At every checkpoint the GPU's maximum and 99th percentile of |ΔT| from the CPU are at most twice the larger of: the same with the item off; the CPU's one-ulp twin's with the item on. Reason: the item is deterministic arithmetic of the kind the port already matches, so it should not make the paths part faster than round-off does. Twice is the margin.
+3. **Reported, not judged:** phase `design` (the app's design fire through `runScene` on both paths) with the item on.
+
+(e) **Off is off.** With `vapourEnthalpy` 0:
+- `tools/flamescapes-fingerprint.mjs` (300 steps, both cases) gives the base's fingerprints;
+- the unit suite passes with the same count;
+- `tools/flamescapes-gpu-check.mjs`'s phases give the base's state comparisons bit for bit, timings aside.
+
+With `vapourEnthalpy` 1 and no fuel in any cell (heat-closure's burner case, and one Steckler test of the suite for 30 s), every field and every `stats` entry the base has are bit-identical to the base, on each path that runs the scene. With 1 and fuel, the fingerprints differ, which is reported.
+
+(f) **The item changes only T and the expansion.** In scenes (a)1 to (a)5, from one state, one call with the item on and one with it off leave every Y, ρ, T_s, fuel mass, water, inertC, kind and every `stats` entry of the base bit-identical. T differs only in the cells that took mass from a solid, and the expansion array only there. In these scenes no gas burns, so no rate reads the changed T.
+
+(g) **The unit suite passes unbent** with the default set to 1 for the run (a one-line change, not committed). A test that fails is not edited, and its failure is reported. Only a test whose reference is the present rule itself (the vapour at the cell's temperature, no volume) may be rewritten, disclosed as written after a failure (13.25, decision 13).
+
+(h) **Speed, reported, not judged.** The chemistry stage's ms and a step's ms, on and off, from the fingerprint tool's profile. `tools/backend-bench.mjs` on its room, Duplex, Office, Clinic and Vienna, CPU and GPU, on and off. Vienna on the GPU in the browser with the item on: whether it reaches its horizon, and its ms a step.
+
+A failure of (a) means E_in is not what the solid gives up, or the gas does not keep H₀ + E_in. A failure of (c) means the mixing or the volume departs from its formula. A failure of (b) means the volume or the mixing does not close in the whole solver. A failure of (d) means the port departs from the CPU. A failure of (e) or (f) means the item acts where it should not.
+
+#### Default
+
+Off. Passing (a) to (g) makes the switch available to the solver's options and to the harness.
+- No validation scene holds fuel in a cell (`validation-suite.mjs` 289), so no validation verdict can move, and there is no rerun to report beside 13.B. Check (e) shows it bit for bit.
+- The item changes app runs and any study run with contents (16.9, feature (b)). The app's default changes only as 13.25's decision 14 sets: with the user's agreement, given with the step's cost (CPU, GPU, and Vienna in the browser) and the four tallies of an app scene before them. `RUN_CACHE_VERSION` rises then.
+
+#### What ends this line
+
+If any check of (a) to (g) fails in any case, the attempt fails, and it is reported with its numbers and commit (13.12, rule 3). No tolerance moves and nothing is fitted. The method has no free constant: every number is the solver's own (c_f, 4186, `CP`, `MOLAR`, L_p, L_w).
+
+Checks (a), (c), (e) and (f) have references that the method meets exactly or within float32 storage. So a failure there is a fault of the code against the method, and 13.25's decision 13 applies: corrected code, run again in full, is the same attempt, reported with both commits. A change to the method ends the attempt.
+
+If the line ends, the contents keep the present rule. Finding 2 stays a declared limit of every app run and of any study run with contents, at the size 16.15 gives it. No second attempt is drafted. It would need the user's word and a new method written here first.
+
+#### Declared limits
+
+- **The entry temperature.** The vapour carries the solid's specific heat, so it enters the gas as if at T_a + (c_s / c_p,g)(T_s − T_a). For the pyrolysate that is 0.975 of the rise (2000 against 0.9 × 2200 + 0.1 × 710 = 2051 J/(kg K), `CP`, 97). For class A's oxidation products, with the gas and the solid at one temperature, about 1.16 (O₂ at 918 J/(kg K) kept in the gas, the products at 2825 J/K a kilogram of fuel, from the stoichiometry at 352 to 366). For steam, 2.25 (4186 against 1864): steam from water at 373.15 K enters as if at 472.8 K. The energy is exact; the split between sensible heat and the reaction's heat is the solver's.
+- **Water's latent heat is the one at 100 °C** (40.7 kJ/mol, 2.2586 MJ/kg, `DEFAULTS` 263). Referred to T_a, steam's latent heat is (4186 − 1864) × 80 K = 186 kJ/kg more. Under this item those 186 kJ/kg reach the gas as the steam's sensible heat. FDS's arrangement (note 1) would count them in the latent heat.
+- **The endotherm and the latent heats are constants** (0.25 MJ/kg, `DEFAULTS` 259; 2.2586 MJ/kg; heptane's 0.317 MJ/kg and the oil's 0.25 MJ/kg, `fireClasses.js` 105 and 202). Their energy leaves the thermal books, as now: the vapour burns at its fuel's heat of combustion (1814), which does not return L_p. Counted, not changed.
+- **The skin model is unchanged.** One T_s for the surface layer; fresh fuel at T_a.
+- **Soot is a gas in the expansion.** The equation of state counts soot at 0.012 kg/mol (`MOLAR`, 94; 325 to 335), so the item asks volume for its moles as the gas law holds them. Real soot takes none. Soot is 0.1 of the pyrolysate's mass (262) and 22 % of its moles (8.33 of 38.3 mol/kg).
+- **Other mass sources make no expansion, as now:** the burner's fuel (3583) and the gas combustion's change of moles (1813). They are outside this item.
+- **The reverse direction.** Soot deposition takes soot out of the gas at T, with its heat, to no surface (2566 to 2571). Outside this item.
+- **Burn-out.** A porous cell that turns gas (1787 to 1790) with water left keeps that water out of both books, as now. Fuel of 10⁻⁷ kg or less, zeroed, gives its heat to the gas without its mass.
+- **Metals.** The O₂ that oxidation takes leaves its heat in the gas; the ash appears in the solid at T_s (1756). E_in can then be negative. Exact, but the split is the model's.
+- **Sealed regions.** A zone's adiabatic compression conserves internal energy to first order in its pressure step (2908 to 2921), unchanged.
+- **Embers** (off by default, `DEFAULTS` 290) lose mass (701) that no gas cell receives. Outside this item.
+- **The GPU keeps no tallies.** Its closure rests on parity with the CPU (check (d)).
+- **Float32 storage.** Its rounding is bounded in (a), not corrected.
+
+#### Not verified
+
+- The size of the change in any run, and finding 2's own size (16.15, not read).
+- How much the vapour's volume changes the flow near burning contents.
+- Whether check (b)'s band separates the item from the present rule. Check (a) is the sharp test.
+- FDS's Technical Reference Guide was not read. FDS's rule is read from its source, as cited.
+- Rehm and Baum (1978): metadata only.
+
+#### Sources (read, or run for this draft)
+
+- This repository at a2eefe4:
+  - `flamescapes.js` 78 to 101, 123 to 301 (parts of `DEFAULTS`), 304 to 366, 376 to 513, 796 to 817, 1316 to 1469, 1636 to 1889, 1914 to 1989, 2001 to 2053, 2544 to 2573, 2608 to 2660, 2670 to 2745, 2852 to 3002, 3058 to 3178, 3540 to 3660 and 3663 to 3717;
+  - `flamescapesGpu/kernels.js` 118 to 135, 200 to 240, 760 to 885, 920 to 970, 1618 to 1667, 1775 to 1782, 2040 to 2320 and 2546 to 2563;
+  - `flamescapesGpu.js` 410 to 420, 640 to 749 and 1084 to 1094;
+  - `flamescapesRun.js` (by search: 116 to 231, 246);
+  - `fireClasses.js` 40 to 105, and by search its heat capacities, ash and liquids;
+  - `runCache.js` 54 (by search);
+  - `tools/calibration/validation-suite.mjs` 430 to 474, and by search 157, 170, 289 and 304;
+  - `tools/calibration/heat-closure.mjs` 1 to 225;
+  - `tools/flamescapes-gpu-check.mjs` 1 to 60 and 180 to 445;
+  - `formal/fireegress/FireEgress/Suppression.lean`, by search (`evaporate_energy`).
+- FDS source at commit ff928db (`github.com/firemodels/fds`, ff928dbf68a2623ced3a007be75391c6dc6c9f90): `Source/wall.f90` 1380 to 1461, 1469 to 1545, 3164 to 3172 and 3530 to 3595; `Source/read.f90` 7225 to 7240, 7464 to 7469, 7625 to 7660 and 7790 to 7830.
+- Rehm, R. G., and Baum, H. R. (1978). The equations of motion for thermally driven, buoyant flows. Journal of Research of the National Bureau of Standards 83(3), 297. doi:10.6028/jres.083.019. Checked on Crossref; metadata only.
+- Run for this draft: the closed forms of check (c)'s table and of check (a)'s bound and transfers, by hand in a script that imports nothing from the solver. No solver, no fire simulation, no result file.
+
+### 16.17 The coordinator's decisions on 16.16, and a correction to 16.15 (2026-11-15, before any code of item 15)
+
+**A correction to 16.15's finding 2.** The drafter of 16.16 read the code and found the defect is not one-signed. The coordinator checked it.
+- As 16.15 measured, the gas gains Σ Δm c_p (T_g − T_a) from nowhere.
+- At the same time, the solid gives up the departing mass's heat. Fresh fuel at ambient replaces what reacted, and the layer's temperature is mixed down with it (`flamescapes.js` 1774 to 1783).
+- So the energy created is the difference of the two. 16.15 measured only the gas's side, and the net is not measured.
+- Where the solid is above ambient, 16.15's figures are an upper bound on any net gain, so 17.8's rule remains conservative for a gain. A net loss is possible, and 17.8 does not cover it. That is stated here.
+
+**Item 15.** Each decision takes the draft's choice or the stricter reading.
+1. **The draft's method.** The gas cell keeps its own heat above ambient, and receives exactly the heat above ambient that the solid's own update gives up with the mass. The solid's update stays line for line. It covers pyrolysis, steam and oxidation products, on the CPU and the GPU. FDS's variant (vapour at exactly the surface temperature, with one more tally) is not taken, because the draft's closes by construction.
+2. **The volume term is split out.** The moles the vapour adds, as ln(1 + Δn/n₀) in the expansion, are a separate effect: the displaced gas is pushed out, not deleted. They join the two other gaps the drafter found (the burner's fuel, and the mole changes of gas-phase combustion) in **item 16**. Item 16 is drafted blind, so each effect is read alone (13.12, rule 5). Item 15 is enthalpy only.
+3. **Item 13's vapour** already agrees with item 15's enthalpy rule: its wall keeps its heat, so its vapour brings none. Its volume term goes with item 16.
+4. **No GPU tallies.** The CPU's tallies serve, and the GPU is judged by parity.
+5. **The study.** As 17.8 fixes, every furniture-on run runs again with item 15 on if it passes its checks.
+6. **Tolerances stand as drafted.** Check (b)'s existing band of 0.9 to 1.0 is reported, not judged. The draft says it may not separate the item from the present code, and it is not tightened after a run.
+7. **Order.** Item 15 is built now, on its own branch from this section's commit. It does not wait for item 12.
+
+
+### 16.19 Item 16: gas a source adds pushes out the gas it displaces (2026-11-15, before any code or run of it)
+
+Drafted blind to every validation result and to finding 2's size, as 13.12 sets and as 16.17's decision 2 asks. Nothing below changes after a run of it; anything added later is dated, with its commit. Line numbers are those of `next/calibration-16` at 27d52fe, whose `src/core` equals main's be32e34 (`git diff be32e34 27d52fe -- topologicpy-web-frontend/src` is empty). The figures called "the reference" below are closed forms evaluated by hand for this draft, in float64, from the solver's own constants, in scripts that import nothing from the solver. They are not the solver's output, and none is a fire result.
+
+**What the drafter read that reports results, declared as 13.26's coordinator note declares it.**
+- The plan's headings.
+- 12.4 and 12.6. 12.6's addendum reports how many Steckler runs the grid does not represent.
+- 13.12.
+- 13.25 and 13.26 with the coordinator's decisions: model figures, and the direction item 11 leans.
+- Section 16 from its head to 16.12. 16.1 states the hot and cold readings of 13.B and the chairs. 16.9 states Phase 0's findings. 16.12 states findings 1 and 2, with no size.
+- 16.16 and 16.17. 16.17 states that finding 2 is not one-signed, with no figure.
+- The coordinator's brief, which names the four gaps of 16.17 and the lines to confirm.
+- The one-line titles of the branch's last eight commits. One (a2eefe4) names "finding 2's size" and gives no figure.
+- A session note that states what 16.1 states of items 10 and 11: no calibration gain.
+- Comments in the solver and in `tools/calibration/heat-closure.mjs` that quote earlier results of the transport, the walls, the zones and the sprinklers. For example, a sealed box drew in 31 % more gas before pressure zones (`DEFAULTS` 194 to 198). None concerns a source's volume.
+- The names of the files in the coordinator's working folder, seen in a listing. None was opened.
+- Not opened: 16.14, 16.15, 13.15, section 17 beyond its headings, any file in `benchmark/results/`, and every result file of the calibration runs and of the study.
+
+The item came from reading the code. 16.16 found the gap (its paragraph "The volume"), and 16.17's decision 2 moved it here. No result prompted it. Its checks are closed forms only: the ideal gas law, a rigid vessel's first law, the divergence theorem, conservation, parity and bit-identity. No measured datum enters any of them.
+
+#### What the solver does now
+
+Every source that adds gas to a cell, or takes it away, calls `changeGas` (`flamescapes.js` 2007 to 2025), directly or through `addGas` (2030 to 2035) and `addProducts` (2043 to 2053). It adds each species' mass, renormalises Y and sets ρ = total / V. T does not change. In a sealed region it adds the net mass to the zone's source (2024). The callers:
+- **The burner.** `burnInCell` (3583), called by `burnerStep` in the `pilot` stage, before the advection. It adds the products of the fuel it burns, the fuel's own mass with them, less the O₂. Its T keeps the cell's sensible heat above ambient (3584). The validation burner and the app's design fire both run here.
+- **The contents, and a first item that is not a design fire** (`chemistry`). Water (1687), a liquid's vapour (1713), oxidation products (1759), and pyrolysate as fuel vapour and soot (1767, 1768).
+- **Gas-phase combustion** (1813). Vapour and O₂ leave, products enter. The mass is unchanged (`addProducts` with `vapour`), and the moles change. Its heat goes into T at constant pressure (1815).
+- **The spray** (1863). Steam, after T is lowered by the heat that evaporated it (1862).
+- **Soot deposition** (2569). Soot leaves.
+- **Item 13's timber vapour,** when it is built, through `addGas` (16.11, point 7).
+
+The GPU has the same functions (`flamescapesGpu/kernels.js`: `changeGas` 831 to 850, `addGas` 869 to 874, `addProducts` 876 to 885) and the same callers: the design fire's `burner` (956), `chemCell` (2159, 2183, 2220, 2229, 2230, 2268), `spray` (2071) and `deposition` (2533). A sealed cell's net mass goes to its zone's source (849).
+
+**The density is reset by the gas law, and the expansion reads only T.** Confirmed at these lines:
+- After the heat sources, `updateDensity` sets every open cell's ρ to the gas law's at its T and Y, at ambient pressure (stage `density2`, 3688; 2653 to 2657). `pressureZones` then re-solves the zones.
+- The transport starts from the gas law's ρ at each cell's T, Y and zone pressure, not from the stored ρ (1350). It ends with T from the transported ρ (1467).
+- The expansion asks the flow for ln(T/T₀) of the heat sources before the advection (2626) and ln(T/T₁) of those after it (2641). The vent leaks add their own volume (2645, from 2888). Nothing else enters it.
+- The GPU does the same: `rhoStart` (kernels.js 1628 to 1639), `density` (1620 to 1622), `transportEnd` (1649 to 1652), `densityBoundaries` (2552 to 2563), `expandBefore` and `expandEnd` (1660 to 1667).
+
+So in an open region a source's moles are not asked of the flow. The cell holds n + Δn moles at T until the next reset. The reset keeps n' = pV/(RT) and deletes the rest: a share Δn/(n + Δn) of every species in the cell, the source's own included, with its sensible heat. What the gas would have pushed out of the cell at constant pressure is deleted instead. A negative source is the mirror: soot that deposits leaves room, and the reset fills it from nowhere.
+
+**A sealed region keeps the mass and counts the moles.** `changeGas` adds the net mass to the zone's source (2024). `pressureZones` adds it to the zone's mass (2965). It sums G, the mass the zone's cells would hold at ambient pressure at their present T and Y (2951 to 2961), and finds the pressure at which they hold the zone's mass (2979 to 2984). G uses each cell's molar mass, so a change of moles at a fixed mass, as in gas-phase combustion, moves the pressure too. The projection takes each sealed region's mean expansion off (3161 to 3178). So nothing is lost in a sealed region now.
+
+**The size of each source, from the solver's constants (the reference).** The volume is the moles times RT/p, 0.049234 m³/mol at 600 K (R, 78; p, 80).
+
+| Source | Moles a kilogram | Volume at 600 K, m³/kg | From |
+|---|---|---|---|
+| Pyrolysate, 0.9 vapour and 0.1 soot | +38.33 | +1.887 | `pyrolysisFuel` (262), `MOLAR` (94) |
+| Steam | +55.56 | +2.735 | `MOLAR` |
+| Class A oxidised at a surface: its products less its O₂ | +38.22 | +1.882 | `stoichiometry` (352 to 366), `fireClasses.js` 79 |
+| Class A vapour burnt in the gas | +4.891 | +0.2408 | the same |
+| Class B vapour burnt in the gas | +14.85 | +0.7312 | `fireClasses.js` 105 |
+| The solver's METHANE, burnt by the burner | +59.52 | +2.931 | `METHANE` (3336) |
+| Soot deposited | −83.33 | −4.103 | `MOLAR` |
+
+- **Beside the burner's heat.** The burner's moles ask (Δn/Q) M̄ c_p T/(1 − χ_r) of the volume its heat asks. Here Δn/Q is 1.190 mol/MJ for METHANE, and M̄ = 0.028836 kg/mol and c_p = 1011.7 J/(kg K) are the solver's air (Y_O₂ 0.232, 100; `CP`, 97). That is 3.47 × 10⁻⁵ T/(1 − χ_r), T in K: 1.0 % at 293 K and 3.5 % at 1000 K with χ_r 0, and 5.0 % at 1000 K with χ_r 0.3.
+- **Beside the spray's cooling.** A kilogram evaporated takes e = 4186 × 80 + 2.2586 × 10⁶ = 2.593 MJ from the gas (`spray` 1847; `latentHeat`, 263), which contracts the solver's air by e R/(p M̄ c_p) = 7.29 m³. The steam's own moles take 1.82 m³ at 400 K, about a quarter of it.
+
+#### What FDS does with a source's moles
+
+Read for this draft in FDS's source at commit ff928db, as 16.10 cites it:
+- **The divergence carries every source's moles.** `DIVERGENCE_PART_1` adds `D_SOURCE` to each cell's divergence (`divg.f90` 671).
+- **A gas-phase reaction.** Each tracked species' change ΔZ_n adds (R_n/R̄ − h_s,n/(c_p T)) ΔZ_n/dt (`fire.f90` 501). The first part, summed over the species, is the change of the gas's moles per mole, Σ_n (W̄/W_n) ΔZ_n, over the step. The second is the sensible enthalpy of the change at constant T, which the solver carries in T.
+- **A thin obstruction's gas, put into the adjacent cell.** ṁ'''_α (R_α/R̄)/ρ_g for each species (`wall.f90` 1411, 1414), with R_α/R̄ = W̄/W_α. The enthalpy term beside it (1422) is item 15's matter.
+- **A solid wall's gas** enters through the face with a normal velocity ṁ''/ρ_f (1402, 1428, 1447 to 1448). Its volume enters as a flow through the boundary.
+- **A particle's evaporation.** ṁ_α (R_α/R̄)/m_g (`wall.f90` 1521).
+- **Deposition.** −(R_α/R̄) Y_dep/(ρ_g dt) (`wall.f90` 1732). FDS takes the deposited species' moles out of the divergence.
+- **Condensation on a wall,** in the same form (`fire.f90` 2215).
+- **Pressure zones.** A zone's pressure rises by the zone's integral of the divergence, `D_SOURCE` included, less the flow across its boundary (`divg.f90` 739, 1524). Each cell's divergence then loses its share of that rise (1545).
+
+So FDS asks volume for every source's moles. In an open region the gas is pushed out; in a zone the pressure rises. Deposition is a sink. The low-Mach form, in which the divergence carries the volume that heat and mass sources make at the background pressure, is Rehm and Baum's (1978).
+
+#### The method
+
+Chosen: **every change of a gas cell's moles by a source asks its volume of the flow, through the expansion the solver already has.** It is FDS's mass-source term over a step, in the form the solver uses for heat.
+
+Considered and set aside:
+- **A source per stage** (the burner, the chemistry, the spray, deposition, each with its own code). Every source already passes through `changeGas`, on both paths. One hook there covers them all, item 13's vapour included, and a new source cannot miss it.
+- **Keeping the mass in the cell** (no reset of ρ for a source). The transport starts from the gas law's ρ (1350), and the whole scheme of proposal F rests on it. Changing that is not minimal.
+- **The linear form, Δn/n a step.** It balances the reset's deletion exactly, but it does not add to the heat's ln(T₁/T₀), which the expansion uses now. The logarithm is chosen so that the moles and the heat sum to the logarithm of the volume ratio. Its deficit is declared below.
+- **Only the four gaps 16.17 names.** The spray's steam and deposition's soot are the same defect at the same function. Leaving them out would need a flag at two call sites. FDS counts both (`wall.f90` 1521, 1732).
+
+1. **Scope.** With `sourceExpansion` 1 and `expansion` 1 (`DEFAULTS` 193), every call of `changeGas` on either path: the burner (the validation burner and the design fire), the contents and first items, gas-phase combustion, the spray, deposition, and item 13's vapour when it is built. Unchanged: the transport, diffusion, ducts, the vent and zone leaks, the zones' books, the projection's code, every rate and every heat.
+
+2. **The moles a change adds.** Inside `changeGas`, before its writes, it has m_q = Y_q ρ V for each species and the nitrogen m_N₂ = ρ V − Σ m_q, as now (2009 to 2016). The change of species q is δ'_q = δ_q, or −m_q where m_q + δ_q < 0: the clamp it applies now (2015). Then
+
+   n = Σ_q m_q/M_q + max(0, m_N₂)/M_N₂,  Δn = Σ_q δ'_q/M_q,
+
+   with the solver's molar masses (`MOLAR`, 94; `MOLAR_N2`, 95). Nitrogen does not change. Δn is summed from the changes, not taken as a difference of totals, so it keeps its precision when Δn ≪ n.
+
+3. **The volume.** At constant pressure and temperature the cell's gas takes the volume ratio (n + Δn)/n (an ideal gas, V ∝ nT). If Δn ≠ 0, ln(1 + Δn/n) is added to the cell's accumulator A. Successive changes in a step add: their logarithms sum to that of the product of their ratios. This is FDS's Σ_α ṁ'''_α (R_α/R̄)/ρ over a step (`wall.f90` 1414; `fire.f90` 501), in the form the solver uses for heat (2626, 2641) and for the vent leaks' inflow (2888).
+
+4. **The expansion.** In `expansionEnd` (2633 to 2646), each open cell outside the domain's shell whose A is not 0 takes D = (D + ln(T/T₁) + A)/dt in place of line 2641. A cell whose A is 0 takes line 2641 unchanged. The shell's cells are held at 0, as now (2640). Then A is cleared. So every change counts once, in the step whose `expansionEnd` follows it; the burner's, made before the advection, in its own step. The sum is ln(V'/V) of the cell's gas over the step's sources, the moles and the heat together. The advection's own changes stay out, as now.
+
+5. **The projection, as now.** It asks the flow for D, less each sealed region's mean (3161 to 3178). In an open region the moles' volume leaves through the region's openings in the next step's transport, as heat's does. The transport carries the displaced gas, with its heat and its species, into the cells beyond. Its advective form gives each cell back its own density times its faces' divergence (the transport's rule, 1315 to 1331). So the mass the reset takes from a source cell is, to first order in Δn/n, the mass the flow carries out of it. Check (d) tests this.
+
+6. **Sealed regions: nothing new.** See "What the zones need".
+
+7. **Tallies, CPU, only with the item on.**
+   - `stats.sourceMoles` (mol): Σ Δn over every change.
+   - `stats.sourceVolume` (m³): Σ, over steps and over the open cells outside sealed regions and the shell, of V A. That is the volume the flow is asked to carry out of open regions.
+
+   The validation suite's ledger records both beside its entries when the item is on, as 16.12's decision 6 records item 12's. They enter no statistic.
+
+8. **On the CPU.**
+   - `DEFAULTS`: `sourceExpansion` 0.
+   - `createSolver`: `sourceExpand`, a Float64Array of N, made only with `sourceExpansion` 1 and `expansion` 1, and null otherwise.
+   - `changeGas`: points 2 and 3 when `sim.sourceExpand` is not null.
+   - `expansionEnd`: point 4 and the tallies when it is not null.
+   - Exports for the checks, which no run calls: `moleChange(mass, Y, offset, delta)`, the pure function of point 2, returning n and Δn; the expansion's four stages; and `chemistryStage`, if item 15 has not exported it.
+
+9. **On the GPU.**
+   - `PARAMS` gains `sourceExpansion` (u32): 1 only with the item and the expansion on. It is set where `surfaceRayStart` is set (`flamescapesGpu.js` 417).
+   - With it 1, the step clears the D field (`CF.D`, kernels.js 216) at its start, before the `burner` pass (`flamescapesGpu.js` 640 to 643).
+   - `changeGas` (kernels.js 831 to 850): with it 1, points 2 and 3 in float32, the logarithm by `lnOnePlus` (1777), added to its own cell's `fD`.
+   - `expandBefore` (1660 to 1662): with it 1, an open cell's `fD` gains ln(T/T₀) instead of taking it. `expandEnd` (1663 to 1667) already adds to `fD` and divides by dt, so it is unchanged.
+   - No atomic is needed. Each call writes the cell its thread owns. The `burner` runs in one thread (975 to 976). `chemistry` runs `chemCell` on its own cell (2281 to 2285), and the GPU runs porous cells only (`supported`, 1089 to 1094). The `spray` runs one thread a column, and no two columns share a cell (2048, 2055). `deposition` runs one thread a cell (2514).
+   - No buffer, pass or reduction is added. The GPU keeps no tallies (16.17, decision 4).
+   - The validation burner stays on the CPU (`supported`, 1090).
+
+10. **What stays exactly as now.** Every species' mass and every T the sources write. The zones' books. The leaks. The transport's and the projection's code. Every scene with the item off.
+
+#### What the zones need
+
+Nothing new, for three reasons.
+- `changeGas` already adds each change's net mass to its zone's source (2024; GPU 849). `pressureZones` adds it to the zone's mass (2965).
+- The zone's pressure is the one at which its cells hold that mass at their present T and Y (2951 to 2984). The gas law there uses each cell's molar mass. So a mass source raises the pressure by its moles, and a change of moles at a fixed mass moves it too. FDS's zones do the same with the same terms (`divg.f90` 671, 739, 1524).
+- The projection takes each sealed region's mean off D (3161 to 3178; GPU `sealedMean`, 1676). So the item's volume in a zone moves gas only within the zone, from the source cells to the rest. The zone's pressure stays the zone's.
+
+Two rules follow, and the build keeps them.
+- The item adds nothing to `Z.source`, `Z.mass` or G. The mass and the moles are there already, and a second entry would count the source twice.
+- A new mass source goes through `changeGas`, or adds to both `Z.source` and A, so that the zones and the flow see the same changes. Item 13's vapour does (16.11, point 7).
+
+With `pressureZones` 0, a sealed region holds its cells at ambient pressure and keeps no mass of its own. Its sources' moles vanish then, as now. The item cannot change that, because the region's mean is taken off. Check (a) shows both.
+
+#### How it combines with item 15, and with items 12 and 13
+
+Item 15 (16.16, read with 16.17's decision 2) sets a receiving cell's T by enthalpy. This item asks the flow for the volume of the moles. They touch different things.
+- **Item 16 alone.** Every source's moles ask their volume. T follows the present rule: a solid's vapour enters at the gas cell's T (finding 2), and the burner's products at ambient (3584). The flow carries out the volume of whatever state the source leaves.
+- **Item 15 alone.** The cell's T is its enthalpy's. In an open region the moles still vanish at the reset, with the heat they hold.
+- **Together.** A solid-fuel block asks ln(n'T'/(nT)): item 15's T' and item 16's n'. That is what 16.16's point 5 drafted before 16.17 split it out.
+  - Item 16 reads only the masses `changeGas` is given and writes only A. Item 15 writes only T. Within a stage neither changes the other's quantity, and their effects add.
+  - Where a rate reads item 15's T later in the same stage (a porous cell's own gas combustion, 16.16 point 7), the mass burnt differs, and item 16 asks the volume of that mass.
+  - Check (i) shows the separation.
+- **Their reruns.** No validation scene holds fuel in a cell (16.16, "Default"). So item 15 is inert there, and item 16's validation rerun is the same with item 15 on or off. App and study runs with contents change under each. Each is read alone first (13.12, rule 5), then together.
+- **Item 13.** Its timber vapour enters through `addGas` (16.11, point 7). This item covers it when it is built, with nothing added (16.17, decision 3).
+- **Item 12.** It moves where the burner's radiant part goes, not what the burner burns (16.10, point 10; its check (h)2). So from one state, the burner's products, and this item's term for them, are the same with item 12 on or off.
+
+#### The burner, and the validation runs
+
+- **This item touches the validation burner.** The burner's products are a mass source with a change of moles (`burnInCell`, 3583): 59.52 mol a kilogram of the solver's METHANE, and for each test fuel the moles its yields give. Deposition is also a source here, wherever the test fuel yields soot (`sootDeposition` 1, `DEFAULTS` 166).
+- **So with the item on, every validation run changes, and every verdict would need a rerun beside 13.B.** That rerun, R16, runs on 13.B's flags and is reported beside 13.B, verdict by verdict, before any verdict is stated with the item on (13.12, rule 5; 16.3, point 1).
+- **This item changes no constant.** It adds no number. The molar masses, the stoichiometry and the expansion's form are the solver's own. χ_r, the heat release, the yields and every rate are unchanged.
+- **The app.** Its design fire's products, its contents, its spray and deposition are sources on both paths. So every app fire run changes with the item on.
+
+#### The switch
+
+`sourceExpansion`: 0 (default), as now; 1, the method. It acts only with `expansion` 1.
+- With 0, `changeGas` tests one null reference a call, `expansionEnd` tests it once, and the GPU tests one uniform in `changeGas` and in `expandBefore`. Every output is bit-identical to the base (check (f)).
+- With 1 and no source in the scene, every output is bit-identical too. A is then 0 everywhere, and on the GPU 0 + y = y for every y that `log` returns.
+- `RUN_CACHE_VERSION` (`runCache.js` 54, now 13) rises only with a default (13.25, decision 14), and a cached run's key carries the switch.
+- The validation harness passes it as a run option, as it passes `surfaceRayStart`.
+
+#### Cost
+
+- **With the item on, a call of `changeGas`** adds two sums over the six species and nitrogen (n, and Δn from the changes), one division and one log1p: about twenty operations. The calls are the burner's cells, the reacting fuel cells (up to six calls a cell), each spray column's cells, and each open cell beside a solid that holds soot. Deposition's calls are the most numerous, and it already evaluates a thermophoretic velocity for each solid face of such a cell (`deposition`, 2544 to 2573).
+- **Memory.** On the CPU, one Float64Array of N cells with the item on. On the GPU, no buffer. The D field is cleared once a step (4N bytes) and used as the accumulator.
+- **`expansionEnd`** adds one test a cell, and on the CPU the tallies' sums.
+- **The projection's sweeps are fixed** (`projection` 30, `DEFAULTS` 223), so its cost does not rise. Its tolerance (224) may stop it later where more divergence is asked.
+- **With it off.** On the CPU, one null test a call of `changeGas` and one a step in `expansionEnd`. On the GPU, one uniform test a call and one a cell in `expandBefore`.
+- **The app.** Every fire run is affected on both paths. Check (h) reports the step's cost, Vienna on the web included.
+
+#### Checks (fixed now, before any run)
+
+All but (e) to (h) run in a new tool, `tools/source-expansion-check.mjs`. It builds each scene as a grid of cells by hand, as `flamescapes.wall.test.mjs` builds its mask.
+
+Common settings, unless a check states otherwise:
+- Cells of 0.20 and 0.34 m; dt 0.1 s; seed 1.
+- `gravity` 0, so that no buoyancy moves the gas; `vorticity` 0.
+- Radiation off (`emitAbove` 10⁹ K). `wallConvection` 0, `conductivity` 0 and `diffusivity` 0, so that no heat or species crosses between cells but by the flow.
+- Stone walls (`INERT[0]`), lumped.
+- The gas is nitrogen (every Y 0), and the source is CO. The solver gives both the molar mass 0.028 kg/mol (`MOLAR`, 94; `MOLAR_N2`, 95) and c_p 1040 J/(kg K) (`CP`, 97; `CP_N2`, 98), and CO takes part in no reaction. So the gas is one ideal gas whatever its CO fraction. Its density at a given T does not depend on the mix, and the references below are exact for it.
+- A steady source is put in by the tool between steps: `changeGas(sim, c, δ)` with δ_CO = ṁ dt, at the cell's temperature.
+
+No measured datum enters any check.
+
+(a) **A closed box: the pressure is set by the added mass.**
+- **The scene.** A grid of 8 × 8 × 8 cells, solid at i = 0 and 7, at k = 0 and 7, and at j = 7. The 252 open cells (i 1 to 6, j 0 to 6, k 1 to 6) form one sealed region; the ground closes j = 0. `pressureZones` 1 and `leakage` [], so the zone has no leak. Nitrogen at T_a = 293.15 K (`DEFAULTS` 125). The source is the cell (3, 3, 3), δ = 5 × 10⁻⁵ M₀ a step for 1000 steps, M₀ being the zone's mass when it is made: 2.3466 kg on 0.20 m cells and 11.529 kg on 0.34 m (the gas law, 1.16399 kg/m³). The zone's mass rises by 5 %.
+- **The reference.** A rigid, adiabatic vessel of one ideal gas, filled with the same gas at the gas's own temperature (the source enters at the cell's T). By the first law, d(m c_v T) = c_p T dm, so T ∝ m^(γ−1) and p ∝ m^γ, with γ = c_p/(c_p − R/M) = 1040/(1040 − 296.95) = 1.399627 (R, 78; M, 94 and 95; c_p, 97 and 98). After k injections, M_k = M₀ + kδ, π_k = (M_k/M₀)^γ and T_k = T_a (M_k/M₀)^(γ−1). At the end π = 1.070674 (7161 Pa above ambient) and T = 298.922 K.
+- **Why the zone meets it exactly.** Each zone update mixes the source in at constant pressure and compresses the zone adiabatically by (1 + δ/M)^γ (2979 to 2990). The product over the steps is (M_k/M₀)^γ.
+- **Pass,** with the item on and with it off, at every step:
+  1. `Z.mass` = M₀ + kδ within 10⁻¹² of M₀. It is a float64 ledger.
+  2. π and every open cell's T within R_k = 4k × 2⁻²⁴ (2.4 × 10⁻⁴ at k = 1000), relative, of the reference.
+  3. Σ over the region of what the projection is asked (`expandUsed`) is 0 within 10⁻¹² of Σ |D|. The item's volume does not leave the zone.
+  4. π with the item on and π with it off within R_k of each other.
+- **Reason for R_k.** The zone's pressure is the one at which its cells hold its mass at their stored T (2979 to 2984), so π follows the stored T. Each float32 store of T moves it by at most 2⁻²⁴, relative. A step stores a zone cell's T at most four times: the two zone updates, the transport's end, and one more as a margin.
+- **Its size.** A double count would move π by its whole rise, 7 %, against R of 0.024 %.
+- **Reported, not judged:** the same with `pressureZones` 0. The region's gas mass stays the gas law's at ambient pressure, and the source's mass vanishes, on and off; point 3 holds.
+
+(b) **An open box: the outflow through its opening equals the source's volume flow.**
+- **The scene.** A grid of 12 × 8 × 10 cells. A room of 6 × 5 × 6 open cells (i 2 to 7, j 0 to 4, k 2 to 7) inside walls one cell thick (i = 1 and 8, k = 1 and 8, j = 5). One opening in its x-high wall: the cells i = 8, j 0 to 2, k 4 and 5 are left open, 2 cells wide and 3 high. Every cell outside the room is open, so the room's region reaches the grid's sides and is not sealed. Nitrogen at T_a in every cell.
+- **The source.** The 8 cells i 4 and 5, j 1 and 2, k 4 and 5. Each is given a share x of its moles a step, δ = x n₀ M_CO with n₀ = pV/(R T_a) read from its state, at x = 10⁻³ and at x = 10⁻². 400 steps.
+- **The projection** runs 1000 sweeps a step with `projectionTolerance` 0, so that it converges and the check separates the item from the projection's tolerance. Red-black Gauss-Seidel on a grid of this size reduces its slowest error by many orders in that many sweeps. The solver's own settings (30 sweeps, 10⁻³ m/s) are run beside and reported.
+- **The reference.** The source's volume flow at the cell's temperature and ambient pressure, V̇ = ṁ R T/(p M_CO), for the 8 cells. The method asks the flow for V ln(1 + x)/dt a cell (point 3), so V̇ ln(1 + x)/x for the 8. ln(1 + x)/x is 0.99950 at x = 10⁻³ and 0.99503 at 10⁻². The room's other faces are solid, so by the divergence theorem the flow out through the opening is the room's integral of the divergence the projection meets.
+
+| Cells | x | ṁ a source cell, kg/s | V̇ of the 8, m³/s | Asked of the flow, m³/s | Mean speed in the opening, m/s |
+|---|---|---|---|---|---|
+| 0.20 m | 10⁻³ | 9.312 × 10⁻⁵ | 6.400 × 10⁻⁴ | 6.397 × 10⁻⁴ | 0.0027 |
+| 0.20 m | 10⁻² | 9.312 × 10⁻⁴ | 6.400 × 10⁻³ | 6.368 × 10⁻³ | 0.0265 |
+| 0.34 m | 10⁻³ | 4.575 × 10⁻⁴ | 3.144 × 10⁻³ | 3.143 × 10⁻³ | 0.0045 |
+| 0.34 m | 10⁻² | 4.575 × 10⁻³ | 3.144 × 10⁻² | 3.129 × 10⁻² | 0.0451 |
+
+- **Pass,** at every step from 301 to 400:
+  1. Every room cell's D dt within 2⁻²³ of its reference: ln(1 + x_c) in a source cell, x_c from the state its injection found, and 0 in the others. 2⁻²³ covers one float32 rounding of T and of T₁ in a cell; the term itself is float64.
+  2. The volume flow out through the opening's 6 faces, Σ u h², equals Σ over the room of D V within 10⁻⁴, relative.
+  3. Hence it equals V̇ within x/2 + 2 × 10⁻⁴: the method's declared deficit, and no more.
+- **Reason for 10⁻⁴.** The converged projection leaves a residual below float32's resolution of the velocities, about 10⁻⁷ relative, and the opening's flow sums six such values. 10⁻⁴ is a margin of about 100.
+- **Reported, with the item off:** no flow, and the source's mass vanishing at each reset.
+
+(c) **A combustion step at constant pressure, and the moles of each source.**
+1. **The pure function.** `moleChange` against n and Δn computed by the check in float64 from point 2's closed forms. Pass: n, Δn and ln(1 + Δn/n) within 10⁻¹², relative. The cases, on a 0.20 m cell at ambient pressure, the gas's mass by the gas law (the reference, rounded here for print):
+
+| Case | Gas before | The change | n, mol | Δn, mol | ln(1 + Δn/n) |
+|---|---|---|---|---|---|
+| i | air, 1000 K | the burner's products of 10 mg of METHANE | 0.097493 | 5.9521 × 10⁻⁴ | 6.0866 × 10⁻³ |
+| ii | Y_F 0.02, Y_O₂ 0.20, 1200 K | 1 mg of class A vapour burnt | 0.081244 | 4.8906 × 10⁻⁶ | 6.0195 × 10⁻⁵ |
+| iii | the same | 1 mg of class B vapour burnt | 0.081244 | 1.4851 × 10⁻⁵ | 1.8278 × 10⁻⁴ |
+| iv | N₂, 600 K | 10 mg of pyrolysate: 9 mg of vapour, 1 mg of soot | 0.16249 | 3.8333 × 10⁻⁴ | 2.3564 × 10⁻³ |
+| v | air, 400 K | 10 mg of steam | 0.24373 | 5.5556 × 10⁻⁴ | 2.2768 × 10⁻³ |
+| vi | Y_soot 0.01, Y_O₂ 0.22, 500 K | 1 mg of soot deposited | 0.19499 | −8.3333 × 10⁻⁵ | −4.2747 × 10⁻⁴ |
+| vii | Y_O₂ 10⁻⁴, 800 K | class A's products of 1 mg oxidised; its 1.381 mg of O₂ exceeds the cell's 0.341 mg, so O₂ is clamped | 0.12187 | 7.0726 × 10⁻⁵ | 5.8019 × 10⁻⁴ |
+
+2. **Gas-phase combustion through the stage.**
+   - **The scene.** A grid of 3 × 3 × 3 open cells. The middle cell at 1200 K with Y_F 0.02 and Y_O₂ 0.20, the rest nitrogen; every other cell air at T_a. The vapour is kind 0, with contents of class A, then of class B (`fireClasses.js` 79, 105). The default `gasA`.
+   - **The calls.** `expansionStart`, `expansionBeforeAdvect`, `expansionAfterAdvect`, `chemistryStage` and `expansionEnd`, once.
+   - **The reference.** Δn = ν dF, dF being the vapour burnt (the rise of `stats.burnt`) and ν the stoichiometry's moles a kilogram: −1/M_F − o₂/M_O₂ + co₂/M_CO₂ + co/M_CO + soot/M_soot + h₂o/M_H₂O. That is 4.8906 mol/kg for class A and 14.851 for class B (`stoichiometry`, 352 to 366; `MOLAR`). The products hold 6.39 % and 10.68 % more moles than the vapour and O₂ they replace.
+   - **Pass.** The middle cell's A before `expansionEnd` equals ln(1 + ν dF/n₀) within 10⁻¹², relative, n₀ from the stored state before the stage. D dt equals ln(V'/V) within 10⁻¹², relative, with V = n₀ R T/p and V' = (n₀ + ν dF) R T'/p, T and T' the stored temperatures: the ideal gas's change of volume at constant pressure. `stats.sourceMoles` equals ν dF within 10⁻¹².
+3. **The burner.**
+   - **The scene.** The same grid, air at T_a. A burner of the middle cell alone (`createBurner`, METHANE, χ_r 0, no rays), its table held at 50 kW. One `burnerStep` between `expansionStart` and `expansionBeforeAdvect`, then the rest as in 2.
+   - **The reference.** It burns 10⁻⁴ kg (5 kJ at 50 MJ/kg), needing 3.84 × 10⁻⁴ kg of the cell's 2.22 × 10⁻³ kg of O₂ on 0.20 m cells. Δn = 59.521 mol/kg × 10⁻⁴ kg = 5.952 × 10⁻³ mol on n₀ = 0.33257 mol, so ln(1 + Δn/n₀) = 0.017739.
+   - **Pass** as in 2, with V' from the burner's own T' (3584).
+
+(d) **Mass and energy closure.**
+1. **Mass.** In (b)'s box, at every step from 301 to 400:
+   - the gas mass carried out through the opening, ρ Σ u h² dt, equals Σ_c n₀ M_CO ln(1 + x_c), which is ṁ dt ln(1 + x)/x, within 10⁻⁴, relative. The room's ρ is uniform, so each face carries it.
+   - the room's gas mass, Σ ρ V, stays at its value at step 300 within 10⁻⁶, relative.
+2. **Energy.** (b)'s box with every gas cell and every solid at 600 K, the same x a step, so ṁ is 293.15/600 of (b)'s. The source enters at the cell's 600 K.
+   - The sensible heat carried out through the opening, ρ c_p (600 − T_a) Σ u h² dt, equals ṁ dt c_p (600 − T_a) ln(1 + x)/x within 10⁻⁴, relative. With x = 10⁻³ that is 116.1 W on 0.20 m cells and 570.4 W on 0.34 m; with 10⁻², 1155.8 W and 5678 W (the reference; ρ = 0.56871 kg/m³ by the gas law).
+   - The room's sensible heat, Σ ρ V c_p (T − T_a), stays at its value at step 300 within 10⁻⁶, relative.
+3. **Reported beside, with the item off:** in 1 and 2 no flow leaves, and each step the reset deletes the source's mass and the heat it holds.
+4. **Reported, not judged:** `tools/calibration/heat-closure.mjs`'s burner, porous and soot cases on 0.20, 0.27 and 0.34 m, with the item on beside off. The closure, the soot budget, `stats.sourceMoles` and `stats.sourceVolume`. As 16.17's decision 6 read item 15's tool, its band of 0.9 to 1.0 is not a closed form for this item.
+
+(e) **CPU against GPU.**
+1. **One step.** From one state, as phase `onestep` of `tools/flamescapes-gpu-check.mjs` takes it, with the item on and off, on 0.20 m cells. The scenes:
+   - (i) the tool's room with the app's design fire burning, 10 s into its ramp;
+   - (ii) the same room with class A contents on its floor, their surface at 700 K under gas at 900 K, so that evaporation, oxidation, pyrolysis and gas-phase combustion all act;
+   - (iii) one open sprinkler's column through gas at 600 K;
+   - (iv) a layer of gas at 600 K with Y_soot 0.01 beside walls at T_a, deposition on.
+
+   Per cell, the item's change of the expansion, ΔD = D(on) − D(off), read on the GPU from the D field after the step, agrees with the CPU's within max(10⁻³ |ΔD_CPU|, 8 float32 steps of D(off) on the GPU).
+   - Reason: within a step the item changes nothing but D on either path, so ΔD is the item's term alone. The GPU evaluates the same closed form in float32, from masses its float32 rates give within about 10⁻⁵ of the CPU's (16.16, check (d)1). 10⁻³ keeps a margin of 100. The 8 steps cover the subtraction of D(off) where the item's term is small beside the heat's.
+2. **Whole steps.** Phases `agreement`, `onestep` and `design` with the item on. At every checkpoint the GPU's largest and 99th percentile |ΔT| from the CPU are at most twice the larger of: the same with the item off; the CPU's one-ulp twin's with the item on.
+   - Reason, as 16.16's (d)2: the item is deterministic arithmetic of the kind the port already matches. Twice is the margin.
+   - `design` is judged here, because the design fire's products are one of the item's sources.
+
+(f) **Off is off.**
+- With `sourceExpansion` 0:
+  - `tools/flamescapes-fingerprint.mjs` (300 steps, both cases) gives the base's fingerprints;
+  - the unit suite passes with the same count;
+  - `tools/flamescapes-gpu-check.mjs`'s phases give the base's state comparisons bit for bit, timings aside;
+  - a validation burner scene (χ_r 0.2, 16 rays, one cell on the floor of an 8 × 8 × 8 box on 0.2 m cells, as 16.10's check (i) builds it) stepped 300 full steps gives every field and every `stats` entry bit-identical to the base.
+- With `sourceExpansion` 1 and `expansion` 0: every output bit-identical to the base with `expansion` 0.
+- With `sourceExpansion` 1 and no source in the scene (heat-closure's `mix` case: a sealed box, no fire, no soot): every field and every `stats` entry the base has, bit-identical, on both paths.
+- With 1 and a source, the fingerprints differ, which is reported.
+
+(g) **The unit suite passes unbent** with the default set to 1 for the run (a one-line change, not committed). A test that fails is not edited, and its failure is reported. Only a test whose reference is the present rule itself (a source's moles not asked of the flow) may be rewritten, disclosed as written after a failure (13.25, decision 13).
+
+(h) **Speed, reported, not judged.**
+- The ms of a step, of the stages that call `changeGas` (`pilot`, `chemistry`, `spray`, `deposition`) and of `expansionEnd`, on and off, from the fingerprint tool's profile.
+- `tools/backend-bench.mjs` on its room, Duplex, Office, Clinic and Vienna, CPU and GPU, on and off.
+- Vienna on the GPU in the browser with the item on: whether it reaches its horizon, and its ms a step.
+- With 0, the fingerprint tool's ms a step against the base.
+
+(i) **With item 15,** only if item 15 is built when these checks run. In item 15's scenes (a)1 to (a)4 (16.16; gas combustion off), from one state, one chemistry stage in each of the four settings of the two switches:
+- item 16's A is bit-identical with item 15 on and off;
+- every T, Y, ρ and T_s is bit-identical with item 16 on and off.
+
+Reason: item 16 reads only the masses `changeGas` is given and writes only A. Item 15 writes only T, and no rate reads that T in these scenes.
+
+A failure of (a) means the item has entered a zone's books. A failure of (b) or (d) means the volume is not asked, not carried, or not what the moles give. A failure of (c) means the moles depart from the stoichiometry or the equation of state. A failure of (e) means the port departs from the CPU. A failure of (f), (g) or (i) means the item acts where it should not.
+
+#### Default
+
+Off. Passing (a) to (g), and (i) where it runs, makes the switch available to the solver's options and to the harness.
+- The item changes every validation run. So no verdict is stated with it on until R16 is reported beside 13.B, verdict by verdict: the eight series with the chair series beside them, as 13.25's decision 15 sets, on 0.20, 0.27 and 0.34 m, on 13.B's flags.
+- The app's default and the harness's change only as 13.25's decision 14 sets: with the user's agreement, given with R16, the step's cost (CPU, GPU, and Vienna in the browser) and the tallies of an app scene before them. `RUN_CACHE_VERSION` rises then.
+
+#### What ends this line
+
+If any check of (a) to (g), or (i) where it runs, fails in any case, the attempt fails, and it is reported with its numbers and commit (13.12, rule 3). No tolerance moves and nothing is fitted. The method has no free constant: every number is the solver's own (`MOLAR`, `MOLAR_N2`, the stoichiometry, the expansion's form). The checks' settings (the 1000 sweeps of (b) and (d), the steps, the values of x and δ) are fixed here.
+
+Checks (a) to (d), (f) and (i) have references that the method meets exactly, within float32 storage, or within the converged projection's residual. So a failure there is a fault of the code against the method, and 13.25's decision 13 applies: corrected code, run again in full, is the same attempt, reported with both commits. A change to the method ends the attempt.
+
+If the line ends, sources keep losing their volume in open regions. That stays a declared limit of every verdict and every app run. No second attempt is drafted. It would need the user's word and a new method written here first.
+
+#### Declared limits
+
+- **The logarithm.** The flow is asked for V ln(1 + Δn/n), as heat asks V ln(T₁/T₀). The reset deletes V Δn/n. So each step the push falls short by about half of Δn/n of the source's own volume: 5.0 × 10⁻⁴ of it at Δn/n = 10⁻³, and 5.0 × 10⁻³ at 10⁻² (the reference). The heat term has the same form now.
+- **One step late,** as heat. What a step's sources ask is carried by the next step's transport.
+- **The vapour's molar mass is 0.030 kg/mol for every fuel** (`MOLAR`, 94). The item asks the volume the solver's equation of state gives. A heptane vapour's own molar mass is 0.100 kg/mol.
+- **Soot counts as a gas** (0.012 kg/mol). It is 22 % of the pyrolysate's moles (8.33 of 38.33 mol/kg). Deposition's sink contracts the cell, as FDS's does (`wall.f90` 1732).
+- **Diffusion and ducts** change a cell's moles at a fixed mass when species of unequal molar mass move, and they ask no volume, as now. FDS's divergence carries diffusion's term (`divg.f90` 651). Outside this item.
+- **The vent leaks' inflow** asks log1p(dm/m) (2888), a ratio of masses, not of moles. Unchanged.
+- **Sealed regions with `pressureZones` 0** lose their sources' moles, as now.
+- **The shell.** A source in the domain's outer layer asks nothing, as heat there asks nothing (2640).
+- **The projection** meets the asked divergence to its tolerance and its 30 sweeps (`DEFAULTS` 223 to 224), as for heat.
+- **The source's enthalpy** is the present rule, or item 15's. This item asks the volume of the state a source leaves.
+- **Float32.** On the GPU the term is computed in float32. On the CPU it is float64, from a float32 state.
+- **The GPU keeps no tallies.** Its term is judged by parity (check (e)).
+
+#### Not verified
+
+- The size and sign of the change in any validation or app run.
+- How the pushed gas changes a room's layer or its door flow.
+- Whether the spray's steam volume moves the sprinkler verdicts.
+- The cost in the app's scenes, Vienna in the browser included (check (h) reports it).
+- That 1000 sweeps converge (b)'s projection to the stated residual. It is argued from the grid's size, not computed.
+- FDS's Technical Reference Guide was not read. FDS's rule is read from its source, as cited.
+- Rehm and Baum (1978): metadata only.
+- 16.14 (item 14) was not read, so how item 14 combines with this item is not stated.
+
+#### Sources (read, or run for this draft)
+
+- This repository at 27d52fe:
+  - `flamescapes.js` 78 to 366 (`DEFAULTS` among them), 376 to 513, 1192 to 1290, 1300 to 1475, 1545 to 1640, 1636 to 1842, 1842 to 1915, 1995 to 2060, 2062 to 2090 (by search), 2540 to 2670, 2670 to 3010, 3010 to 3200, 3305 to 3330, 3336, 3540 to 3655 and 3655 to 3717;
+  - `flamescapesGpu/kernels.js` 216 to 217, 416 to 422, 698, 820 to 1000, 1610 to 1672, 1770 to 1785, 1862 to 1876, 2040 to 2080, 2252 to 2290 and 2500 to 2565, and by search every use of the D field;
+  - `flamescapesGpu.js` 400 to 425, 630 to 760 and 1080 to 1115;
+  - `flamescapesRun.js`, by search (120, 206 to 226, 246, 281 to 285);
+  - `fireClasses.js` 46 to 48 and 60 to 110;
+  - `runCache.js` 54;
+  - `tools/calibration/validation-suite.mjs` 232 to 300 (code only);
+  - `tools/calibration/heat-closure.mjs` 1 to 45;
+  - `flamescapes.test.mjs`, by search (`changeGas`, 106 to 115).
+- FDS source at commit ff928db (`github.com/firemodels/fds`, ff928dbf68a2623ced3a007be75391c6dc6c9f90): `Source/divg.f90` 595 to 780 and 1514 to 1550; `Source/fire.f90` 470 to 503 and 2195 to 2220; `Source/wall.f90` 1385 to 1450, 1500 to 1545 and 1700 to 1740.
+- Rehm, R. G., and Baum, H. R. (1978). The equations of motion for thermally driven, buoyant flows. Journal of Research of the National Bureau of Standards 83(3), 297. doi:10.6028/jres.083.019. Checked on Crossref; metadata only.
+- Run for this draft: the closed forms of the tables above, of check (a)'s vessel and of check (b)'s flows, by hand in two scripts that import nothing from the solver. No solver, no fire simulation, no result file.
+
+### 16.20 The coordinator's decisions on 16.19, and the order of Phase 0's reruns (2026-11-16, before any code of item 16)
+
+The draft is the agent's, written blind. It saw a listing of file names in the working folder, including one for 16.15's measurement, and opened none; that is declared. Each decision takes the draft's choice or the stricter reading.
+
+**Item 16.**
+1. **Every source through `changeGas`, as FDS counts them:** the burner, the contents, gas-phase combustion, the spray, deposition, and item 13's timber vapour. The spray and deposition stay in.
+2. **The logarithm, ln(1 + Δn/n), as drafted.** It pushes out about x/2 less per step than the reset deletes, and that is a declared limit.
+3. **Checks (b) and (d)** run the projection at 1000 sweeps with tolerance 0, in the check scenes only. The app's and the harness's settings do not change.
+4. **The GPU's `design` phase.**
+   - With the item off, it is judged by the rule of 13.32 and 16.13: every difference from the base must lie among the base's own run-to-run differences.
+   - With the item on, it is reported, and parity is judged by (e).
+5. **(i), the separation from item 15, is judged:** item 16 changes only the expansion, never a cell's enthalpy.
+6. **The study.** When Phase 0's items are made, the whole study (17) runs again on Phase 0's solver with every made item on, and is reported beside the first set. The paper uses the Phase 0 set and says so.
+
+**The order of Phase 0's reruns**, each on 13.B's flags, reported beside 13.B, verdict by verdict:
+1. R12 (item 12 alone) on 0.34, 0.27 and 0.20 m, with the chair series;
+2. R14 (item 14 alone) on 0.27 m only, and R12+14 on all three cells;
+3. R16 (item 16 alone) on all three cells;
+4. R0, every made item of Phase 0 together (12, 14, 15 and 16), on all three cells. R0 is the base for Phase 1 (16.4).
+
+Item 15 alone touches no validation run, because the suite gives every run empty contents. It is judged by its checks and by the study.
+
+## 17. The materials and furniture study (pre-registered 2026-11-15, before any study run)
+
+This is the study of the results paper (CDRF 2027; 16.7), on branch `study/materials`: 16.9's features (a) to (c) (c0329da), the runner `tools/studies/materials-study.mjs` (946466f) and the parametric family `tools/studies/parametric_family.py` (2bea556). With their options unset, every output is bit-identical: the fingerprints stay d62b581d and 29793d1a, and the unit suite passes 548 of 548.
+
+**The model's scope, stated beside every result.**
+- Smoke layer depth is calibrated on 0.20, 0.27 and 0.34 m in tests whose heat release was prescribed (12.6, 13.31).
+- A contents fire's growth is not validated: the chair series reads cold (15.9).
+- Temperatures read 35 to 54 % hot.
+
+So the study compares designs by the smoke layer's descent and reports every temperature-based figure as indicative only.
+
+### 17.1 The models
+
+From `parametric_family.py` at 2bea556, exported to IFC4:
+- **The room:** `room`, 5.0 by 4.0 m with one door, at clear heights of 2.7 and 4.0 m.
+- **The building:** `atrium`, with the generator's defaults: two storeys round an atrium void, rooms off it, nine doors and a stair.
+
+Each model is made with its furniture on, and run with furniture on and off.
+
+### 17.2 The variants: a full factorial
+
+| Factor | Levels |
+| --- | --- |
+| Lining of walls and ceilings | gypsum board, concrete, brick, glass, steel, softwood (thermal only) |
+| Furniture | `off` (no contents); `on` (the IFC's furniture as contents, at `lib/furniture.mjs`'s loads) |
+| Fire growth, class A | `medium`, `fast` (`fireClasses.js`) |
+| Doors | `open`, `closed` |
+| Clear height (room only) | 2.7 m, 4.0 m |
+
+That is 96 runs on the room and 48 on the building, 144 in all.
+
+- **Fixed for every run:** cells of 0.27 m, a horizon of 300 s, the runner's fixed seeds, and sprinklers in activation mode only (their heads are laid out and their activation recorded, with no suppression).
+- **The fire:** in the room, at the plan centre offset by (−1.2, 0) m; in the building, at the atrium's ground-floor plan centre.
+- **One run each.** The solver is deterministic on the CPU, and nothing is run again with another seed or setting after its result is read.
+
+### 17.3 The outputs
+
+**Primary.** At each room's centre, the time when the smoke layer's interface (Janssens and Tran, the harness's own reduction) falls below 1.8 m.
+- A layer counts only where the upper layer's mean rise above ambient exceeds 5 K.
+- 5 K is a declared choice, fixed now and not derived from any data. The times at 1, 2 and 10 K are reported beside it.
+
+**Secondary.**
+- The first sprinkler activation time.
+- The heat released and its peak.
+- As indicative only: the head-height temperature and the untenable cells.
+
+### 17.4 The analysis
+
+The analysis is descriptive. For each factor it reports the median change in the primary output over the other factors' levels, and for the lining and the furniture their interaction. No statistical test is claimed, because each design is one deterministic run.
+
+### 17.5 Before any study run
+
+- **The lining table.** Each value in `tools/studies/lib/linings.mjs` (ρ, c, k and ε) is checked against its cited source. A value that cannot be checked is replaced by one that can, and the table's commit is then fixed.
+- **The furniture table.** `lib/furniture.mjs`'s loads keep their cited sources. The table's own load is an assumption, and is reported as one.
+
+### 17.6 Timber
+
+Softwood is thermal only unless item 13 passes its checks (16.11, 16.12). If it does, softwood's rows run again with item 13 on and are reported apart. The paper then says that a timber lining ignites and adds fuel by a method checked against closed forms, and that flame spread is not validated.
+
+### 17.7 The linings' build-ups (2026-11-15, after the table was checked at 8442efd, before any study run)
+
+17.2 names each lining but not its thickness or backing. Both are fixed here, before any study run. Each is a lining's common thickness, and none comes from a result.
+- **Walls, ceilings and roofs:** the lining on each exposed face over concrete, to 0.25 m in all: [lining t, concrete 0.25 − 2t, lining t].
+  - t is 12.5 mm for gypsum board, 102.5 mm for brick, 10 mm for glass, 3 mm for steel and 18 mm for softwood.
+  - Concrete is one homogeneous layer of 0.25 m.
+- **Floors:** concrete, 0.25 m, in every run.
+- **Stairs, obstacles and doors:** stone, as the app has them. A closed door is solid and an open one is left out (17.2).
+- **The building's fire:** in the space named "Atrium hall", at its plan centre, under the void.
+- **The lining table** is the one checked at 8442efd: brick, glass's specific heat, softwood and mineral wool were changed to sourced values.
+- **Instability:** if a thin layer (steel at 3 mm) makes a run fail the health guard, the run is reported as stopped, as 12.6 counts one. The thickness does not change.
+
+### 17.8 The study and finding 2 (2026-11-15, while the study ran, before any of its results was read)
+
+The study started at 8442efd. During its run, finding 2's size was measured (16.15). Where contents burn, energy appears: 5.8 % of the heat released in the app's design fire. The study's furniture-on runs burn contents, so they carry it, and the furniture-off runs do not.
+
+Fixed now, before any study result is read:
+- The furniture-on results are reported with this stated beside them.
+- No furniture-on result is used to say that furniture shortens the time for smoke to reach 1.8 m by less than the share finding 2 could explain. That bound is taken from each run's own heat released.
+- If item 15 is made and passes its checks, every furniture-on run runs again with it on. Both sets are reported, and the paper uses the set with item 15.
+- The furniture-off runs and the lining comparisons within them stand as they are.
