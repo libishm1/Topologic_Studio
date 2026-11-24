@@ -1,0 +1,877 @@
+{
+ "generated": "2026-11-24T22:13:47.300Z",
+ "tool": "tools/calibration/tenability-times.mjs",
+ "plan": "wiki/research/fire-calibration-plan-2026-11-11.md, section 16.54",
+ "choices": "benchmark/results/2026-11-24-tenability-choices.md",
+ "levelC": 60,
+ "doseLimit": 0.3,
+ "sigmaE": 0.07,
+ "missLimit": 0.05,
+ "results": {
+  "r8b-020": {
+   "label": "r8b-020",
+   "cell": 0.2,
+   "sources": [
+    {
+     "file": "2026-11-24-validation-r8b-020.json",
+     "generated": "2026-11-24T21:37:15.553Z",
+     "tool": "tools/calibration/validation-suite.mjs",
+     "solverRev": "98ca59880815f195f094f16473bb781fd00831e4",
+     "head": "98ca59880815f195f094f16473bb781fd00831e4",
+     "jobs": 8,
+     "wallSeconds": 30306,
+     "runs": 178,
+     "mergedFrom": null,
+     "harnessDiffers": []
+    }
+   ],
+   "runs": 178,
+   "datasets": [
+    "nistnrc",
+    "atf",
+    "wtc",
+    "ulnist",
+    "nbs",
+    "fse",
+    "fsri",
+    "steckler"
+   ],
+   "stopped": [
+    {
+     "id": "fse/ISONG3@0.2",
+     "reason": "speed",
+     "time": 48,
+     "value": 54.3
+    }
+   ],
+   "hasRepresentation": true,
+   "notRepresented": [
+    "steckler/10@0.2",
+    "steckler/114@0.2",
+    "steckler/514@0.2"
+   ],
+   "selfCheck": {
+    "same": 882,
+    "differs": 0,
+    "absent": 0,
+    "examples": []
+   },
+   "quantities": {
+    "headCrossing60": {
+     "every": {
+      "devices": 882,
+      "status": {
+       "ok": 882,
+       "plume": 1,
+       "steady": 275
+      },
+      "counts": {
+       "pair": 270,
+       "unresolved": 599,
+       "early": 1,
+       "miss": 8,
+       "neither": 4
+      },
+      "crosses": 877,
+      "missShare": 0.0091,
+      "missesWithin": true,
+      "earlyMisses": 0,
+      "missShareResolved": 0.0288,
+      "modelAtFirst": 0,
+      "medianRatio": 1.115,
+      "series": {
+       "nistnrc": {
+        "devices": 59,
+        "pair": 58,
+        "unresolved": 1,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 58,
+        "delta": 1.29,
+        "sigmaM": 0.26,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.295,
+         "sigmaM": 0.304,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "atf": {
+        "devices": 30,
+        "pair": 20,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "n": 20,
+        "delta": 1.13,
+        "sigmaM": 0.628,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.251,
+         "sigmaM": 0.532,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "wtc": {
+        "devices": 24,
+        "pair": 0,
+        "unresolved": 24,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 0,
+        "delta": null,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": null,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "ulnist": {
+        "devices": 16,
+        "pair": 0,
+        "unresolved": 16,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 0,
+        "delta": null,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": null,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "nbs": {
+        "devices": 25,
+        "pair": 15,
+        "unresolved": 6,
+        "early": 0,
+        "miss": 4,
+        "neither": 0,
+        "n": 15,
+        "delta": 3.44,
+        "sigmaM": 0.541,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 3.264,
+         "sigmaM": 0.428,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "fsri": {
+        "devices": 728,
+        "pair": 177,
+        "unresolved": 551,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 177,
+        "delta": 1.258,
+        "sigmaM": 0.615,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.123,
+         "sigmaM": 0.585,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       }
+      },
+      "seriesWithPairs": [
+       "nistnrc",
+       "atf",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBand": [],
+      "seriesOutOfBand": [
+       "nistnrc",
+       "atf",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBandWeighted": [],
+      "unweighted": {
+       "n": 270,
+       "dropped": 0,
+       "delta": 1.366,
+       "sigmaM": 0.605,
+       "meanRatio": 1.14,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      },
+      "binWeighted": {
+       "n": 270,
+       "delta": 1.558,
+       "sigmaM": 0.553,
+       "sigmaEUsed": 0.07,
+       "weighted": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      },
+      "seriesAlike": {
+       "n": 270,
+       "delta": 1.75,
+       "sigmaM": 0.694,
+       "sigmaEUsed": 0.07,
+       "seriesAlike": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      }
+     },
+     "rule": {
+      "devices": 882,
+      "status": {
+       "ok": 882,
+       "plume": 1,
+       "steady": 260
+      },
+      "counts": {
+       "pair": 270,
+       "unresolved": 599,
+       "early": 1,
+       "miss": 8,
+       "neither": 4
+      },
+      "crosses": 877,
+      "missShare": 0.0091,
+      "missesWithin": true,
+      "earlyMisses": 0,
+      "missShareResolved": 0.0288,
+      "modelAtFirst": 0,
+      "medianRatio": 1.115,
+      "series": {
+       "nistnrc": {
+        "devices": 59,
+        "pair": 58,
+        "unresolved": 1,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 58,
+        "delta": 1.29,
+        "sigmaM": 0.26,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.295,
+         "sigmaM": 0.304,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "atf": {
+        "devices": 30,
+        "pair": 20,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "n": 20,
+        "delta": 1.13,
+        "sigmaM": 0.628,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.251,
+         "sigmaM": 0.532,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "wtc": {
+        "devices": 24,
+        "pair": 0,
+        "unresolved": 24,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 0,
+        "delta": null,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": null,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "ulnist": {
+        "devices": 16,
+        "pair": 0,
+        "unresolved": 16,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 0,
+        "delta": null,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": null,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "nbs": {
+        "devices": 25,
+        "pair": 15,
+        "unresolved": 6,
+        "early": 0,
+        "miss": 4,
+        "neither": 0,
+        "n": 15,
+        "delta": 3.44,
+        "sigmaM": 0.541,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 3.264,
+         "sigmaM": 0.428,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "fsri": {
+        "devices": 728,
+        "pair": 177,
+        "unresolved": 551,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 177,
+        "delta": 1.258,
+        "sigmaM": 0.615,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.123,
+         "sigmaM": 0.585,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       }
+      },
+      "seriesWithPairs": [
+       "nistnrc",
+       "atf",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBand": [],
+      "seriesOutOfBand": [
+       "nistnrc",
+       "atf",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBandWeighted": [],
+      "unweighted": {
+       "n": 270,
+       "dropped": 0,
+       "delta": 1.366,
+       "sigmaM": 0.605,
+       "meanRatio": 1.14,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      },
+      "binWeighted": {
+       "n": 270,
+       "delta": 1.558,
+       "sigmaM": 0.553,
+       "sigmaEUsed": 0.07,
+       "weighted": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      },
+      "seriesAlike": {
+       "n": 270,
+       "delta": 1.75,
+       "sigmaM": 0.694,
+       "sigmaEUsed": 0.07,
+       "seriesAlike": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      }
+     },
+     "words": {
+      "pooled": "not calibrated",
+      "seriesAlike": "not calibrated",
+      "rule": "not calibrated"
+     },
+     "binWeightedWord": "not calibrated",
+     "strictest": "not calibrated"
+    },
+    "headHeatDose": {
+     "every": {
+      "devices": 882,
+      "status": {
+       "ok": 882,
+       "plume": 1,
+       "steady": 275
+      },
+      "counts": {
+       "pair": 782,
+       "unresolved": 50,
+       "early": 5,
+       "miss": 36,
+       "neither": 9
+      },
+      "crosses": 868,
+      "missShare": 0.0415,
+      "missesWithin": true,
+      "earlyMisses": 0,
+      "missShareResolved": 0.044,
+      "modelAtFirst": 0,
+      "medianRatio": 0.845,
+      "series": {
+       "nistnrc": {
+        "devices": 59,
+        "pair": 55,
+        "unresolved": 0,
+        "early": 4,
+        "miss": 0,
+        "neither": 0,
+        "n": 55,
+        "delta": 1.294,
+        "sigmaM": 0.155,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.337,
+         "sigmaM": 0.196,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "atf": {
+        "devices": 30,
+        "pair": 19,
+        "unresolved": 0,
+        "early": 1,
+        "miss": 2,
+        "neither": 8,
+        "n": 19,
+        "delta": 1.041,
+        "sigmaM": 0.439,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.063,
+         "sigmaM": 0.411,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "wtc": {
+        "devices": 24,
+        "pair": 1,
+        "unresolved": 23,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 1,
+        "delta": 0.402,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": 0.402,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "ulnist": {
+        "devices": 16,
+        "pair": 3,
+        "unresolved": 13,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 3,
+        "delta": 0.349,
+        "sigmaM": 0.211,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 0.327,
+         "sigmaM": 0.199,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "nbs": {
+        "devices": 25,
+        "pair": 10,
+        "unresolved": 6,
+        "early": 0,
+        "miss": 8,
+        "neither": 1,
+        "n": 10,
+        "delta": 1.965,
+        "sigmaM": 0.203,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.828,
+         "sigmaM": 0.19,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "fsri": {
+        "devices": 728,
+        "pair": 694,
+        "unresolved": 8,
+        "early": 0,
+        "miss": 26,
+        "neither": 0,
+        "n": 694,
+        "delta": 0.927,
+        "sigmaM": 0.391,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.195,
+         "sigmaM": 0.411,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       }
+      },
+      "seriesWithPairs": [
+       "nistnrc",
+       "atf",
+       "wtc",
+       "ulnist",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBand": [],
+      "seriesOutOfBand": [
+       "nistnrc",
+       "atf",
+       "wtc",
+       "ulnist",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBandWeighted": [],
+      "unweighted": {
+       "n": 782,
+       "dropped": 0,
+       "delta": 0.967,
+       "sigmaM": 0.406,
+       "meanRatio": 0.893,
+       "tier": "indicative",
+       "word": "not calibrated"
+      },
+      "binWeighted": {
+       "n": 782,
+       "delta": 1.204,
+       "sigmaM": 0.386,
+       "sigmaEUsed": 0.07,
+       "weighted": true,
+       "tier": "indicative",
+       "word": "not calibrated"
+      },
+      "seriesAlike": {
+       "n": 782,
+       "delta": 1.004,
+       "sigmaM": 0.664,
+       "sigmaEUsed": 0.07,
+       "seriesAlike": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      }
+     },
+     "rule": {
+      "devices": 882,
+      "status": {
+       "ok": 882,
+       "plume": 1,
+       "steady": 260
+      },
+      "counts": {
+       "pair": 782,
+       "unresolved": 50,
+       "early": 5,
+       "miss": 36,
+       "neither": 9
+      },
+      "crosses": 868,
+      "missShare": 0.0415,
+      "missesWithin": true,
+      "earlyMisses": 0,
+      "missShareResolved": 0.044,
+      "modelAtFirst": 0,
+      "medianRatio": 0.845,
+      "series": {
+       "nistnrc": {
+        "devices": 59,
+        "pair": 55,
+        "unresolved": 0,
+        "early": 4,
+        "miss": 0,
+        "neither": 0,
+        "n": 55,
+        "delta": 1.294,
+        "sigmaM": 0.155,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.337,
+         "sigmaM": 0.196,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "atf": {
+        "devices": 30,
+        "pair": 19,
+        "unresolved": 0,
+        "early": 1,
+        "miss": 2,
+        "neither": 8,
+        "n": 19,
+        "delta": 1.041,
+        "sigmaM": 0.439,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.063,
+         "sigmaM": 0.411,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "wtc": {
+        "devices": 24,
+        "pair": 1,
+        "unresolved": 23,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 1,
+        "delta": 0.402,
+        "sigmaM": null,
+        "tier": "too few points",
+        "inBand": false,
+        "weighted": {
+         "delta": 0.402,
+         "sigmaM": null,
+         "tier": "too few points",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "ulnist": {
+        "devices": 16,
+        "pair": 3,
+        "unresolved": 13,
+        "early": 0,
+        "miss": 0,
+        "neither": 0,
+        "n": 3,
+        "delta": 0.349,
+        "sigmaM": 0.211,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 0.327,
+         "sigmaM": 0.199,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "nbs": {
+        "devices": 25,
+        "pair": 10,
+        "unresolved": 6,
+        "early": 0,
+        "miss": 8,
+        "neither": 1,
+        "n": 10,
+        "delta": 1.965,
+        "sigmaM": 0.203,
+        "tier": "not calibrated",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.828,
+         "sigmaM": 0.19,
+         "tier": "not calibrated",
+         "inBand": false
+        },
+        "stopped": 0
+       },
+       "fsri": {
+        "devices": 728,
+        "pair": 694,
+        "unresolved": 8,
+        "early": 0,
+        "miss": 26,
+        "neither": 0,
+        "n": 694,
+        "delta": 0.927,
+        "sigmaM": 0.391,
+        "tier": "indicative",
+        "inBand": false,
+        "weighted": {
+         "delta": 1.195,
+         "sigmaM": 0.411,
+         "tier": "indicative",
+         "inBand": false
+        },
+        "stopped": 0
+       }
+      },
+      "seriesWithPairs": [
+       "nistnrc",
+       "atf",
+       "wtc",
+       "ulnist",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBand": [],
+      "seriesOutOfBand": [
+       "nistnrc",
+       "atf",
+       "wtc",
+       "ulnist",
+       "nbs",
+       "fsri"
+      ],
+      "seriesInBandWeighted": [],
+      "unweighted": {
+       "n": 782,
+       "dropped": 0,
+       "delta": 0.967,
+       "sigmaM": 0.406,
+       "meanRatio": 0.893,
+       "tier": "indicative",
+       "word": "not calibrated"
+      },
+      "binWeighted": {
+       "n": 782,
+       "delta": 1.204,
+       "sigmaM": 0.386,
+       "sigmaEUsed": 0.07,
+       "weighted": true,
+       "tier": "indicative",
+       "word": "not calibrated"
+      },
+      "seriesAlike": {
+       "n": 782,
+       "delta": 1.004,
+       "sigmaM": 0.664,
+       "sigmaEUsed": 0.07,
+       "seriesAlike": true,
+       "tier": "not calibrated",
+       "word": "not calibrated"
+      }
+     },
+     "words": {
+      "pooled": "not calibrated",
+      "seriesAlike": "not calibrated",
+      "rule": "not calibrated"
+     },
+     "binWeightedWord": "not calibrated",
+     "strictest": "not calibrated"
+    }
+   },
+   "B": {
+    "peakRise": {
+     "n": 882,
+     "delta": 1.339,
+     "sigmaM": 0.356
+    },
+    "storedHeadTemperature": {
+     "n": 1157,
+     "delta": 1.363,
+     "sigmaM": 0.33
+    },
+    "peakCelsiusRatio": {
+     "n": 882,
+     "q1": 1.015,
+     "median": 1.214,
+     "q3": 1.587
+    },
+    "headCrossing60": {
+     "delta": 1.366,
+     "sigmaM": 0.605,
+     "timeRatio": {
+      "n": 270,
+      "q1": 0.787,
+      "median": 1.115,
+      "q3": 1.429
+     },
+     "earlyClosures": 1,
+     "misses": 8
+    },
+    "headHeatDose": {
+     "delta": 0.967,
+     "sigmaM": 0.406,
+     "timeRatio": {
+      "n": 782,
+      "q1": 0.669,
+      "median": 0.845,
+      "q3": 1.124
+     },
+     "earlyClosures": 5,
+     "misses": 36
+    },
+    "endDoseRatio": {
+     "n": 882,
+     "q1": 0.813,
+     "median": 1.471,
+     "q3": 4.605
+    }
+   }
+  }
+ }
+}
