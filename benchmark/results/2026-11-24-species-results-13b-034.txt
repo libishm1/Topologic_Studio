@@ -1,0 +1,34 @@
+2026-11-24-species-13b-034.json beside 2026-11-13-validation-13b-034-sealed.json: 178 runs, 3893 pairs, 0 differences
+
+CO, peak volume fraction (sigma_E 0.19): 16 devices, 5 with a measured peak of zero or less; status {"ok":16}
+  all pairs, wet                   0.34      5 | pooled    9   2.16   1.87 | 10 bins    9   0.45   1.97 | series alike    9   1.83   1.86 | rule    9   2.16   1.87 | in band 0/2 | not calibrated
+  all pairs, dry                   0.34      5 | pooled    9   2.23   1.83 | 10 bins    9   0.48   1.94 | series alike    9   1.90   1.82 | rule    9   2.23   1.83 | in band 0/2 | not calibrated
+  at or above 0.0001, wet          0.34      8 | pooled    8   1.56   1.83 | 10 bins    8   0.35   1.87 | series alike    8   1.39   1.76 | rule    8   1.56   1.83 | in band 1/2 | not calibrated
+  at or above 0.0001, dry          0.34      8 | pooled    8   1.60   1.79 | 10 bins    8   0.37   1.84 | series alike    8   1.44   1.73 | rule    8   1.60   1.79 | in band 1/2 | not calibrated
+  at or above 0.0002, wet          0.34     10 | pooled    6   1.24   1.94 | 10 bins    6   0.29   1.80 | series alike    6   1.34   1.77 | rule    6   1.24   1.94 | in band 0/2 | not calibrated
+  at or above 0.0002, dry          0.34     10 | pooled    6   1.33   1.91 | 10 bins    6   0.32   1.78 | series alike    6   1.43   1.74 | rule    6   1.33   1.91 | in band 0/2 | not calibrated
+  decides: {"0.34":"not calibrated"}
+
+Asphyxiant dose (sigma_E 0.19 for the ratio, 0.07 for the time): 14 points, 5 with a measured CO of zero throughout; status {"ok":14,"too few samples":2}
+  ratio, all points, wet           0.34      5 | pooled    9 537.15   2.77 | 10 bins    9 107.32   2.18 | series alike    9 638.46   2.74 | rule    9 537.15   2.77 | in band 0/2 | not calibrated
+  ratio, all points, dry           0.34      5 | pooled    9 511.01   2.81 | 10 bins    9  94.80   2.20 | series alike    9 612.22   2.78 | rule    9 511.01   2.81 | in band 0/2 | not calibrated
+  ratio, without the po, wet       0.34      0 | pooled    9 537.15   2.77 | 10 bins    9 107.32   2.18 | series alike    9 638.46   2.74 | rule    9 537.15   2.77 | in band 0/2 | not calibrated
+  ratio, without the po, dry       0.34      0 | pooled    9 511.01   2.81 | 10 bins    9  94.80   2.20 | series alike    9 612.22   2.78 | rule    9 511.01   2.81 | in band 0/2 | not calibrated
+  time to 0.3, all points, wet     0.34  pair 3 unresolved 0 early 2 miss 0 neither 9 | misses 0.0 % | pooled    3   0.46   0.46 | 10 bins    3   0.45   0.40 | series alike    3   0.52   0.44 | not calibrated
+  time to 0.3, all points, dry     0.34  pair 3 unresolved 0 early 2 miss 0 neither 9 | misses 0.0 % | pooled    3   0.51   0.53 | 10 bins    3   0.49   0.46 | series alike    3   0.58   0.50 | not calibrated
+  time to 0.3, without the po, wet 0.34  pair 3 unresolved 0 early 2 miss 0 neither 4 | misses 0.0 % | pooled    3   0.46   0.46 | 10 bins    3   0.45   0.40 | series alike    3   0.52   0.44 | not calibrated
+  time to 0.3, without the po, dry 0.34  pair 3 unresolved 0 early 2 miss 0 neither 4 | misses 0.0 % | pooled    3   0.51   0.53 | 10 bins    3   0.49   0.46 | series alike    3   0.58   0.50 | not calibrated
+  decides: {"ratio":{"0.34":"not calibrated"},"time":{"0.34":"not calibrated"}}
+
+Time to a visibility of 10 m (K 0.3 per metre, obscuration 25.92 %/m; sigma_E 0.07): {"nistnrc smoke: ok":10,"fse soot: no measurement":3}
+  time to 10 m                     0.34  pair 8 unresolved 0 early 2 miss 0 neither 0 | misses 0.0 % | pooled    8   0.69   0.10 | 10 bins    8   0.68   0.12 | series alike    8   0.69   0.10 | not calibrated
+
+The model alone at each tree's 1.8 m cell: 541 cells; which closure comes first: {"temperature":506,"temperature+visibility":21,"none in the run":8,"temperature+heatDose":2,"visibility":4}
+  closes: 533 of 541, median 10 s
+  temperature: 531 of 541, median 10 s
+  visibility: 83 of 541, median 145 s
+  asphyxiantDose: 201 of 541, median 205 s
+  heatDose: 522 of 541, median 60 s
+  co2TwoPercent: 369 of 541, median 44.3 s
+
+wrote benchmark/results/2026-11-24-species-results-13b-034.json
