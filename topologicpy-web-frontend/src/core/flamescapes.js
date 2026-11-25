@@ -329,12 +329,25 @@ export const DEFAULTS = Object.freeze({
   // above 600 C it burns freely. T_c and Y_min are the fuel's (FLAME_LIMITS).
   // It acts on the fuel vapour's combustion (chemistry), on the burner
   // (burnInCell: fuel a cell may not burn goes on to the next and then waits,
-  // as fuel that finds no oxygen does). A
+  // as fuel that finds no oxygen does) and, with twoStepCO, on step 2. A
   // solid's surface oxidation is left as it is: it is no gas flame, and it
   // is already first order in the oxygen beside it. 0 leaves every path as
   // before. CPU only: with 1 a scene leaves the GPU (flamescapesGpu.js
   // supported). Off until its checks pass and the user agrees.
   oxygenLimit: 0,
+  // CO in two steps (calibration plan 16.61, item 5; the method of FDS's
+  // simple chemistry with two reactions, twoStepOf): gas fuel burns first to
+  // CO (two thirds of its carbon), soot (the rest) and water, with the
+  // oxygen that needs; the CO and soot beyond the fuel's final yields are
+  // the intermediate products, carried with the gas (sim.Yi) and burnt to
+  // CO2 by the oxygen left: at once in a burner's cell, elsewhere at the
+  // mixing rate 1 - exp(-dt / tau), tau the smaller of sqrt(2 h / g) and
+  // h^2 / D. Complete combustion gives the fuel's own yields and heat. It
+  // acts on the fuel vapour's combustion and on the burner; a solid's
+  // surface oxidation burns in one step as before. 0 leaves every path as
+  // before, and sim.Yi is null. CPU only, as oxygenLimit. Off until its
+  // checks pass and the user agrees.
+  twoStepCO: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -488,6 +501,45 @@ export function oxygenLimitOf(fuel) {
  */
 export function oxygenLimitAt(limit, T, Ta) {
   return T < FREE_BURN_TEMPERATURE ? (limit.yMin * (limit.Tc - T)) / (limit.Tc - Ta) : 0;
+}
+
+/** The share of a fuel's carbon that step 1 turns to CO; the rest is soot. FDS's default (Source/read.f90 line 5020). */
+export const FUEL_CARBON_TO_CO = 2 / 3;
+/**
+ * Step 2's heats: CO + 1/2 O2 -> CO2 gives 283.0 kJ per mol of CO, and
+ * C + O2 -> CO2 393.5 kJ per mol of carbon (soot as graphite), from the
+ * standard enthalpies of formation of CO (-110.5 kJ/mol) and CO2 (-393.5
+ * kJ/mol; NIST-JANAF tables). J per kg of CO and of soot, with this
+ * solver's molar masses.
+ */
+export const HEAT_CO = 283.0e3 / 0.028;
+export const HEAT_SOOT = 393.5e3 / 0.012;
+/** Step 2's oxygen and CO2 per kg of CO and of soot burnt (28 + 16 = 44, 12 + 32 = 44). */
+const O2_PER_CO = 16 / 28, O2_PER_SOOT = 32 / 12, CO2_PER_CO = 44 / 28, CO2_PER_SOOT = 44 / 12;
+/** The intermediate products' two parts per cell in sim.Yi, as mass fractions of the gas: the CO and the soot that step 2 will burn. */
+export const NI = 2;
+
+/**
+ * A fuel's two steps (twoStepCO; calibration plan 16.61, item 5), from its
+ * one-step products `st` (stoichiometry), per kg of fuel. The fuel's carbon
+ * is what its final products hold. Step 1 turns FUEL_CARBON_TO_CO of it to
+ * CO and the rest to soot, and all the hydrogen to water (the fuel's final
+ * water), as FDS's two-reaction simple chemistry does (Source/read.f90 lines
+ * 3899 to 3912), with oxygen `o2`, giving `co` and `soot` and the heat
+ * `heat`. Of these, `xco` and `xsoot` are beyond the fuel's final yields:
+ * step 2 burns them to CO2, which is exactly the fuel's final CO2, with the
+ * rest of the oxygen, and gives HEAT_CO and HEAT_SOOT per kg. Mass, carbon
+ * and oxygen close step by step, and the two steps' heats sum to the fuel's.
+ */
+export function twoStepOf(st) {
+  const carbon = (st.co2 * 12) / 44 + (st.co * 12) / 28 + st.soot;
+  const co = (FUEL_CARBON_TO_CO * carbon * 28) / 12;
+  const soot = (1 - FUEL_CARBON_TO_CO) * carbon;
+  const xco = co - st.co, xsoot = soot - st.soot;
+  if (xco < -1e-12 || xsoot < -1e-12) throw new Error("twoStepCO: a fuel's final CO or soot yield exceeds what step 1 makes of its carbon (two thirds to CO, a third to soot).");
+  const o2 = st.o2 - O2_PER_CO * xco - O2_PER_SOOT * xsoot;
+  if (o2 < -1e-9) throw new Error("twoStepCO: a fuel's oxygen (its heat by Huggett's constant) is less than step 2 alone needs for its yields.");
+  return { o2: Math.max(0, o2), co, soot, xco: Math.max(0, xco), xsoot: Math.max(0, xsoot), heat: st.heat - HEAT_CO * Math.max(0, xco) - HEAT_SOOT * Math.max(0, xsoot) };
 }
 
 /**
@@ -645,6 +697,18 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
   sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
   if (sim.limits && sim.burner) sim.burner.limit = oxygenLimitOf(scene.burner.fuel || METHANE);
+  // Item 5 (plan 16.61): each fuel's two steps, the burner's, and the intermediate products' field (NI parts a
+  // cell); null with twoStepCO 0 (the one test of the flag here).
+  sim.two = P.twoStepCO > 0 ? stoich.map(twoStepOf) : null;
+  sim.Yi = sim.two ? new Float32Array(N * NI) : null;
+  if (sim.two && sim.burner) {
+    sim.burner.two = twoStepOf(sim.burner.stoich);
+    // The heat its fuel gave off this step (J), and the radiant part of step 2's heat away from its cells, which its rays carry next step.
+    sim.burner.stepHeat = 0;
+    sim.burner.lateRadiant = 0;
+    sim.burner.lateRadiated = 0;
+  }
+  if (sim.two) Object.assign(sim.stats, { stepTwoHeat: 0, sootOxidised: 0 });
   return sim;
 }
 
@@ -2075,6 +2139,8 @@ function advect(sim, dt) {
   // of an exact zero), three of the seven samples a face takes (2026-11-09).
   const u1 = nx + 1, vk = nx * (ny + 1), wk = nx * ny, uk = (nx + 1) * ny;
   const T = copyOf(sim, "T0", sim.T), Y = copyOf(sim, "Y0", sim.Y);
+  // Item 5 (plan 16.61): the intermediate products move as the species do; null when off.
+  const Yi = sim.Yi && !(sim.P.conservative > 0) ? copyOf(sim, "Yi0", sim.Yi) : null;
   for (let k = 0; k < nz; k += 1) {
     for (let j = 0; j < ny; j += 1) {
       for (let i = 0; i <= nx; i += 1) {
@@ -2164,6 +2230,13 @@ function advect(sim, dt) {
           for (let r = 0; r < 8; r += 1) acc += weight[r] * Y[corner[r] * NS + q];
           sim.Y[c * NS + q] = acc / total;
         }
+        if (Yi) {
+          for (let q = 0; q < NI; q += 1) {
+            let acc = 0;
+            for (let r = 0; r < 8; r += 1) acc += weight[r] * Yi[corner[r] * NI + q];
+            sim.Yi[c * NI + q] = acc / total;
+          }
+        }
       }
     }
   }
@@ -2201,12 +2274,23 @@ function transportGas(sim, dt, u, v, w) {
   // error, 5 % of the heat in the sealed box's mixing).
   const rho0 = workArray(sim, "gasRho0", N, Float64Array);
   const ry0 = workArray(sim, "gasRY0", N * NS, Float64Array);
+  // Item 5 (plan 16.61): the intermediate products' parts, moved as the species are (none outside the domain); null when off.
+  const X = sim.Yi ? workArray(sim, "gasX", N * NI, Float64Array) : null;
+  const dX = X ? workArray(sim, "gasDX", N * NI, Float64Array) : null;
+  const rx0 = X ? workArray(sim, "gasRX0", N * NI, Float64Array) : null;
+  const fx = new Float64Array(NI);
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
     rho[c] = rho0[c] = gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
     for (let q = 0; q < NS; q += 1) {
       Y[c * NS + q] = sim.Y[c * NS + q];
       ry0[c * NS + q] = rho[c] * Y[c * NS + q];
+    }
+    if (X) {
+      for (let q = 0; q < NI; q += 1) {
+        X[c * NI + q] = sim.Yi[c * NI + q];
+        rx0[c * NI + q] = rho[c] * X[c * NI + q];
+      }
     }
   }
   const rhoA = sim.rho0;
@@ -2220,6 +2304,7 @@ function transportGas(sim, dt, u, v, w) {
   const sweep = (n, stride, lines, vel, ground) => {
     dm.fill(0);
     dY.fill(0);
+    if (dX) dX.fill(0);
     dd.fill(0);
     for (let l = 0; l < lines.length; l += 1) {
       const base = lines[l];
@@ -2267,6 +2352,24 @@ function transportGas(sim, dt, u, v, w) {
           }
           fy[q] = m * yf;
         }
+        if (X) {
+          for (let q = 0; q < NI; q += 1) {
+            const yd = from === -1 ? 0 : X[from * NI + q];
+            const ya = to === -1 ? 0 : X[to * NI + q];
+            let yf = yd;
+            if (back !== -2) {
+              const dy = ya - yd;
+              if (dy !== 0) {
+                const yb = back === -1 ? 0 : X[back * NI + q];
+                const t = (yd - yb) / dy;
+                yf += 0.5 * ((t + Math.abs(t)) / (1 + Math.abs(t))) * (1 - courant) * dy;
+              }
+            }
+            fx[q] = m * yf;
+          }
+          if (from >= 0) for (let q = 0; q < NI; q += 1) dX[from * NI + q] -= fx[q];
+          if (to >= 0) for (let q = 0; q < NI; q += 1) dX[to * NI + q] += fx[q];
+        }
         if (from >= 0) {
           dm[from] -= m;
           for (let q = 0; q < NS; q += 1) dY[from * NS + q] -= fy[q];
@@ -2292,6 +2395,7 @@ function transportGas(sim, dt, u, v, w) {
         const y = Y[c * NS + q];
         Y[c * NS + q] = Math.min(1, Math.max(0, (before * y + ry0[c * NS + q] * dd[c] + dY[c * NS + q]) / after));
       }
+      if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + rx0[c * NI + q] * dd[c] + dX[c * NI + q]) / after));
       rho[c] = after;
     }
   };
@@ -2320,6 +2424,7 @@ function transportGas(sim, dt, u, v, w) {
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
     for (let q = 0; q < NS; q += 1) sim.Y[c * NS + q] = Y[c * NS + q];
+    if (X) for (let q = 0; q < NI; q += 1) sim.Yi[c * NI + q] = X[c * NI + q];
     sim.T[c] = (gasDensity(1, sim.Y, c * NS) * zonePressure(sim, c)) / rho[c];
   }
 }
@@ -2422,18 +2527,22 @@ export function ducts(sim, dt) {
   if (!(f > 0)) return;
   const S = D.systems;
   const mass = new Float64Array(S), heat = new Float64Array(S), species = new Float64Array(S * NS);
+  // Item 5 (plan 16.61): the intermediate products go through the ducts as the species do; null when off.
+  const Yi = sim.Yi, inter = Yi ? new Float64Array(S * NI) : null;
   for (let q = 0; q < D.cells.length; q += 1) {
     const c = D.cells[q], s = D.system[q];
     const m = f * sim.rho[c] * sim.V;
     mass[s] += m;
     heat[s] += m * sim.T[c];
     for (let i = 0; i < NS; i += 1) species[s * NS + i] += m * sim.Y[c * NS + i];
+    if (Yi) for (let i = 0; i < NI; i += 1) inter[s * NI + i] += m * Yi[c * NI + i];
   }
   for (let q = 0; q < D.cells.length; q += 1) {
     const c = D.cells[q], s = D.system[q];
     if (!(mass[s] > 0)) continue;
     sim.T[c] = (1 - f) * sim.T[c] + (f * heat[s]) / mass[s];
     for (let i = 0; i < NS; i += 1) sim.Y[c * NS + i] = (1 - f) * sim.Y[c * NS + i] + (f * species[s * NS + i]) / mass[s];
+    if (Yi) for (let i = 0; i < NI; i += 1) Yi[c * NI + i] = (1 - f) * Yi[c * NI + i] + (f * inter[s * NI + i]) / mass[s];
   }
 }
 
@@ -2444,6 +2553,8 @@ function diffuse(sim, dt) {
   const Y = copyOf(sim, "Y0", sim.Y);
   const T = copyOf(sim, "T0", sim.T);
   const topo = topology(sim);
+  // Item 5 (plan 16.61): the intermediate products diffuse as the species do; null when off.
+  const Yi = sim.Yi ? copyOf(sim, "Yi0", sim.Yi) : null;
   const off = topo.offsets;
   // rho D per open cell; a face takes the mean of its two cells, so the
   // species mass flux rho D (Y_n - Y_c) / h is the same seen from both sides
@@ -2467,6 +2578,7 @@ function diffuse(sim, dt) {
         const n = c + off[d];
         const lamD = Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
+        if (Yi) for (let s2 = 0; s2 < NI; s2 += 1) sim.Yi[c * NI + s2] += lamD * (Yi[n * NI + s2] - Yi[c * NI + s2]);
         sim.T[c] += lamT * (T[n] - T[c]);
       }
     }
@@ -2505,6 +2617,10 @@ function chemistry(sim, dt) {
   const sys = sim.systems;
   if (sys) sys.update(sim.time);
   const limits = sim.limits;
+  // Item 5 (plan 16.61): each fuel's two steps and the intermediate products; null when off.
+  const two = sim.two, Yi = sim.Yi;
+  // The share of step 2's heat that a burner with a radiant fraction radiates (burnerStep carries it next step).
+  const lateShare = Yi && sim.burner && sim.burner.two && sim.burner.dirs.length > 0 ? sim.burner.radiantFraction : 0;
   sim.burning.fill(0);
   if (!sim.solidLoss) sim.solidLoss = new Float32Array(sim.N);
   sim.solidLoss.fill(0);
@@ -2666,15 +2782,35 @@ function chemistry(sim, dt) {
         const cO = (sim.rho[c] * yO) / MOLAR[SPECIES.O2];
         const omega = arrhenius(P.gasA, P.gasE, Teff) * cF ** (P.gasFuelExponent - 1) * cO ** P.gasOxygenExponent;
         let dF = yF * mass * (1 - survives(omega, dt));
-        dF = Math.min(dF, (yO * mass) / st.o2);
+        // Item 5 (plan 16.61): with two steps the vapour takes step 1's oxygen and gives step 1's heat.
+        const st1 = two ? two[kindF] : null;
+        dF = Math.min(dF, (yO * mass) / (st1 ? st1.o2 : st.o2));
         if (dF > 1e-12) {
-          addProducts(sim, c, st, dF, true);
-          const heat = dF * st.heat;
+          if (st1) addStepOne(sim, c, st, st1, dF, true);
+          else addProducts(sim, c, st, dF, true);
+          const heat = dF * (st1 ? st1.heat : st.heat);
           sim.T[c] += heat / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
           sim.burning[c] = 1;
           if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+        }
+      }
+      // Item 5 (plan 16.61), step 2: the cell's intermediate products burn with the oxygen left, the share
+      // 1 - exp(-dt / tau) of them that mixes in the step (mixingTime). Not under the oxygen limit when that
+      // is on (the burner's fuel's, else the cell's vapour's), nor in a room whose clean agent is at or above
+      // the class A extinguishing concentration.
+      if (Yi && (Yi[c * NI] > 1e-12 || Yi[c * NI + 1] > 1e-12) && sim.Y[c * NS + SPECIES.O2] > 1e-6) {
+        const limit = limits ? (sim.burner && sim.burner.limit) || limits[sim.fuelVapourKind?.[c] ?? 0] : null;
+        const quenched = limit && sim.Y[c * NS + SPECIES.O2] < oxygenLimitAt(limit, sim.T[c], P.ambient);
+        const agent = sys && sys.room[c] && sys.state[sys.room[c] * STATE.stride + STATE.agent] >= sys.state[sys.room[c] * STATE.stride + STATE.extA];
+        if (!quenched && !agent) {
+          const heat = burnIntermediates(sim, c, -Math.expm1(-dt / mixingTime(sim, c)));
+          if (heat > 0) {
+            sim.T[c] += ((1 - lateShare) * heat) / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+            if (lateShare > 0) sim.burner.lateRadiant += lateShare * heat;
+            released += heat;
+          }
         }
       }
     }
@@ -2876,6 +3012,14 @@ export function changeGas(sim, c, delta) {
   total += Math.max(0, n2);
   if (!(total > 0)) return;
   for (let q = 0; q < NS; q += 1) sim.Y[o + q] = scratch[q] / total;
+  // Item 5 (plan 16.61): the intermediate products' masses, with deltaI's change (cleared here), over the cell's new mass.
+  const Yi = sim.Yi;
+  if (Yi) {
+    for (let q = 0; q < NI; q += 1) {
+      Yi[c * NI + q] = Math.max(0, Yi[c * NI + q] * mass + deltaI[q]) / total;
+      deltaI[q] = 0;
+    }
+  }
   sim.rho[c] = total / sim.V;
   // A sealed region's gas gains or loses only what its cells' species do (pressureZones).
   const Z = sim.zones;
@@ -2883,6 +3027,8 @@ export function changeGas(sim, c, delta) {
 }
 
 const delta = new Float64Array(NS);
+/** With twoStepCO: the change (kg) of the intermediate products' two parts that the next changeGas applies and clears. */
+const deltaI = new Float64Array(NI);
 
 /** Put dm kg of one species into a gas cell. */
 function addGas(sim, c, s, dm) {
@@ -2908,6 +3054,79 @@ function addProducts(sim, c, st, dm, vapour = false) {
   if (vapour) delta[SPECIES.FUEL] = -dm;
   changeGas(sim, c, delta);
   sim.stats.sootReleased += st.soot * dm;
+}
+
+/**
+ * Step 1 of two (twoStepCO; twoStepOf) for dm kg of fuel: its oxygen taken,
+ * CO, soot and the fuel's water made, and the CO and soot beyond the fuel's
+ * final yields entered as intermediate products. From fuel vapour (`vapour`)
+ * the vapour is taken from the gas too.
+ */
+function addStepOne(sim, c, st, two, dm, vapour = false) {
+  delta.fill(0);
+  delta[SPECIES.O2] = -two.o2 * dm;
+  delta[SPECIES.CO] = two.co * dm;
+  delta[SPECIES.SOOT] = two.soot * dm;
+  delta[SPECIES.H2O] = st.h2o * dm;
+  if (vapour) delta[SPECIES.FUEL] = -dm;
+  deltaI[0] = two.xco * dm;
+  deltaI[1] = two.xsoot * dm;
+  changeGas(sim, c, delta);
+  sim.stats.sootReleased += two.soot * dm;
+}
+
+/**
+ * Step 2 of two (twoStepCO) in cell c: the share `share` of its intermediate
+ * products burns to CO2, as far as the cell's oxygen allows, CO and soot in
+ * the proportion the cell holds them (CO + 1/2 O2 -> CO2, C + O2 -> CO2),
+ * and never more than the CO and soot the cell has (the transport limits
+ * each field by itself, so a cell's awaiting part can pass its CO or soot by
+ * a little; it is kept, and burns where its CO or soot is).
+ * Returns the heat given off, J; the caller puts it in the gas.
+ */
+function burnIntermediates(sim, c, share) {
+  const Yi = sim.Yi, o = c * NS, oi = c * NI;
+  const mass = sim.rho[c] * sim.V;
+  let dco = Math.min(Yi[oi], sim.Y[o + SPECIES.CO]) * mass * share, dsoot = Math.min(Yi[oi + 1], sim.Y[o + SPECIES.SOOT]) * mass * share;
+  const need = O2_PER_CO * dco + O2_PER_SOOT * dsoot;
+  if (!(need > 0)) return 0;
+  const have = sim.Y[o + SPECIES.O2] * mass;
+  if (!(have > 0)) return 0;
+  if (need > have) {
+    dco *= have / need;
+    dsoot *= have / need;
+  }
+  delta.fill(0);
+  delta[SPECIES.O2] = -(O2_PER_CO * dco + O2_PER_SOOT * dsoot);
+  delta[SPECIES.CO] = -dco;
+  delta[SPECIES.SOOT] = -dsoot;
+  delta[SPECIES.CO2] = CO2_PER_CO * dco + CO2_PER_SOOT * dsoot;
+  deltaI[0] = -dco;
+  deltaI[1] = -dsoot;
+  changeGas(sim, c, delta);
+  // The soot budget (stats.sootReleased) is of soot that stays soot: what step 2 burns is taken back.
+  sim.stats.sootReleased -= dsoot;
+  sim.stats.sootOxidised += dsoot;
+  const heat = HEAT_CO * dco + HEAT_SOOT * dsoot;
+  sim.stats.stepTwoHeat += heat;
+  return heat;
+}
+
+/**
+ * The mixing time of a cell (twoStepCO, step 2 away from a burner's cells),
+ * s: the smaller of the diffusion time h^2 / D and the buoyant time
+ * sqrt(2 h / g), the two of the four times of FDS's mixing model that this
+ * solver can form (Technical Reference Guide, the combustion chapter's
+ * mixing time; Source/fire.f90 lines 924 to 946). FDS takes the smallest of
+ * these, a time from its subgrid kinetic energy and a flame time; this
+ * solver has no subgrid kinetic energy, so its mixing is never faster than
+ * FDS's.
+ */
+function mixingTime(sim, c) {
+  const { P, grid } = sim;
+  const h = grid.h;
+  const D = P.diffusivity * Math.pow(sim.T[c] / P.ambient, 1.75);
+  return Math.min((h * h) / Math.max(D, 1e-12), Math.sqrt((2 * h) / Math.max(Math.abs(P.gravity), 1e-12)));
 }
 
 // ---------------------------------------------------------- heat transfer
@@ -3424,6 +3643,8 @@ export function deposition(sim, dt) {
     const dm = sim.rho[c] * ys * sim.V * -Math.expm1((-rate * dt) / h);
     delta.fill(0);
     delta[SPECIES.SOOT] = -dm;
+    // Item 5 (plan 16.61): the soot that awaits step 2 deposits in the same share.
+    if (sim.Yi) deltaI[1] = -dm * Math.min(1, sim.Yi[c * NI + 1] / ys);
     changeGas(sim, c, delta);
     sim.sootDeposit[c] += dm;
     sim.stats.sootDeposited += dm;
@@ -3744,6 +3965,8 @@ function ventLeaks(sim, dt) {
       for (let s = 0; s < NS; s += 1) sim.Y[o + s] = (sim.Y[o + s] * m + (s === SPECIES.O2 ? Y_O2_AIR * dm : 0)) / (m + dm);
       sim.T[c] = H / ((m + dm) * mixtureCp(sim.Y, o));
       D[q] = Math.log1p(dm / m) / dt;
+      // Item 5 (plan 16.61): the air drawn in holds no intermediate products.
+      if (sim.Yi) for (let s = 0; s < NI; s += 1) sim.Yi[c * NI + s] = (sim.Yi[c * NI + s] * m) / (m + dm);
       sim.stats.leakMass -= dm;
       sim.stats.leakEnthalpy -= dm * CP_AIR * sim.P.ambient;
     }
@@ -3801,6 +4024,8 @@ export function pressureZones(sim, leakDt = 0) {
       for (let s = 0; s < NS; s += 1) sim.Y[o + s] = (sim.Y[o + s] * m + (s === SPECIES.O2 ? Y_O2_AIR * dm : 0)) / (m + dm);
       sim.T[c] = H / ((m + dm) * mixtureCp(sim.Y, o));
       sim.rho[c] = (m + dm) / sim.V;
+      // Item 5 (plan 16.61): the air drawn in holds no intermediate products.
+      if (sim.Yi) for (let s = 0; s < NI; s += 1) sim.Yi[c * NI + s] = (sim.Yi[c * NI + s] * m) / (m + dm);
       Z.source[z] += dm;
       sim.stats.leakMass -= dm;
       sim.stats.leakEnthalpy -= dm * CP_AIR * Ta;
@@ -3870,6 +4095,7 @@ function boundaries(sim) {
     sim.T[c] = P.ambient;
     for (let q = 0; q < NS; q += 1) sim.Y[c * NS + q] = 0;
     sim.Y[c * NS + SPECIES.O2] = Y_O2_AIR;
+    if (sim.Yi) for (let q = 0; q < NI; q += 1) sim.Yi[c * NI + q] = 0;
     sim.rho[c] = sim.rho0;
   };
   for (let k = 0; k < nz; k += 1) {
@@ -4437,6 +4663,8 @@ function burnInCell(sim, b, c, fuel) {
   // Item 4 (plan 16.61): nothing under the fuel's oxygen limit at the cell's gas temperature (b.limit is unset when off).
   if (b.limit && sim.Y[c * NS + SPECIES.O2] < oxygenLimitAt(b.limit, sim.T[c], sim.P.ambient)) return 0;
   const mass = sim.rho[c] * sim.V;
+  // Item 5 (plan 16.61): in two steps (b.two is unset when off).
+  if (b.two) return burnInCellTwo(sim, b, c, fuel, mass);
   const burnt = Math.min(fuel, Math.max(0, (sim.Y[c * NS + SPECIES.O2] * mass) / b.stoich.o2));
   if (!(burnt > 0)) return 0;
   const Ta = sim.P.ambient;
@@ -4444,6 +4672,38 @@ function burnInCell(sim, b, c, fuel) {
   addProducts(sim, c, b.stoich, burnt);
   sim.T[c] = Ta + (excess + (1 - b.radiantFraction) * burnt * b.stoich.heat) / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
   return burnt;
+}
+
+/**
+ * burnInCell in two steps (twoStepCO): up to `fuel` kg does step 1 as far as
+ * the cell's oxygen allows at step 1's need, and then the cell's
+ * intermediate products, these and any it held, burn at once with the
+ * oxygen left (the flame's own cell is taken as mixed, as burnInCell takes
+ * it for the fuel). The convective part of both heats goes into the gas;
+ * the heat is added to b.stepHeat. Returns the kg of fuel that did step 1.
+ */
+function burnInCellTwo(sim, b, c, fuel, mass) {
+  const two = b.two;
+  const burnt = two.o2 > 0 ? Math.min(fuel, Math.max(0, (sim.Y[c * NS + SPECIES.O2] * mass) / two.o2)) : fuel;
+  if (!(burnt > 0)) return 0;
+  const Ta = sim.P.ambient;
+  const excess = mass * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+  addStepOne(sim, c, b.stoich, two, burnt);
+  const heat = burnt * two.heat + burnIntermediates(sim, c, 1);
+  sim.T[c] = Ta + (excess + (1 - b.radiantFraction) * heat) / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+  b.stepHeat += heat;
+  return burnt;
+}
+
+/**
+ * With twoStepCO: the radiant part of step 2's heat that waited for the
+ * burner's rays, when the burner casts none this step, goes into the gas of
+ * its axis cell, so that no heat is lost.
+ */
+function lateToGas(sim, b) {
+  const c = b.axis;
+  sim.T[c] += b.lateRadiant / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+  b.lateRadiant = 0;
 }
 
 /**
@@ -4480,7 +4740,12 @@ export function burnerStep(sim, dt) {
   const burn = fl ? burnInFlame : once ? burnInStamp : burnInCell;
   const E = burnerHeat(b, sim.time, sim.time + dt) + b.pending;
   b.flameCells = 0;
-  if (!(E > 0)) return;
+  // Item 5 (plan 16.61): the step's heat is counted as it is given off (b.two is unset when off).
+  if (b.two) b.stepHeat = 0;
+  if (!(E > 0)) {
+    if (b.lateRadiant > 0) lateToGas(sim, b);
+    return;
+  }
   const n = burnerCells(b, E / dt);
   b.flameCells = n;
   const H = b.stoich.heat;
@@ -4495,12 +4760,24 @@ export function burnerStep(sim, dt) {
   }
   left = Math.max(0, left);
   b.pending = left * H;
-  const burnt = E - b.pending;
+  // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
+  // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
+  const burnt = b.two ? b.stepHeat : E - b.pending;
   b.flameRate = burnt / dt;
-  if (!(burnt > 0)) return;
+  if (!(burnt > 0)) {
+    if (b.lateRadiant > 0) lateToGas(sim, b);
+    return;
+  }
   const convective = (1 - b.radiantFraction) * burnt;
   const rays = b.dirs.length / 3;
-  const radiant = burnt - convective;
+  // With two steps, the radiant part of step 2's heat given off away from the burner's cells since its
+  // last rays (chemistry) leaves with this step's rays; tallied in b.lateRadiated, not in b.radiant.
+  const late = b.lateRadiant > 0 ? b.lateRadiant : 0;
+  if (late > 0) {
+    b.lateRadiated += late;
+    b.lateRadiant = 0;
+  }
+  const radiant = late > 0 ? burnt - convective + late : burnt - convective;
   if (rays && radiant > 0) {
     // Item 8 (plan 16.43, point 18): with gasRadiation the burner's rays are black rays through marchBands; the one flag a call.
     if (sim.P.gasRadiation > 0) burnerBands(sim, b, fl, once, radiant, rays);
@@ -4523,7 +4800,7 @@ export function burnerStep(sim, dt) {
   }
   b.released += burnt;
   b.convective += convective;
-  b.radiant += radiant;
+  b.radiant += late > 0 ? burnt - convective : radiant;
   sim.stats.released += burnt;
 }
 
