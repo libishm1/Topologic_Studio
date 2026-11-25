@@ -1,0 +1,1247 @@
+{
+ "suite": "verification suite, calibration plan 16.61, items 2 and 7",
+ "generated": "2026-11-25T04:48:25.253Z",
+ "node": "v24.21.0",
+ "solver": {
+  "file": "topologicpy-web-frontend/src/core/flamescapes.js",
+  "sha256": "19bed84dd7c2917c9f6c5b92ee85dc49c672d73c8ff9bdbb446cfa6697eb3ac9"
+ },
+ "summary": {
+  "pass": 2,
+  "fail": 7,
+  "recorded": 1
+ },
+ "results": [
+  {
+   "id": 1,
+   "name": "Isothermal through-flow: divergence after the pressure step",
+   "guide": "Checking the divergence constraint, Isothermal Flow (divergence_test_1)",
+   "setup": "No inlet or outlet boundary: air at 20 C set moving at 1 m/s through a 1 m cube of 16 cells a side, open on its four sides and top, for 1 s, with no obstruction and with three fixed blocks (the guide's blocks come and go; a cell here cannot change kind in a test). Exact answer: 0. Solver defaults.",
+   "expected": 0,
+   "got": 0.564609,
+   "error": 0.564609,
+   "unit": "1/s",
+   "mark": "largest |div u| of every step at or under projectionTolerance / h = 0.016 1/s, with and without the blocks",
+   "verdict": "fail",
+   "details": {
+    "largestEmpty": 0.000001540574717462384,
+    "largestWithBlocks": 0.5646088775247335,
+    "medianWithBlocks": 0.07762545347213745,
+    "bound": 0.016,
+    "empty": {
+     "steps": 20,
+     "largest": 0.00000154057,
+     "first": 2.21691e-7,
+     "last": 5.83156e-7,
+     "median": 6.38371e-7,
+     "meanSweeps": 4,
+     "stepsAtSweepCap": 0,
+     "meanSpeedAtEnd": 1,
+     "bound": 0.016
+    },
+    "blocks": {
+     "steps": 21,
+     "largest": 0.564609,
+     "first": 0.564609,
+     "last": 0.0647408,
+     "median": 0.0776255,
+     "meanSweeps": 11.0952,
+     "stepsAtSweepCap": 3,
+     "meanSpeedAtEnd": 0.781789,
+     "bound": 0.016
+    },
+    "sixLinkBound": 0.096,
+    "corridorRecorded": {
+     "default": {
+      "projection": 30,
+      "projectionTolerance": 0.001,
+      "bound": 0.0029411764705882353,
+      "steps": 609,
+      "wallSeconds": 4.65,
+      "largest": 0.0314263,
+      "median": 0.0153865,
+      "meanSweeps": 13.36,
+      "stepsAtSweepCap": 47,
+      "askedM3PerS": 0.148471,
+      "outflowM3PerS": 0.1167,
+      "leftM3PerS": -0.0317711,
+      "leftMagnitudeM3PerS": 0.222102,
+      "arrival10K": {
+       "cell25": 17.7,
+       "cell45": 30.5
+      },
+      "alongMean": [
+       0,
+       0.01021,
+       0.01201,
+       0.01145,
+       0.01063,
+       0.009882,
+       0.009151,
+       0.00857,
+       0.008147,
+       0.007904,
+       0.007797,
+       0.007795,
+       0.0078,
+       0.00775,
+       0.007716,
+       0.007674,
+       0.007489,
+       0.007263,
+       0.007009,
+       0.006861,
+       0.006838,
+       0.006904,
+       0.006869,
+       0.006836,
+       0.006748,
+       0.006612,
+       0.00648,
+       0.006473,
+       0.006431,
+       0.00642,
+       0.006412,
+       0.006425,
+       0.006402,
+       0.006286,
+       0.006152,
+       0.006021,
+       0.005914,
+       0.005833,
+       0.005782,
+       0.005789,
+       0.005818,
+       0.005806,
+       0.005627,
+       0.005384,
+       0.005003,
+       0.0046,
+       0.004175,
+       0.003765,
+       0.00331,
+       0.00273,
+       0.001972,
+       0.001041
+      ],
+      "alongLargest": [
+       0,
+       0.02616,
+       0.03143,
+       0.03121,
+       0.03103,
+       0.03067,
+       0.0304,
+       0.03005,
+       0.02947,
+       0.02879,
+       0.02812,
+       0.02741,
+       0.02663,
+       0.02596,
+       0.02562,
+       0.02537,
+       0.025,
+       0.02477,
+       0.02448,
+       0.02398,
+       0.02316,
+       0.02208,
+       0.02094,
+       0.01968,
+       0.01902,
+       0.0184,
+       0.01787,
+       0.01737,
+       0.01779,
+       0.01828,
+       0.01889,
+       0.0193,
+       0.01964,
+       0.01981,
+       0.01971,
+       0.01937,
+       0.01876,
+       0.01794,
+       0.0169,
+       0.01668,
+       0.01588,
+       0.01656,
+       0.01687,
+       0.01718,
+       0.01739,
+       0.01718,
+       0.01693,
+       0.01687,
+       0.0164,
+       0.01449,
+       0.01098,
+       0.006774
+      ]
+     },
+     "tight": {
+      "projection": 500,
+      "projectionTolerance": 0.00001,
+      "bound": 0.000029411764705882354,
+      "steps": 609,
+      "wallSeconds": 12.9,
+      "largest": 0.00167981,
+      "median": 0.000222339,
+      "meanSweeps": 364.4,
+      "stepsAtSweepCap": 353,
+      "askedM3PerS": 0.149854,
+      "outflowM3PerS": 0.149129,
+      "leftM3PerS": -0.000725359,
+      "leftMagnitudeM3PerS": 0.0128163,
+      "arrival10K": {
+       "cell25": 18,
+       "cell45": 30.4
+      },
+      "alongMean": [
+       0,
+       0.0002908,
+       0.0003482,
+       0.0003463,
+       0.0003436,
+       0.0003402,
+       0.0003363,
+       0.0003322,
+       0.0003282,
+       0.0003243,
+       0.0003203,
+       0.0003162,
+       0.0003121,
+       0.0003081,
+       0.0003038,
+       0.0002994,
+       0.0002949,
+       0.0002904,
+       0.0002858,
+       0.0002811,
+       0.0002762,
+       0.0002712,
+       0.0002661,
+       0.0002608,
+       0.0002554,
+       0.0002499,
+       0.0002444,
+       0.0002386,
+       0.0002325,
+       0.0002261,
+       0.0002194,
+       0.0002123,
+       0.0002049,
+       0.0001972,
+       0.0001891,
+       0.0001808,
+       0.0001724,
+       0.000164,
+       0.0001552,
+       0.0001462,
+       0.0001369,
+       0.0001272,
+       0.0001172,
+       0.0001069,
+       0.00009612,
+       0.00008505,
+       0.00007368,
+       0.00006197,
+       0.00004999,
+       0.00003773,
+       0.00002527,
+       0.0000127
+      ],
+      "alongLargest": [
+       0,
+       0.001401,
+       0.00168,
+       0.001677,
+       0.001672,
+       0.001665,
+       0.001657,
+       0.001647,
+       0.001636,
+       0.001623,
+       0.001608,
+       0.001592,
+       0.001574,
+       0.001555,
+       0.001534,
+       0.001512,
+       0.001489,
+       0.001464,
+       0.001438,
+       0.001411,
+       0.001383,
+       0.001353,
+       0.001323,
+       0.001291,
+       0.001258,
+       0.001224,
+       0.001189,
+       0.001153,
+       0.001116,
+       0.00108,
+       0.001044,
+       0.001007,
+       0.0009687,
+       0.0009294,
+       0.0008889,
+       0.0008472,
+       0.0008043,
+       0.0007637,
+       0.0007251,
+       0.0006843,
+       0.0006415,
+       0.0005963,
+       0.0005492,
+       0.0005002,
+       0.0004494,
+       0.000397,
+       0.0003431,
+       0.0002881,
+       0.0002318,
+       0.0001747,
+       0.0001168,
+       0.00005851
+      ]
+     }
+    }
+   },
+   "wallSeconds": 18.3
+  },
+  {
+   "id": 2,
+   "name": "A block carried by a uniform velocity",
+   "guide": "Scalar Transport, Uniform Velocity Field (move_slug)",
+   "setup": "No periodic boundary: the guide's two slugs (1 on [0.125, 0.375]^2, 1/2 on [0.5, 0.75]^2), cells of 1/80 m, velocity (1, 1) m/s in the plan, Courant number 0.25, diffusivity 0, in a through-flow box 2 m square (one cell deep under a lid); after 1 s each slug should stand 1 m on in x and z, unchanged. Marker: CO in nitrogen's place. Solver defaults otherwise.",
+   "expected": "marker in [0, 1], total 1.000, L2 error 0",
+   "got": "min 0, max 1, total 1, L2 0.04488",
+   "error": "total 1.63e-9; L2 0.04488 (recorded)",
+   "mark": "values in [0, 1] within 1e-6 and the total within 0.1 %; the L2 error is recorded",
+   "verdict": "pass",
+   "details": {
+    "l2": 0.04487998254750503,
+    "courant025": {
+     "courant": 0.25,
+     "steps": 320,
+     "min": 0,
+     "max": 1,
+     "total": 1,
+     "l2": 0.04487998,
+     "peakOfSlug1": 0.9994206,
+     "peakOfSlug2": 0.4997103
+    },
+    "courant05Recorded": {
+     "courant": 0.5,
+     "steps": 160,
+     "min": 0,
+     "max": 1,
+     "total": 1,
+     "l2": 0.04183922,
+     "peakOfSlug1": 0.9997916,
+     "peakOfSlug2": 0.4998958
+    }
+   },
+   "wallSeconds": 37.8
+  },
+  {
+   "id": 3,
+   "name": "Solid-body rotation of a cosine profile: observed order",
+   "guide": "Scalar Transport, Solid Body Rotation Velocity Field (soborot, cosine wave)",
+   "setup": "No inflow boundary that carries a profile: the guide's ring, (1 + cos 4 pi r) / 2 on 0.25 <= r <= 0.75, whole and centred in a 2 m square (one cell deep under a lid), cells of 1/16, 1/32 and 1/64 m, turned for pi/2 s; the exact answer is the starting field. Scalar: u = z, w = -x set again before every step, Courant number 0.25, diffusivity 0. Velocity: rigid rotation is not steady in a box open to still air, so a ring vortex with the same cosine profile of speed, left to the solver (advection and pressure step; the confinement force does not act in a layer one cell deep), at Courant numbers 0.25 and 1.",
+   "expected": "FDS reports order 2 for its CHARM scheme on the scalar; no pass mark here",
+   "got": "scalar order 1.88 (16 to 32), 1.68 (32 to 64); velocity order 0.447, 0.597",
+   "error": "L2 scalar 0.0465, 0.0127, 0.00394; L2 velocity 0.177, 0.13, 0.0861 m/s",
+   "mark": "none: a measurement",
+   "verdict": "recorded",
+   "details": {
+    "scalar": [
+     {
+      "cellsPerMetre": 16,
+      "steps": 101,
+      "l2": 0.04651174,
+      "linf": 0.1487418,
+      "peak": 0.8655194
+     },
+     {
+      "cellsPerMetre": 32,
+      "steps": 202,
+      "l2": 0.01265862,
+      "linf": 0.05571717,
+      "peak": 0.9476637
+     },
+     {
+      "cellsPerMetre": 64,
+      "steps": 403,
+      "l2": 0.003943124,
+      "linf": 0.02120448,
+      "peak": 0.9800283
+     }
+    ],
+    "scalarOrder": [
+     1.877,
+     1.683
+    ],
+    "velocityCourant025": [
+     {
+      "cellsPerMetre": 16,
+      "courant": 0.25,
+      "steps": 101,
+      "l2": 0.177482,
+      "linf": 0.4988765,
+      "energyKept": 0.3412838,
+      "stepsAtSweepCap": 1
+     },
+     {
+      "cellsPerMetre": 32,
+      "courant": 0.25,
+      "steps": 202,
+      "l2": 0.1302036,
+      "linf": 0.389035,
+      "energyKept": 0.4919524,
+      "stepsAtSweepCap": 2
+     },
+     {
+      "cellsPerMetre": 64,
+      "courant": 0.25,
+      "steps": 403,
+      "l2": 0.08606165,
+      "linf": 0.2673789,
+      "energyKept": 0.6548414,
+      "stepsAtSweepCap": 3
+     }
+    ],
+    "velocityOrderCourant025": [
+     0.4469,
+     0.5973
+    ],
+    "velocityCourant1": [
+     {
+      "cellsPerMetre": 16,
+      "courant": 1,
+      "steps": 26,
+      "l2": 0.156885,
+      "linf": 0.4421988,
+      "energyKept": 0.4026354,
+      "stepsAtSweepCap": 8
+     },
+     {
+      "cellsPerMetre": 32,
+      "courant": 1,
+      "steps": 51,
+      "l2": 0.1043461,
+      "linf": 0.315307,
+      "energyKept": 0.5788787,
+      "stepsAtSweepCap": 12
+     },
+     {
+      "cellsPerMetre": 64,
+      "courant": 1,
+      "steps": 101,
+      "l2": 0.07659084,
+      "linf": 0.2331809,
+      "energyKept": 0.7327573,
+      "stepsAtSweepCap": 26
+     }
+    ],
+    "velocityOrderCourant1": [
+     0.5883,
+     0.4461
+    ]
+   },
+   "wallSeconds": 50.6
+  },
+  {
+   "id": 4,
+   "name": "16 kW into a sealed adiabatic 8 m^3 box",
+   "guide": "Specified Heat Flux Boundary Conditions (adiabatic_con_flux)",
+   "setup": "No heat-flux boundary: the solver's own heat source (its pilot, 16 kW for 30 s) in the four gas cells over a 0.4 m square of the floor of a sealed 2 m cube of 0.2 m cells; adiabatic walls, no radiation, no leak. Expected (gamma - 1) Q t / V with the guide's gamma 1.4: 24 kPa.",
+   "expected": 23999.999999999993,
+   "got": 20764.6,
+   "error": "-13.5 %",
+   "unit": "Pa",
+   "mark": "within 2 % of 24 kPa at 30 s",
+   "verdict": "fail",
+   "details": {
+    "errorPercent": -13.48,
+    "heatJ": 480000,
+    "volumeM3": 8,
+    "solverGamma": 1.3986,
+    "expectedWithSolverGammaPa": 23916.1,
+    "errorAgainstSolverGammaPercent": -13.2,
+    "meanTemperatureRiseK": 60.0755,
+    "expectedMeanTemperatureRiseK": 69.1933,
+    "spreadRecorded": {
+     "wholeFloorLayerPa": 23745.9,
+     "everyGasCellPa": 23920.1
+    }
+   },
+   "wallSeconds": 3.1
+  },
+  {
+   "id": 5,
+   "name": "Gas injected into a sealed box",
+   "guide": "Gas Injection via a Non-Isentropic Process (isentropic2)",
+   "setup": "No vent that blows gas in: 0.2 kg of nitrogen at 500 C put into the four cells beside a 0.2 m square of one wall of a sealed, adiabatic 1 m^3 box of nitrogen (0.1 m cells), in 10 s and in 50 s, by the solver's changeGas, mixed with the cell's gas at constant pressure with its enthalpy. The solver's nitrogen cannot be added as a species, so its CO is (the same molar mass and specific heat here).",
+   "expected": "+64,253 Pa, 1.365 kg/m^3, 135.7 C",
+   "got": "10 s: +44189 Pa, 1.364 kg/m^3, 86.116 C; 50 s: +53032.7 Pa, 1.364 kg/m^3, 107.95 C",
+   "error": "largest 36.5 %",
+   "mark": "each of the three within 2 % (the temperature in C), in both injections",
+   "verdict": "fail",
+   "details": {
+    "runs": [
+     {
+      "seconds": 10,
+      "injectedKg": 0.2,
+      "pressureRisePa": 44189,
+      "densityKgM3": 1.363994,
+      "startDensityKgM3": 1.163994,
+      "temperatureC": 86.11616
+     },
+     {
+      "seconds": 50,
+      "injectedKg": 0.2,
+      "pressureRisePa": 53032.7,
+      "densityKgM3": 1.363994,
+      "startDensityKgM3": 1.163994,
+      "temperatureC": 107.9508
+     }
+    ],
+    "errorsPercent": [
+     {
+      "pressureRisePa": -31.2,
+      "densityKgM3": -0.0737,
+      "temperatureC": -36.5
+     },
+     {
+      "pressureRisePa": -17.5,
+      "densityKgM3": -0.0737,
+      "temperatureC": -20.4
+     }
+    ],
+    "solverGamma": 1.39963,
+    "expectedWithSolverGammaPa": 64266.2,
+    "spreadOverEveryCellRecorded": {
+     "seconds": 10,
+     "injectedKg": 0.2,
+     "pressureRisePa": 64311.36,
+     "densityKgM3": 1.363994,
+     "startDensityKgM3": 1.163994,
+     "temperatureC": 135.7972
+    }
+   },
+   "wallSeconds": 4.7
+  },
+  {
+   "id": 6,
+   "name": "1 kg of a species injected is 1 kg found; mass fractions sum to 1",
+   "guide": "Specified Species Mass Flux, Case 2 (species_conservation_2); Realizability of Species Mass Fractions",
+   "setup": "No vent that blows gas in, and the solver cannot tell injected air from the air there: 1 kg of CO2 at 20 C in 25 s (the guide's 1 kg/(m^2 s) over 0.04 m^2) put by changeGas into the four cells beside a 0.2 m square of the wall of one of two sealed 1 m^3 chambers (0.1 m cells) parted by a solid wall. Nitrogen is the remainder of the six tracked fractions, so the sum's check is that they never sum past 1 nor fall below 0.",
+   "expected": "1 kg of CO2 found in the chamber; fractions within 1e-6",
+   "got": "0.58938 kg of 1 kg; fractions' largest excess 0, lowest 0",
+   "error": "-41.1 % of the species",
+   "mark": "the species found within 1 % of 1 kg; the mass fractions within 1e-6",
+   "verdict": "fail",
+   "details": {
+    "injectedKg": 1,
+    "foundKg": 0.589382,
+    "foundOk": false,
+    "fractionsOk": true,
+    "fractionsLargestExcess": 0,
+    "fractionsLowest": 0,
+    "chamberGasGainKg": 1,
+    "zoneMassGainKg": 1,
+    "oxygenChangeKg": 0.0952635,
+    "nitrogenChangeKg": 0.315355,
+    "otherChamberCo2Kg": 0,
+    "otherChamberGasGainKg": 0,
+    "pressureOfAmbient": 2.02995,
+    "spreadOverEveryCellRecorded": {
+     "injectedKg": 1,
+     "foundKg": 1
+    }
+   },
+   "wallSeconds": 4.3
+  },
+  {
+   "id": 7,
+   "name": "A reacting flow: each species' balance closes",
+   "guide": "Mass Balance for Species in a Reacting Flow (mass_balance_reac)",
+   "setup": "The guide's burner (0.25 m^2, to 500 kW in 10 s, held 10 s; a propane-like fuel, its yields assumed) run twice. Sealed: in a sealed adiabatic room 10 x 10 x 5 m (0.5 m cells), where nothing flows in or out and all seven species can be closed. Open: on the ground in the open (6 x 5 x 6 m, 0.25 m cells), the products only (the solver gives no flux through the domain's sides, so oxygen and nitrogen cannot be closed there): what is in the domain plus what its outermost cells held when set back to ambient air, read between the solver's stages. Soot on surfaces is counted from the solver's tally.",
+   "expected": "residual 0 for each species",
+   "got": "largest residual 5.82 % sealed, 3.47 % open",
+   "error": "5.82 % of what is generated",
+   "mark": "every residual under 1 % of what is generated (nitrogen and fuel vapour, of which none is generated, under 1 % of the products)",
+   "verdict": "fail",
+   "details": {
+    "worstSealedPercent": 5.824,
+    "worstOpenPercent": 3.469,
+    "sealed": {
+     "layers": 4,
+     "burntKg": 0.163043,
+     "releasedMJ": 7.5,
+     "pendingMJ": 0,
+     "pressureOfAmbient": 1.04639,
+     "generatedKg": {
+      "fuel": 0,
+      "o2": -0.57554,
+      "co2": 0.464674,
+      "h2o": 0.269181,
+      "soot": 0.00391304,
+      "co": 0.000815217,
+      "n2": 0
+     },
+     "foundKg": {
+      "fuel": 0,
+      "o2": -0.542021,
+      "co2": 0.439295,
+      "h2o": 0.254479,
+      "soot": 0.00369932,
+      "co": 0.000770693,
+      "n2": 0.00680878
+     },
+     "residualPercent": {
+      "fuel": 0,
+      "o2": 5.824,
+      "co2": -5.462,
+      "h2o": -5.462,
+      "soot": -5.462,
+      "co": -5.462,
+      "n2": 0.9219
+     }
+    },
+    "open": {
+     "layers": 9,
+     "burntKg": 0.163043,
+     "releasedMJ": 7.5,
+     "pendingMJ": 7.63685e-18,
+     "generatedKg": {
+      "fuel": 0,
+      "o2": -0.57554,
+      "co2": 0.464674,
+      "h2o": 0.269181,
+      "soot": 0.00391304,
+      "co": 0.000815217,
+      "n2": 0
+     },
+     "foundAndLeftKg": {
+      "fuel": 0,
+      "o2": -6.15598,
+      "co2": 0.448552,
+      "h2o": 0.259842,
+      "soot": 0.00377728,
+      "co": 0.000786933,
+      "n2": -18.5393
+     },
+     "leftKg": {
+      "fuel": 0,
+      "o2": -5.56941,
+      "co2": 0.406015,
+      "h2o": 0.235201,
+      "soot": 0.00341908,
+      "co": 0.000712308,
+      "n2": -16.772
+     },
+     "residualPercent": {
+      "co2": -3.469,
+      "h2o": -3.469,
+      "soot": -3.469,
+      "co": -3.469
+     },
+     "sootLeftBySolverKg": 0.00341908,
+     "sootLeftByHookKg": 0.00341908,
+     "massFloorKg": 0,
+     "courantClamped": 51
+    }
+   },
+   "wallSeconds": 28.7
+  },
+  {
+   "id": 8,
+   "name": "A fire in a room with adiabatic walls: enthalpy out equals heat released",
+   "guide": "Energy Conservation, The Heat from a Fire (energy_budget_adiabatic_walls)",
+   "setup": "The guide's room, 10 x 10 x 5 m with a door and a vent in its ceiling (their sizes are not in the guide: a 2 x 2 m door and a 1 x 1 m vent here), 0.5 m cells, a 1200 kW fire over 1 m^2 risen over 30 s (a propane-like fuel, no radiant part), adiabatic walls, radiation off. The mean over 120 to 180 s of the net enthalpy above ambient carried out through the door and the vent, each face carrying its upwind cell's gas, against the heat released over the same time.",
+   "expected": 1200,
+   "got": 1090.24,
+   "error": "-9.15 %",
+   "unit": "kW",
+   "mark": "the mean enthalpy flow out within 5 % of the heat released",
+   "verdict": "fail",
+   "details": {
+    "errorPercent": -9.147,
+    "window": [
+     120,
+     180
+    ],
+    "heatReleasedKW": 1200,
+    "outDoorKW": 93.7291,
+    "outVentKW": 996.506,
+    "storedInRoomKW": 81.6614,
+    "outPlusStoredOverReleased": 0.97658,
+    "leftDomainKW": 1074.85,
+    "burnerLayers": 6,
+    "pendingMJ": 3.7405e-17,
+    "maxTemperatureK": 871.82,
+    "laterWindowRecorded": {
+     "window": [
+      300,
+      360
+     ],
+     "heatReleasedKW": 1200,
+     "outKW": 1173.05,
+     "storedInRoomKW": 4.40447,
+     "outOverReleased": 0.977542
+    }
+   },
+   "wallSeconds": 147.6
+  },
+  {
+   "id": 9,
+   "name": "Radiation: the box's configuration factors, a bead, a plane layer",
+   "guide": "Radiation inside a Box (radiation_box); Radiation and Thermocouples (TC_view_factor); Radiation from a Layer of Hot Gas (radiation_plane_layer)",
+   "setup": "The radiation stage alone, every temperature set back after each step, black surfaces, the solver's default rays (8 a cell and step, cast from the cell's centre: surfaceRayStart 0). Box: the guide's 1 m cube of 20 cells a side, one wall at 1273.15 K, the factor on the opposite wall's diagonal from 600 steps of 0.1 s. Bead: no thermocouple model, so a lumped solid cell at the middle of a 1 m cube of 21 cells a side, half its walls at 20 C and half at 500 C, its mean temperature over 2000 steps (at 8 rays only: the runs at 2 and 32 rays, recorded in the first run as 371.97 and 371.46 C, were dropped for their cost). Layer: no gas radiation without soot and no infinite layer, so sooty gas at 1273.15 K, 1 m thick and 6 m square between walls at ambient, optical depths 0.01, 0.1, 0.5, 1 and 10 (the guide's table is not in its text), against the exact flux of that finite layer; steps of 0.01 s so the stage's cap on emission does not act.",
+   "expected": "factors 0.1457 to 0.2391; bead 380.3 C; layer (1 - 2 E3(tau)) sigma T^4",
+   "got": "factors' mean error 13.1 %; bead 372 C; layer's largest error 60 %",
+   "error": "box 13.1 %, bead -8.35 K, layer 60 %",
+   "mark": "at 8 rays: the factors' mean absolute error within 5 %, the bead within 5 K, the layer's flux within 5 % at every optical depth; and the box's and the layer's errors smaller at the most rays than at the fewest",
+   "verdict": "fail",
+   "details": {
+    "parts": {
+     "box": false,
+     "bead": false,
+     "layer": false,
+     "falls": true
+    },
+    "at8Rays": {
+     "boxMeanAbsErrorPercent": 13.06,
+     "beadErrorK": -8.355,
+     "layerLargestErrorPercent": 60.02
+    },
+    "guideTableLargestGap": 0.0000492,
+    "box": [
+     {
+      "rays": 2,
+      "surfaceRayStart": 0,
+      "meanAbsErrorPercent": 13.96,
+      "largestAbsErrorPercent": 32.1,
+      "meanErrorPercent": -13.96
+     },
+     {
+      "rays": 8,
+      "surfaceRayStart": 0,
+      "meanAbsErrorPercent": 13.06,
+      "largestAbsErrorPercent": 29.89,
+      "meanErrorPercent": -13.06
+     },
+     {
+      "rays": 32,
+      "surfaceRayStart": 0,
+      "meanAbsErrorPercent": 13.12,
+      "largestAbsErrorPercent": 31,
+      "meanErrorPercent": -13.12
+     },
+     {
+      "rays": 128,
+      "surfaceRayStart": 0,
+      "meanAbsErrorPercent": 13.5,
+      "largestAbsErrorPercent": 31.24,
+      "meanErrorPercent": -13.5
+     }
+    ],
+    "boxRowsAt8Rays": [
+     {
+      "y": 0.025,
+      "exact": 0.14575,
+      "got": 0.10219,
+      "error": -0.2989
+     },
+     {
+      "y": 0.075,
+      "exact": 0.16034,
+      "got": 0.12396,
+      "error": -0.2269
+     },
+     {
+      "y": 0.125,
+      "exact": 0.17482,
+      "got": 0.13859,
+      "error": -0.2072
+     },
+     {
+      "y": 0.175,
+      "exact": 0.18879,
+      "got": 0.15745,
+      "error": -0.166
+     },
+     {
+      "y": 0.225,
+      "exact": 0.20182,
+      "got": 0.17609,
+      "error": -0.1275
+     },
+     {
+      "y": 0.275,
+      "exact": 0.21347,
+      "got": 0.19922,
+      "error": -0.06676
+     },
+     {
+      "y": 0.325,
+      "exact": 0.22334,
+      "got": 0.2051,
+      "error": -0.08165
+     },
+     {
+      "y": 0.375,
+      "exact": 0.23108,
+      "got": 0.2237,
+      "error": -0.03194
+     },
+     {
+      "y": 0.425,
+      "exact": 0.2364,
+      "got": 0.22781,
+      "error": -0.03634
+     },
+     {
+      "y": 0.475,
+      "exact": 0.23912,
+      "got": 0.22406,
+      "error": -0.06295
+     }
+    ],
+    "boxRaysFromFacesRecorded": {
+     "rays": 8,
+     "surfaceRayStart": 1,
+     "meanAbsErrorPercent": 1.198,
+     "largestAbsErrorPercent": 3.864,
+     "meanErrorPercent": 0.02065,
+     "rows": [
+      {
+       "y": 0.025,
+       "exact": 0.14575,
+       "got": 0.14339,
+       "error": -0.01622
+      },
+      {
+       "y": 0.075,
+       "exact": 0.16034,
+       "got": 0.15734,
+       "error": -0.01868
+      },
+      {
+       "y": 0.125,
+       "exact": 0.17482,
+       "got": 0.17385,
+       "error": -0.005542
+      },
+      {
+       "y": 0.175,
+       "exact": 0.18879,
+       "got": 0.19104,
+       "error": 0.0119
+      },
+      {
+       "y": 0.225,
+       "exact": 0.20182,
+       "got": 0.20135,
+       "error": -0.002306
+      },
+      {
+       "y": 0.275,
+       "exact": 0.21347,
+       "got": 0.22172,
+       "error": 0.03864
+      },
+      {
+       "y": 0.325,
+       "exact": 0.22334,
+       "got": 0.22271,
+       "error": -0.002827
+      },
+      {
+       "y": 0.375,
+       "exact": 0.23108,
+       "got": 0.23286,
+       "error": 0.00773
+      },
+      {
+       "y": 0.425,
+       "exact": 0.2364,
+       "got": 0.23703,
+       "error": 0.00266
+      },
+      {
+       "y": 0.475,
+       "exact": 0.23912,
+       "got": 0.23594,
+       "error": -0.01329
+      }
+     ]
+    },
+    "bead": {
+     "rays": 8,
+     "surfaceRayStart": 0,
+     "steps": 2800,
+     "gotC": 371.968,
+     "exactC": 380.3227,
+     "errorK": -8.354633
+    },
+    "beadRaysFromFacesRecorded": {
+     "rays": 8,
+     "surfaceRayStart": 1,
+     "steps": 2800,
+     "gotC": 379.5078,
+     "exactC": 380.3227,
+     "errorK": -0.8148106
+    },
+    "layer": [
+     {
+      "rays": 2,
+      "largestAbsErrorPercent": 60.89,
+      "rows": [
+       {
+        "tau": 0.01,
+        "rays": 2,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.01593029,
+        "exactFinite": 0.01686315,
+        "exactInfinite": 0.01944687,
+        "error": -0.05531923,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.1,
+        "rays": 2,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.1478612,
+        "exactFinite": 0.1543949,
+        "exactInfinite": 0.1674171,
+        "error": -0.04231804,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.5,
+        "rays": 2,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.5503414,
+        "exactFinite": 0.547981,
+        "exactInfinite": 0.5567913,
+        "error": 0.004307532,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 1,
+        "rays": 2,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.815302,
+        "exactFinite": 0.7783237,
+        "exactInfinite": 0.7806161,
+        "error": 0.04751017,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 10,
+        "rays": 2,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 1.608904,
+        "exactFinite": 0.9999929,
+        "exactInfinite": 0.9999929,
+        "error": 0.6089152,
+        "emittedOverUncapped": 1
+       }
+      ]
+     },
+     {
+      "rays": 8,
+      "largestAbsErrorPercent": 60.02,
+      "rows": [
+       {
+        "tau": 0.01,
+        "rays": 8,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.01605663,
+        "exactFinite": 0.01686315,
+        "exactInfinite": 0.01944687,
+        "error": -0.04782729,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.1,
+        "rays": 8,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.1490039,
+        "exactFinite": 0.1543949,
+        "exactInfinite": 0.1674171,
+        "error": -0.03491683,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.5,
+        "rays": 8,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.553958,
+        "exactFinite": 0.547981,
+        "exactInfinite": 0.5567913,
+        "error": 0.01090741,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 1,
+        "rays": 8,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.8192025,
+        "exactFinite": 0.7783237,
+        "exactInfinite": 0.7806161,
+        "error": 0.05252156,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 10,
+        "rays": 8,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 1.600199,
+        "exactFinite": 0.9999929,
+        "exactInfinite": 0.9999929,
+        "error": 0.6002104,
+        "emittedOverUncapped": 1
+       }
+      ]
+     },
+     {
+      "rays": 32,
+      "largestAbsErrorPercent": 60.06,
+      "rows": [
+       {
+        "tau": 0.01,
+        "rays": 32,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.01609586,
+        "exactFinite": 0.01686315,
+        "exactInfinite": 0.01944687,
+        "error": -0.04550088,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.1,
+        "rays": 32,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.1493527,
+        "exactFinite": 0.1543949,
+        "exactInfinite": 0.1674171,
+        "error": -0.0326577,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 0.5,
+        "rays": 32,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.5550083,
+        "exactFinite": 0.547981,
+        "exactInfinite": 0.5567913,
+        "error": 0.01282392,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 1,
+        "rays": 32,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 0.8203332,
+        "exactFinite": 0.7783237,
+        "exactInfinite": 0.7806161,
+        "error": 0.05397442,
+        "emittedOverUncapped": 1
+       },
+       {
+        "tau": 10,
+        "rays": 32,
+        "dt": 0.01,
+        "steps": 10,
+        "got": 1.600613,
+        "exactFinite": 0.9999929,
+        "exactInfinite": 0.9999929,
+        "error": 0.600624,
+        "emittedOverUncapped": 1
+       }
+      ]
+     }
+    ],
+    "layerOpticalDepth10AtTheRunsStepRecorded": {
+     "tau": 10,
+     "rays": 8,
+     "dt": 0.1,
+     "steps": 10,
+     "got": 0.3562751,
+     "exactFinite": 0.9999929,
+     "exactInfinite": 0.9999929,
+     "error": -0.6437224,
+     "emittedOverUncapped": 0.2226443
+    }
+   },
+   "wallSeconds": 295.7
+  },
+  {
+   "id": 10,
+   "name": "A steady insulated steel plate",
+   "guide": "Heat Conduction through Insulated Steel (insulated_steel_plate)",
+   "setup": "The solver's one-dimensional wall (its walls stage alone, defaults: 20 nodes, heat transfer coefficient 10 W/(m^2 K)): 2 cm of insulation, 1 cm of steel and 2 cm of insulation with the guide's properties, the gas held at 480 C on one side and 20 C on the other, for 10 h of 0.1 s steps.",
+   "expected": "1149.43 W/m^2; surfaces 365.06, 250.12, 249.88, 134.94 C",
+   "got": "1143.2 W/m^2 out, 1155.8 in; surfaces 364.42, 248.9, 248.67, 134.32 C",
+   "error": "flux 0.555 %, temperatures 0.487 %",
+   "mark": "the flux at both faces and every node's temperature (in C) within 1 %",
+   "verdict": "pass",
+   "details": {
+    "fluxErrorPercent": 0.555,
+    "temperatureErrorPercent": 0.4866,
+    "exactFluxWm2": 1149.4253,
+    "fluxOutWm2": 1143.1966,
+    "fluxInWm2": 1155.8042,
+    "nodes": 20,
+    "surfaces": [
+     {
+      "depthM": 0,
+      "exactC": 365.057,
+      "gotC": 364.42,
+      "error": -0.001744933
+     },
+     {
+      "depthM": 0.02,
+      "exactC": 250.115,
+      "gotC": 248.899,
+      "error": -0.004861764
+     },
+     {
+      "depthM": 0.03,
+      "exactC": 249.885,
+      "gotC": 248.669,
+      "error": -0.004866238
+     },
+     {
+      "depthM": 0.05,
+      "exactC": 134.943,
+      "gotC": 134.32,
+      "error": -0.004616764
+     }
+    ],
+    "profile": [
+     {
+      "depthM": 0,
+      "exactC": 365.057,
+      "gotC": 364.42
+     },
+     {
+      "depthM": 0.0015613,
+      "exactC": 356.084,
+      "gotC": 355.397
+     },
+     {
+      "depthM": 0.0034349,
+      "exactC": 345.317,
+      "gotC": 344.571
+     },
+     {
+      "depthM": 0.0056832,
+      "exactC": 332.395,
+      "gotC": 331.581
+     },
+     {
+      "depthM": 0.0083812,
+      "exactC": 316.89,
+      "gotC": 315.995
+     },
+     {
+      "depthM": 0.011619,
+      "exactC": 298.283,
+      "gotC": 297.295
+     },
+     {
+      "depthM": 0.014317,
+      "exactC": 282.777,
+      "gotC": 281.713
+     },
+     {
+      "depthM": 0.016565,
+      "exactC": 269.856,
+      "gotC": 268.731
+     },
+     {
+      "depthM": 0.018439,
+      "exactC": 259.088,
+      "gotC": 257.913
+     },
+     {
+      "depthM": 0.02,
+      "exactC": 250.115,
+      "gotC": 248.899
+     },
+     {
+      "depthM": 0.025,
+      "exactC": 250,
+      "gotC": 248.784
+     },
+     {
+      "depthM": 0.03,
+      "exactC": 249.885,
+      "gotC": 248.669
+     },
+     {
+      "depthM": 0.031863,
+      "exactC": 239.179,
+      "gotC": 238.016
+     },
+     {
+      "depthM": 0.034098,
+      "exactC": 226.331,
+      "gotC": 225.232
+     },
+     {
+      "depthM": 0.036781,
+      "exactC": 210.914,
+      "gotC": 209.893
+     },
+     {
+      "depthM": 0.04,
+      "exactC": 192.414,
+      "gotC": 191.487
+     },
+     {
+      "depthM": 0.043219,
+      "exactC": 173.913,
+      "gotC": 173.083
+     },
+     {
+      "depthM": 0.045902,
+      "exactC": 158.496,
+      "gotC": 157.747
+     },
+     {
+      "depthM": 0.048137,
+      "exactC": 145.649,
+      "gotC": 144.968
+     },
+     {
+      "depthM": 0.05,
+      "exactC": 134.943,
+      "gotC": 134.32
+     }
+    ]
+   },
+   "wallSeconds": 2.7
+  }
+ ]
+}
