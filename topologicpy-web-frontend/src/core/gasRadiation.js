@@ -277,3 +277,85 @@ export function gasWeights(M, Ct, oCt, T, Tb, xc, xw, out) {
   out[GAS_BANDS] = 1 - prev;
   return out;
 }
+
+// ------------------------------------------------- one gray coefficient (plan 16.61, item 6 (b))
+
+/**
+ * The band model's total emissivity of a uniform column of length L (m) at T
+ * (K) with mole fractions xc of CO2 and xw of H2O, at the molar density
+ * `molarK` / T (mol/m3; `molarK` is the pressure over the gas constant):
+ * sum over the eight gray gases of a_j(T, T) (1 - exp(-kappa_j L)), as the
+ * plan's check (b) of 16.43 works it. No soot.
+ */
+export function gasEmissivity(M, T, xc, xw, L, molarK) {
+  if (!(xc + xw > 0)) return 0;
+  gasCellBands(M, T, xc, xw, GRAY_C, 0, GRAY_CT, 0);
+  gasWeights(M, GRAY_CT, 0, T, T, xc, xw, GRAY_A);
+  const molar = molarK / T;
+  let e = 0;
+  for (let j = 0; j < GAS_BANDS; j += 1) e += GRAY_A[j + 1] * -Math.expm1(-molar * GRAY_C[j] * L);
+  return e;
+}
+const GRAY_C = new Float64Array(GAS_BANDS), GRAY_CT = new Float64Array(GAS_BANDS), GRAY_A = new Float64Array(GAS_BANDS + 1);
+
+/**
+ * The gray table's axes. Temperature: 250 to 3000 K in steps of 50 K (the
+ * tables are held at 300 K below it, and the molar density still rises).
+ * Each mole fraction: 25 values from 0 to 0.4, x_i = 0.4 (i / 24)^3, closer
+ * near 0 where the coefficient bends most. Outside them the table is held
+ * at its edge. These are numerical choices fixed from no data; the unit
+ * tests measure what the interpolation costs.
+ */
+export const GRAY_AXES = Object.freeze({ Tmin: 250, Tstep: 50, temperatures: 56, xMax: 0.4, fractions: 25 });
+
+const grayTables = new WeakMap();
+
+/**
+ * One gray absorption coefficient for the gas (plan 16.61, item 6 (b)),
+ * tabulated once from this project's own band model:
+ *   kappa(T, xc, xw) = -ln(1 - emissivity(L)) / L   (1/m)
+ * with emissivity the band model's (gasEmissivity) at the fixed path length
+ * L (m). Built the first time it is asked for a set of tables, a path
+ * length and a molar density, and kept beside the tables. Nothing here
+ * comes from another model's tables or code.
+ */
+export function gasGrayTable(M, L, molarK) {
+  if (!(L > 0) || !Number.isFinite(L)) throw new Error(`The gray gas's path length must be a positive number of metres; it is ${L}.`);
+  let byKey = grayTables.get(M);
+  if (!byKey) grayTables.set(M, (byKey = new Map()));
+  const key = `${L}|${molarK}`;
+  let G = byKey.get(key);
+  if (G) return G;
+  const { Tmin, Tstep, temperatures: nT, xMax, fractions: nX } = GRAY_AXES;
+  const x = new Float64Array(nX);
+  for (let i = 0; i < nX; i += 1) x[i] = xMax * (i / (nX - 1)) ** 3;
+  const kappa = new Float64Array(nT * nX * nX);
+  for (let t = 0; t < nT; t += 1) {
+    const T = Tmin + t * Tstep;
+    for (let c = 0; c < nX; c += 1) {
+      for (let w = 0; w < nX; w += 1) {
+        const e = gasEmissivity(M, T, x[c], x[w], L, molarK);
+        kappa[(t * nX + c) * nX + w] = e > 0 ? -Math.log1p(-Math.min(e, 1 - 1e-12)) / L : 0;
+      }
+    }
+  }
+  G = { L, molarK, x, kappa };
+  byKey.set(key, G);
+  return G;
+}
+
+/** The gray coefficient (1/m) at T, xc and xw from a table of gasGrayTable: linear in each between its points, held at the edges. */
+export function gasGrayKappa(G, T, xc, xw) {
+  const { Tmin, Tstep, temperatures: nT, xMax, fractions: nX } = GRAY_AXES;
+  const x = G.x, K = G.kappa;
+  const u = Math.min(Math.max((T - Tmin) / Tstep, 0), nT - 1);
+  const t = Math.min(Math.floor(u), nT - 2), a = u - t;
+  const yc = Math.min(Math.max(xc, 0), xMax), yw = Math.min(Math.max(xw, 0), xMax);
+  const c = Math.min(Math.floor(Math.cbrt(yc / xMax) * (nX - 1)), nX - 2), w = Math.min(Math.floor(Math.cbrt(yw / xMax) * (nX - 1)), nX - 2);
+  // The cube root can round a point just past its neighbour: the fraction is then held in [0, 1].
+  const b = Math.min(Math.max((yc - x[c]) / (x[c + 1] - x[c]), 0), 1), d = Math.min(Math.max((yw - x[w]) / (x[w + 1] - x[w]), 0), 1);
+  const o0 = (t * nX + c) * nX + w, o1 = o0 + nX * nX;
+  const lo = (K[o0] * (1 - d) + K[o0 + 1] * d) * (1 - b) + (K[o0 + nX] * (1 - d) + K[o0 + nX + 1] * d) * b;
+  const hi = (K[o1] * (1 - d) + K[o1 + 1] * d) * (1 - b) + (K[o1 + nX] * (1 - d) + K[o1 + nX + 1] * d) * b;
+  return lo * (1 - a) + hi * a;
+}

@@ -95,7 +95,7 @@
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
 import { T_BOIL, TERMINAL_SPEED, VAPOUR_CP, WATER_CP, WATER_TEMPERATURE, evansFactor } from "./suppression.js";
 import { STATE } from "./suppressionSystems.js";
-import { GAS_BANDS, gasCellBands, gasWeights } from "./gasRadiation.js";
+import { GAS_BANDS, gasCellBands, gasGrayKappa, gasGrayTable, gasWeights } from "./gasRadiation.js";
 
 export const R_GAS = 8.314462618; // J / (mol K)
 export const SIGMA = 5.670374419e-8; // W / (m^2 K^4)
@@ -322,6 +322,41 @@ export const DEFAULTS = Object.freeze({
   gasRadiation: 0,
   gasEmitRise: 10, // K above ambient: cooler gas casts no rays, a numerical cut fixed from no data (plan 13.19, point 5)
   gasRays: 8, // per emitting gas cell and step, with gasRadiation
+  // Gas radiation at less cost (calibration plan 16.61, item 6): two
+  // switches, each off by default and acting only with gasRadiation 1.
+  // (a) gasRadiationEvery n > 1: the radiation stage is solved every n-th
+  // step. From a solve to the next, each gas cell, each lumped or porous
+  // cell and each end of a one-dimensional wall keeps the net power (W) the
+  // solve gave it, deposits less its own emission, and takes it for each
+  // step's own time: the solve with the summed time (radiationHeld). A loser
+  // never gives more than half its heat above ambient in a step; what that
+  // cap holds back is taken from every gain alike, so each held step closes.
+  // The floors (gasEmitRise, emitAbove, surfaceEmitFloor) and item 14's
+  // stamp are read at the solves; a cell the burner burns in on a held step
+  // gives nothing. The burner's own rays are cast every step as before. 1
+  // (the default) is the stage every step, bit for bit.
+  gasRadiationEvery: 1,
+  // (b) gasRadiationGray 1: one gray coefficient a gas cell in place of the
+  // eight gray gases and the clear one, kappa = -ln(1 - emissivity(L)) / L
+  // with the band model's own emissivity at the path length gasGrayPath
+  // (gasRadiation.js gasGrayTable, built once at the start from this
+  // project's tables). A gas cell then emits kappa + kappa_s against sigma
+  // (T^4 - T_a^4), and every ray stays one energy, taken by kappa + kappa_s.
+  // Soot is as before. 0 (the default) is the band model, bit for bit.
+  gasRadiationGray: 0,
+  gasGrayPath: 0.1, // m; the default is the path length FDS takes for its gray coefficient (radi.f90, PATH_LENGTH)
+  // Beside them, and outside the plan's two: gasBandReuse T > 0 (K) keeps a
+  // gas cell's gray gases (their sixteen cross-sections, found by bisection:
+  // most of the stage's time) from the step they were last worked, and uses
+  // them again while the cell's temperature is within T of what it was then
+  // and each of its two mole fractions within gasBandReuseFraction of it
+  // (relative). kappa_j still takes the cell's present molar density, and the
+  // weights its present temperature and composition. Every step still
+  // closes: only the coefficients are a little old. 0 (the default) works
+  // every cell anew each time, bit for bit as before. Not with
+  // gasRadiationGray, which works no gray gas.
+  gasBandReuse: 0,
+  gasBandReuseFraction: 0.02,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -446,6 +481,8 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   const P = { ...DEFAULTS, ...options };
   // Item 8 (plan 16.43, points 18, 20 and 21): the one test of the flag here.
   if (P.gasRadiation > 0) gasRadiationNeeds(P, scene, gasTables);
+  // Item 6 (plan 16.61): its two switches act only with gasRadiation 1, and are refused otherwise.
+  gasRadiationFastNeeds(P);
   const { grid, fraction } = scene;
   const { nx, ny, nz, h } = grid;
   const N = nx * ny * nz;
@@ -571,6 +608,8 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     ducts: scene.ducts?.cells?.length ? scene.ducts : null,
     // The gas radiation tables with their levels (gasRadiation.js gasTablesFrom); null with gasRadiation 0.
     gasModel: P.gasRadiation > 0 ? gasTables : null,
+    // Item 6 (b) (plan 16.61): the gray coefficient's table, built here once; null with gasRadiationGray 0.
+    gasGray: P.gasRadiation > 0 && P.gasRadiationGray > 0 ? gasGrayTable(gasTables, P.gasGrayPath, P_AMBIENT / R_GAS) : null,
     // Open sprinklers (suppression.js createSuppression), set by the run;
     // declared here so every solver has one shape for the engine.
     suppression: null,
@@ -584,7 +623,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With burnerFlameRays (flameRays): what the burner's rays carried beyond the grid (J), and its rays and the cells they crossed.
     // With flameRadiantOnce (J): what the flame's cells would have emitted by Eq. 17 (radiation), what their soot would have taken
     // of the burner's rays (burnerMarch), and what the burner's rays carried beyond the grid.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}), ...(P.gasRadiation > 0 && P.gasRadiationEvery > 1 ? { radSolves: 0, radHeldSteps: 0 } : {}), ...(P.gasRadiation > 0 && P.gasBandReuse > 0 ? { gasBandsWorked: 0, gasBandsReused: 0 } : {}) },
   };
 }
 
@@ -597,6 +636,20 @@ function gasRadiationNeeds(P, scene, gasTables) {
   if (!(P.surfaceRayStart > 0)) throw new Error("gasRadiation acts only with surfaceRayStart 1: the surfaces' rays come before the gas's (calibration plan 16.43, point 21).");
   if (scene.burner && (scene.burner.radiantFraction ?? 0.2) > 0 && !(P.flameRadiantOnce > 0)) throw new Error("gasRadiation with a burner that has a radiant fraction needs flameRadiantOnce 1, so that the flame radiates it once (calibration plan 16.43, point 18).");
   if (!(gasTables && gasTables.co2 && gasTables.h2o && gasTables.levels && gasTables.bandLevels)) throw new Error("gasRadiation needs the gas radiation tables (public/gas-radiation/gas-radiation-tables.f32; calibration plan 16.43, point 20): read the file with gasRadiation.js gasTablesFrom and pass the result to createSolver as gasTables.");
+}
+
+/**
+ * What item 6's switches need (calibration plan 16.61): gasRadiationEvery a
+ * whole number of steps, at least 1; gasGrayPath a positive length; and
+ * neither switch set without gasRadiation 1, where it would do nothing.
+ */
+function gasRadiationFastNeeds(P) {
+  const n = P.gasRadiationEvery;
+  if (!(Number.isInteger(n) && n >= 1)) throw new Error(`gasRadiationEvery is a whole number of steps, at least 1 (calibration plan 16.61, item 6); it is ${n}.`);
+  if (!(P.gasRadiation > 0) && (n > 1 || P.gasRadiationGray > 0)) throw new Error("gasRadiationEvery and gasRadiationGray act only with gasRadiation 1 (calibration plan 16.61, item 6).");
+  if (!(P.gasBandReuse >= 0 && Number.isFinite(P.gasBandReuse)) || !(P.gasBandReuseFraction >= 0)) throw new Error(`gasBandReuse is a temperature difference in K, 0 or more, and gasBandReuseFraction a fraction, 0 or more; they are ${P.gasBandReuse} and ${P.gasBandReuseFraction}.`);
+  if (P.gasBandReuse > 0 && !(P.gasRadiation > 0)) throw new Error("gasBandReuse acts only with gasRadiation 1 (calibration plan 16.61, item 6).");
+  if (P.gasRadiationGray > 0 && !(P.gasGrayPath > 0 && Number.isFinite(P.gasGrayPath))) throw new Error(`gasGrayPath is a positive length in metres (calibration plan 16.61, item 6); it is ${P.gasGrayPath}.`);
 }
 
 /**
@@ -1331,6 +1384,14 @@ function bandWork(sim) {
     const rays = Math.max(1, Math.round(sim.P.gasRays));
     B = sim.bands = {
       model: sim.gasModel,
+      // Item 6 (b) (plan 16.61): the gray coefficient's table and each cell's coefficient (1/m); null with gasRadiationGray 0.
+      gray: sim.gasGray,
+      kg: sim.gasGray ? new Float64Array(N) : null,
+      // gasBandReuse: the tolerances, and for each cell whether its gray gases are kept, the temperature and mole
+      // fractions they were worked at and their cross-sections (m2/mol); null with gasBandReuse 0.
+      reuse: sim.gasGray ? 0 : sim.P.gasBandReuse,
+      reuseX: sim.P.gasBandReuseFraction,
+      kept: !sim.gasGray && sim.P.gasBandReuse > 0 ? { has: new Uint8Array(N), T: new Float64Array(N), xc: new Float64Array(N), xw: new Float64Array(N), C: new Float64Array(N * GAS_BANDS) } : null,
       epoch: 0,
       stamp: new Int32Array(N),
       clear: new Uint8Array(N),
@@ -1386,13 +1447,36 @@ function bandCell(sim, B, c) {
       B.kappa[q + j] = 0;
       B.Ct[q + j] = 0;
     }
+    if (B.gray !== null) B.kg[c] = 0;
+    if (B.kept !== null) B.kept.has[c] = 0;
     return;
   }
   B.clear[c] = 0;
   const T = sim.T[c];
+  if (B.gray !== null) {
+    // Item 6 (b) (plan 16.61): one coefficient from the table; no gray gas is worked.
+    B.kg[c] = gasGrayKappa(B.gray, T, xc, xw);
+    return;
+  }
+  const K = B.kept;
+  if (K !== null && K.has[c] === 1 && Math.abs(T - K.T[c]) <= B.reuse && Math.abs(xc - K.xc[c]) <= B.reuseX * K.xc[c] && Math.abs(xw - K.xw[c]) <= B.reuseX * K.xw[c]) {
+    // gasBandReuse: the cross-sections worked at a state within the tolerances, at the present molar density. B.Ct[q...] is the cell's still.
+    const molarNow = P_AMBIENT / (R_GAS * T);
+    for (let j = 0; j < GAS_BANDS; j += 1) B.kappa[q + j] = molarNow * K.C[q + j];
+    sim.stats.gasBandsReused += 1;
+    return;
+  }
   gasCellBands(B.model, T, xc, xw, B.C, 0, B.Ct, q);
   const molar = P_AMBIENT / (R_GAS * T);
   for (let j = 0; j < GAS_BANDS; j += 1) B.kappa[q + j] = molar * B.C[j];
+  if (K !== null) {
+    K.has[c] = 1;
+    K.T[c] = T;
+    K.xc[c] = xc;
+    K.xw[c] = xw;
+    for (let j = 0; j < GAS_BANDS; j += 1) K.C[q + j] = B.C[j];
+    sim.stats.gasBandsWorked += 1;
+  }
 }
 
 /**
@@ -1514,11 +1598,18 @@ function bandApply(sim, dep, own) {
  */
 function radiationBands(sim, dt) {
   const { P, grid: g } = sim;
+  // Item 6 (a) (plan 16.61): between two solves the stage is radiationHeld; null with gasRadiationEvery 1.
+  const hold = P.gasRadiationEvery > 1 ? holdWork(sim) : null;
+  if (hold !== null && hold.left > 0) return radiationHeld(sim, dt, hold);
   const h = g.h;
   const A = h * h;
   const Ta = P.ambient, Ta4 = Ta ** 4;
   if (sim.probe) sim.probe("radiation", 0);
   const B = bandWork(sim);
+  // Item 6 (b) (plan 16.61): with the gray coefficient a gas cell has one band, kappa + kappa_s.
+  const gray = B.gray !== null;
+  const nb = gray ? 1 : N_BANDS;
+  if (hold !== null) holdStart(hold);
   B.epoch += 1;
   B.shareNegative = 0;
   const flame = P.flameRadiantOnce > 0 ? flameOfStep(sim) : null;
@@ -1556,13 +1647,17 @@ function radiationBands(sim, dt) {
       const ks = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT];
       bandCell(sim, B, c);
       if (B.clear[c] && !(ks > 0)) continue;
-      const negative = bandSource(sim, B, c, T, ks);
       const src = B.src;
+      let negative = 0;
+      if (gray) src[0] = SIGMA * (T ** 4 - Ta4);
+      else negative = bandSource(sim, B, c, T, ks);
+      // Band 0's own coefficient: none in the band model (the clear gas), the gray one with item 6 (b).
+      const kg = gray ? B.kg[c] : 0;
       const q = c * GAS_BANDS;
       if (!(T > riseFloor)) {
         // Below the floor: what it would have emitted, cast nothing.
         let e = 0;
-        for (let j = 0; j < N_BANDS; j += 1) e += ((j ? B.kappa[q + j - 1] : 0) + ks) * src[j];
+        for (let j = 0; j < nb; j += 1) e += ((j ? B.kappa[q + j - 1] : kg) + ks) * src[j];
         floorJ += 4 * e * sim.V * dt;
         continue;
       }
@@ -1586,8 +1681,8 @@ function radiationBands(sim, dt) {
         if (d2 > 0) l = Math.min(l, u2 / d2);
         else if (d2 < 0) l = Math.min(l, (1 - u2) / -d2);
         l *= h;
-        for (let j = 0; j < N_BANDS; j += 1) {
-          const k = (j ? B.kappa[q + j - 1] : 0) + ks;
+        for (let j = 0; j < nb; j += 1) {
+          const k = (j ? B.kappa[q + j - 1] : kg) + ks;
           const e = k > 0 && src[j] > 0 ? each * src[j] * -Math.expm1(-k * l) : 0;
           B.rayE[r * N_BANDS + j] = e;
           loss += e;
@@ -1620,7 +1715,7 @@ function radiationBands(sim, dt) {
       let lost = 0;
       for (let r = 0; r < gasRays; r += 1) {
         let total = 0;
-        for (let j = 0; j < N_BANDS; j += 1) {
+        for (let j = 0; j < nb; j += 1) {
           const e = B.rayE[r * N_BANDS + j] * scale;
           B.e[j] = e;
           total += e;
@@ -1649,7 +1744,8 @@ function radiationBands(sim, dt) {
         dir[0] = B.rayDir[r * 3];
         dir[1] = B.rayDir[r * 3 + 1];
         dir[2] = B.rayDir[r * 3 + 2];
-        crossings += marchBands(sim, B, cell, frac, dir, B.e, 0, 0, 0, dep, -1, null, reach);
+        // With the gray coefficient the ray is one energy (marchBands' gray branch).
+        crossings += gray ? marchBands(sim, B, cell, frac, dir, null, total, 0, 0, dep, -1, null, reach) : marchBands(sim, B, cell, frac, dir, B.e, 0, 0, 0, dep, -1, null, reach);
       }
       cellEmit[c] = lost;
       totals[0] += lost;
@@ -1667,6 +1763,7 @@ function radiationBands(sim, dt) {
       emitted = wallEmit(sim, w, c, dt, faceE, theta, tally);
       if (!(emitted > 0)) continue;
       if (!tally.hot) rays = warmRays;
+      if (hold !== null) holdWallEmit(hold, W, w, c, faceE);
     } else if (kc !== GAS && sim.Ts[c] > (kc === SOLID ? theta : P.emitAbove)) {
       // Eq. 16 over the cell's faces open to gas.
       const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
@@ -1688,6 +1785,7 @@ function radiationBands(sim, dt) {
       // The write's round-off, as bandApply works it.
       sim.Ts[c] = Tcell - emitted / Cs;
       tally.own += (sim.Ts[c] - Tcell) * Cs + emitted;
+      if (hold !== null) hold.solid[c] -= emitted;
     } else {
       // What a lumped solid between ambient and its floor would have emitted, cast nothing.
       if (kc === SOLID && sim.Ts[c] > Ta) tally.floor += lumpedFloor(sim, c, dt);
@@ -1759,6 +1857,10 @@ function radiationBands(sim, dt) {
   }
   tally.deposits += bandApply(sim, dep, cellEmit);
   const st = sim.stats;
+  if (hold !== null) {
+    holdKeep(sim, hold, dep, cellEmit, totals, dt);
+    st.radSolves += 1;
+  }
   st.radiatedOut += dep.out[0];
   st.flameSilenced += silenced;
   st.surfaceFloor += tally.floor;
@@ -1773,6 +1875,222 @@ function radiationBands(sim, dt) {
   // A new object each stage, so a copy of the stats never shares it.
   const rr = st.radRoundoff;
   st.radRoundoff = { own: rr.own + tally.own, deposits: rr.deposits + tally.deposits, burner: rr.burner };
+  if (sim.probe) sim.probe("radiation", 1);
+}
+
+/**
+ * Item 6 (a)'s state on the solver (calibration plan 16.61), made once: the
+ * held steps still to come before the next solve (`left`), and what the last
+ * solve gave, W: each gas cell's deposits less its own loss (gas); each
+ * lumped or porous cell's deposits less its emission, and for a
+ * one-dimensional wall's cell what came and left through its side faces
+ * (solid); each end of a one-dimensional wall, deposits less the end face's
+ * emission (lo, hi); what left the grid (out); and the gas's and the
+ * surfaces' emission as stats.radiated counts them (gasEmit, surfEmit).
+ */
+function holdWork(sim) {
+  let H = sim.radHold;
+  if (!H) {
+    const walls = sim.wall ? sim.wall.cells.length : 0;
+    H = sim.radHold = { left: 0, gas: new Float64Array(sim.N), solid: new Float64Array(sim.N), lo: new Float64Array(walls), hi: new Float64Array(walls), out: 0, gasEmit: 0, surfEmit: 0 };
+  }
+  return H;
+}
+
+/** A solve begins: the surfaces' own emissions are gathered from zero (J, negative), until holdKeep. */
+function holdStart(H) {
+  H.solid.fill(0);
+  H.lo.fill(0);
+  H.hi.fill(0);
+}
+
+/** Wall w's emission of this solve (wallEmit's faceE, J) taken from what it holds: an end face from its end (an odd direction is the end at node 0), a side face from the cell. */
+function holdWallEmit(H, W, w, c, faceE) {
+  const axis = W.meta[w] & 3;
+  for (let d = 0; d < 6; d += 1) {
+    if (!(faceE[d] > 0)) continue;
+    if (d >> 1 === axis) (d & 1 ? H.lo : H.hi)[w] -= faceE[d];
+    else H.solid[c] -= faceE[d];
+  }
+}
+
+/** The solve is done: its deposits join the emissions, and all become powers (W) over the step's time; the next gasRadiationEvery - 1 steps are held. */
+function holdKeep(sim, H, dep, cellEmit, totals, dt) {
+  const per = 1 / dt;
+  for (let c = 0; c < sim.N; c += 1) {
+    H.gas[c] = (dep.gas[c] - cellEmit[c]) * per;
+    H.solid[c] = (H.solid[c] + dep.solid[c]) * per;
+  }
+  for (let q = 0; q < H.lo.length; q += 1) {
+    H.lo[q] = (H.lo[q] + dep.lo[q]) * per;
+    H.hi[q] = (H.hi[q] + dep.hi[q]) * per;
+  }
+  H.out = dep.out[0] * per;
+  H.gasEmit = totals[0] * per;
+  H.surfEmit = totals[1] * per;
+  H.left = sim.P.gasRadiationEvery - 1;
+}
+
+/**
+ * The radiation stage between two solves (calibration plan 16.61, item 6
+ * (a)): no ray is cast. Each gas cell, each lumped or porous cell and each
+ * end of a one-dimensional wall takes the net power the last solve gave it
+ * (holdWork), for this step's own time, so the steps from one solve to the
+ * next take the solve's exchange with their summed time.
+ *
+ * The caps, with the held term. A cell or an end that loses never gives
+ * more in a step than half its heat above ambient as it now is (the gas
+ * cell's, the lumped cell's, the end node's; the cap radiationBands and
+ * wallEmit put on an emission, here on the net loss), and nothing if it is
+ * at or below ambient: the gas that was hot at the solve may have moved on.
+ * What the caps hold back is counted (stats.radCapped for gas,
+ * stats.surfaceCapped for surfaces), and every gain, with what leaves the
+ * grid, is scaled alike by (the losses taken) / (the gains held), so the
+ * step's gains equal its losses to round-off. A gas cell in which the
+ * burner burnt this step (item 14's stamp) gives nothing; what it would
+ * have given is counted (stats.flameSilenced). It still takes its gain.
+ * The floors below which nothing emits are read at the solves only. A cell
+ * whose kind has changed since the solve takes and gives nothing.
+ *
+ * The step's tallies go to the same work arrays as a solve's, as net
+ * amounts, J: bandCellEmit and bandEmit[0] the gas cells' losses,
+ * bandEmit[1] the surfaces' losses, bandGas, bandSolid, bandWallLo,
+ * bandWallHi and bandOut the gains. stats.radiated takes the solve's
+ * emission for the step's time, scaled as the gains are.
+ */
+function radiationHeld(sim, dt, H) {
+  const { P, grid: g } = sim;
+  const Ta = P.ambient;
+  if (sim.probe) sim.probe("radiation", 0);
+  H.left -= 1;
+  const W = sim.wall;
+  const n1 = W ? W.n : 0;
+  const A = g.h * g.h;
+  const flame = P.flameRadiantOnce > 0 ? flameOfStep(sim) : null;
+  const dep = bandDeposits(sim, "band");
+  const cellEmit = workArray(sim, "bandCellEmit", sim.N, Float64Array).fill(0);
+  const totals = workArray(sim, "bandEmit", 2, Float64Array).fill(0);
+  const solidLoss = workArray(sim, "heldSolidLoss", sim.N, Float64Array).fill(0);
+  const loLoss = workArray(sim, "heldLoLoss", H.lo.length, Float64Array).fill(0);
+  const hiLoss = workArray(sim, "heldHiLoss", H.hi.length, Float64Array).fill(0);
+  // ---- the losses under their caps, and the gains held
+  let gains = 0, gasLoss = 0, surfLoss = 0, gasCapped = 0, surfCapped = 0, silenced = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    const isGas = sim.kind[c] === GAS;
+    const qg = H.gas[c];
+    if (qg !== 0 && isGas && (W ? W.index[c] : -1) < 0) {
+      if (qg > 0) gains += qg * dt;
+      else if (flame !== null && flame.stamp[c] === flame.mark) silenced -= qg * dt;
+      else {
+        const want = -qg * dt;
+        const T = sim.T[c];
+        const cap = T > Ta ? 0.5 * sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V * (T - Ta) : 0;
+        const got = Math.min(want, cap);
+        gasCapped += want - got;
+        cellEmit[c] = got;
+        gasLoss += got;
+      }
+    }
+    const qs = H.solid[c];
+    if (qs !== 0 && !isGas) {
+      if (qs > 0) gains += qs * dt;
+      else {
+        const want = -qs * dt;
+        const Ts = sim.Ts[c];
+        const cap = Ts > Ta ? 0.5 * Math.max(solidCapacity(sim, c), 1e-6) * (Ts - Ta) : 0;
+        const got = Math.min(want, cap);
+        surfCapped += want - got;
+        solidLoss[c] = got;
+        surfLoss += got;
+      }
+    }
+  }
+  for (let q = 0; q < H.lo.length; q += 1) {
+    const s = W.meta[q] >> 2;
+    for (let end = 0; end < 2; end += 1) {
+      const r = end ? H.hi[q] : H.lo[q];
+      if (r > 0) gains += r * dt;
+      else if (r < 0) {
+        const want = -r * dt;
+        const node = end ? n1 - 1 : 0;
+        const Tn = W.T[q * n1 + node];
+        const cap = Tn > Ta ? 0.5 * W.C[s * n1 + node] * A * (Tn - Ta) : 0;
+        const got = Math.min(want, cap);
+        surfCapped += want - got;
+        (end ? hiLoss : loLoss)[q] = got;
+        surfLoss += got;
+      }
+    }
+  }
+  gains += H.out * dt;
+  if (!(gains > 0)) {
+    // Nothing is left to take what would be given (the takers' kinds have changed): nothing is given.
+    cellEmit.fill(0);
+    solidLoss.fill(0);
+    loLoss.fill(0);
+    hiLoss.fill(0);
+    gasLoss = 0;
+    surfLoss = 0;
+  }
+  const lost = gasLoss + surfLoss;
+  const scale = gains > 0 ? lost / gains : 0;
+  // ---- the writes, their float32 round-off counted as bandApply counts it
+  let round = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    if (sim.kind[c] === GAS) {
+      if ((W ? W.index[c] : -1) >= 0) continue;
+      const qg = H.gas[c];
+      let net = -cellEmit[c];
+      if (qg > 0) {
+        net = qg * dt * scale;
+        dep.gas[c] = net;
+      }
+      if (net) {
+        const Cg = sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V;
+        const before = sim.T[c];
+        sim.T[c] = before + net / Cg;
+        round += (sim.T[c] - before) * Cg - net;
+      }
+      continue;
+    }
+    const qs = H.solid[c];
+    let net = -solidLoss[c];
+    if (qs > 0) {
+      net = qs * dt * scale;
+      dep.solid[c] = net;
+    }
+    if (net) {
+      const Cs = Math.max(solidCapacity(sim, c), 1e-6);
+      const before = sim.Ts[c];
+      sim.Ts[c] = before + net / Cs;
+      round += (sim.Ts[c] - before) * Cs - net;
+    }
+  }
+  for (let q = 0; q < H.lo.length; q += 1) {
+    const c = W.cells[q];
+    const Cs = Math.max(solidCapacity(sim, c), 1e-6);
+    for (let end = 0; end < 2; end += 1) {
+      const r = end ? H.hi[q] : H.lo[q];
+      let net = -(end ? hiLoss : loLoss)[q];
+      if (r > 0) {
+        net = r * dt * scale;
+        (end ? dep.hi : dep.lo)[q] = net;
+      }
+      if (net) round += wallEnd(sim, q, c, end, net / Cs, true);
+    }
+  }
+  dep.out[0] = H.out * dt * scale;
+  totals[0] = gasLoss;
+  totals[1] = surfLoss;
+  const st = sim.stats;
+  st.radiated += (H.gasEmit + H.surfEmit) * dt * scale;
+  st.radiatedOut += dep.out[0];
+  st.flameSilenced += silenced;
+  st.radCapped += gasCapped;
+  st.surfaceCapped += surfCapped;
+  st.radHeldSteps += 1;
+  const rr = st.radRoundoff;
+  st.radRoundoff = { own: rr.own, deposits: rr.deposits + round, burner: rr.burner };
   if (sim.probe) sim.probe("radiation", 1);
 }
 
@@ -1828,7 +2146,15 @@ function marchBands(sim, B, cell, frac, dir, e, black, Tb, source, dep, from, re
       const ks = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT];
       bandCell(sim, B, c);
       if (!banded) {
-        if (B.clear[c]) {
+        if (B.gray !== null) {
+          // Item 6 (b) (plan 16.61): one coefficient, and the ray stays one energy.
+          const kq = B.kg[c] + ks;
+          if (kq > 0) {
+            const taken = left * -Math.expm1(-kq * length);
+            dep.gas[c] += taken;
+            left -= taken;
+          }
+        } else if (B.clear[c]) {
           // A clear cell: soot alone takes of the black ray.
           if (ks > 0) {
             const taken = left * -Math.expm1(-ks * length);
