@@ -1,0 +1,1218 @@
+{
+ "generated": "2026-11-25T04:01:08.206Z",
+ "tool": "tools/calibration/tenability-species.mjs",
+ "plan": "wiki/research/fire-calibration-plan-2026-11-11.md, section 16.55",
+ "command": "reduce",
+ "files": {
+  "2026-11-24-species-r8-chairs-034.json": {
+   "saved": "2026-11-21-validation-r8-chairs-034.json",
+   "pairsCheck": {
+    "runs": 13,
+    "pairs": 427
+   },
+   "co": {
+    "rows": [],
+    "read": {
+     "devices": 0,
+     "zero": 0,
+     "status": {},
+     "readings": {
+      "all pairs": {
+       "floor": 0,
+       "pairs": 0,
+       "below": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      },
+      "at or above 0.0001": {
+       "floor": 0.0001,
+       "pairs": 0,
+       "below": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      },
+      "at or above 0.0002": {
+       "floor": 0.0002,
+       "pairs": 0,
+       "below": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      }
+     },
+     "decides": {}
+    }
+   },
+   "dose": {
+    "rows": [],
+    "read": {
+     "points": 0,
+     "coZero": 0,
+     "status": {},
+     "ratio": {
+      "all points": {
+       "points": 0,
+       "below": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      },
+      "without the points whose measured CO is zero throughout": {
+       "points": 0,
+       "below": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      }
+     },
+     "time": {
+      "all points": {
+       "points": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      },
+      "without the points whose measured CO is zero throughout": {
+       "points": 0,
+       "wet": {},
+       "dry": {},
+       "stricter": {}
+      }
+     },
+     "decides": {
+      "ratio": {},
+      "time": {}
+     }
+    }
+   },
+   "visibility": {
+    "rows": [],
+    "read": {}
+   },
+   "modelOnly": [
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Center_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Center_1",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 120,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 120,
+     "visibility": 120,
+     "asphyxiantDose": 215,
+     "heatDose": 185,
+     "co2TwoPercent": 192.9,
+     "peakCO2Percent": 14.484
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Center_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Center_1",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 125,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 125,
+     "visibility": 125,
+     "asphyxiantDose": 215,
+     "heatDose": 185,
+     "co2TwoPercent": 190.8,
+     "peakCO2Percent": 14.485
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Center_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Center_1",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 120,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 120,
+     "visibility": 120,
+     "asphyxiantDose": 215,
+     "heatDose": 185,
+     "co2TwoPercent": 190.5,
+     "peakCO2Percent": 14.484
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Center_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Center_1",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 125,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 125,
+     "visibility": 125,
+     "asphyxiantDose": 215,
+     "heatDose": 185,
+     "co2TwoPercent": 191.5,
+     "peakCO2Percent": 14.485
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 155,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 160,
+     "visibility": 155,
+     "asphyxiantDose": 250,
+     "heatDose": 215,
+     "co2TwoPercent": 218.9,
+     "peakCO2Percent": 14.48
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 145,
+     "asphyxiantDose": 250,
+     "heatDose": 185,
+     "co2TwoPercent": 212.3,
+     "peakCO2Percent": 14.48
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 150,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 150,
+     "asphyxiantDose": 245,
+     "heatDose": 210,
+     "co2TwoPercent": 216.6,
+     "peakCO2Percent": 14.48
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 155,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 155,
+     "asphyxiantDose": 250,
+     "heatDose": 215,
+     "co2TwoPercent": 220.2,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 145,
+     "asphyxiantDose": 235,
+     "heatDose": 200,
+     "co2TwoPercent": 205.7,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 135,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 135,
+     "visibility": 135,
+     "asphyxiantDose": 235,
+     "heatDose": 180,
+     "co2TwoPercent": 196.6,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 140,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 140,
+     "visibility": 140,
+     "asphyxiantDose": 235,
+     "heatDose": 195,
+     "co2TwoPercent": 202,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 150,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 150,
+     "visibility": 150,
+     "asphyxiantDose": 240,
+     "heatDose": 205,
+     "co2TwoPercent": 209.4,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_1",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 210,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 215,
+     "visibility": 210,
+     "asphyxiantDose": 270,
+     "heatDose": 230,
+     "co2TwoPercent": 234.8,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_1",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 150,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 195,
+     "visibility": 150,
+     "asphyxiantDose": 265,
+     "heatDose": 225,
+     "co2TwoPercent": 230.4,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_1",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 200,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 205,
+     "visibility": 200,
+     "asphyxiantDose": 265,
+     "heatDose": 230,
+     "co2TwoPercent": 234.2,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_1",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 210,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 215,
+     "visibility": 210,
+     "asphyxiantDose": 270,
+     "heatDose": 235,
+     "co2TwoPercent": 237.7,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_2",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 215,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 220,
+     "visibility": 215,
+     "asphyxiantDose": 325,
+     "heatDose": 280,
+     "co2TwoPercent": 283.9,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_2",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 210,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 210,
+     "visibility": 210,
+     "asphyxiantDose": 320,
+     "heatDose": 265,
+     "co2TwoPercent": 276.6,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_2",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 215,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 215,
+     "visibility": 215,
+     "asphyxiantDose": 320,
+     "heatDose": 275,
+     "co2TwoPercent": 281.7,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_2",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 225,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 235,
+     "visibility": 225,
+     "asphyxiantDose": 325,
+     "heatDose": 280,
+     "co2TwoPercent": 286.7,
+     "peakCO2Percent": 14.483
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_3",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 160,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 165,
+     "visibility": 160,
+     "asphyxiantDose": 250,
+     "heatDose": 210,
+     "co2TwoPercent": 212.8,
+     "peakCO2Percent": 14.481
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_3",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 150,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 150,
+     "visibility": 150,
+     "asphyxiantDose": 245,
+     "heatDose": 190,
+     "co2TwoPercent": 207.3,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_3",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 155,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 160,
+     "visibility": 155,
+     "asphyxiantDose": 250,
+     "heatDose": 200,
+     "co2TwoPercent": 210.9,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Back_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Back_3",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 160,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 170,
+     "visibility": 160,
+     "asphyxiantDose": 250,
+     "heatDose": 215,
+     "co2TwoPercent": 218.6,
+     "peakCO2Percent": 14.482
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 175,
+     "visibility": 175,
+     "asphyxiantDose": 265,
+     "heatDose": 210,
+     "co2TwoPercent": 214.6,
+     "peakCO2Percent": 12.84
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.53,
+     "moved": -1,
+     "stopped": false,
+     "frames": 180,
+     "closes": 160,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 160,
+     "visibility": 160,
+     "asphyxiantDose": 260,
+     "heatDose": 205,
+     "co2TwoPercent": 210.3,
+     "peakCO2Percent": 14.473
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 165,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 170,
+     "visibility": 165,
+     "asphyxiantDose": 260,
+     "heatDose": 210,
+     "co2TwoPercent": 213.5,
+     "peakCO2Percent": 14.475
+    },
+    {
+     "run": "fsri-chairs/Overstuffed_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "Overstuffed_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 180,
+     "visibility": 175,
+     "asphyxiantDose": 265,
+     "heatDose": 210,
+     "co2TwoPercent": 216.5,
+     "peakCO2Percent": 14.303
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Back_1",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 180,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 180,
+     "visibility": 180,
+     "asphyxiantDose": 265,
+     "heatDose": 205,
+     "co2TwoPercent": 205.8,
+     "peakCO2Percent": 13.942
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Back_1",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 175,
+     "visibility": 175,
+     "asphyxiantDose": 260,
+     "heatDose": 200,
+     "co2TwoPercent": 203.7,
+     "peakCO2Percent": 14.086
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Back_1",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 165,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 165,
+     "visibility": 165,
+     "asphyxiantDose": 255,
+     "heatDose": 200,
+     "co2TwoPercent": 201.8,
+     "peakCO2Percent": 14.217
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Back_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Back_1",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 185,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 185,
+     "visibility": 185,
+     "asphyxiantDose": 265,
+     "heatDose": 200,
+     "co2TwoPercent": 204.8,
+     "peakCO2Percent": 14.119
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 145,
+     "asphyxiantDose": 235,
+     "heatDose": 170,
+     "co2TwoPercent": 175,
+     "peakCO2Percent": 12.29
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 150,
+     "visibility": 145,
+     "asphyxiantDose": 255,
+     "heatDose": 170,
+     "co2TwoPercent": 178.4,
+     "peakCO2Percent": 14.426
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 150,
+     "visibility": 145,
+     "asphyxiantDose": 225,
+     "heatDose": 170,
+     "co2TwoPercent": 176.2,
+     "peakCO2Percent": 14.374
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_1@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_1",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 155,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 155,
+     "asphyxiantDose": 235,
+     "heatDose": 175,
+     "co2TwoPercent": 178.6,
+     "peakCO2Percent": 13.532
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 145,
+     "asphyxiantDose": 250,
+     "heatDose": 175,
+     "co2TwoPercent": 181.9,
+     "peakCO2Percent": 11.94
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 125,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 150,
+     "visibility": 125,
+     "asphyxiantDose": 260,
+     "heatDose": 175,
+     "co2TwoPercent": 185.3,
+     "peakCO2Percent": 13.788
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 150,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 155,
+     "visibility": 150,
+     "asphyxiantDose": 235,
+     "heatDose": 180,
+     "co2TwoPercent": 180.2,
+     "peakCO2Percent": 14.269
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_2",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 155,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 160,
+     "visibility": 155,
+     "asphyxiantDose": 245,
+     "heatDose": 180,
+     "co2TwoPercent": 184,
+     "peakCO2Percent": 13.413
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 170,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 170,
+     "visibility": 170,
+     "asphyxiantDose": 270,
+     "heatDose": 190,
+     "co2TwoPercent": 196.4,
+     "peakCO2Percent": 11.876
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 165,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 165,
+     "visibility": 165,
+     "asphyxiantDose": 265,
+     "heatDose": 190,
+     "co2TwoPercent": 197,
+     "peakCO2Percent": 13.194
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 170,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 170,
+     "visibility": 170,
+     "asphyxiantDose": 245,
+     "heatDose": 190,
+     "co2TwoPercent": 193.9,
+     "peakCO2Percent": 14.222
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Corner_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Corner_3",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 170,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 170,
+     "visibility": 170,
+     "asphyxiantDose": 255,
+     "heatDose": 195,
+     "co2TwoPercent": 196.9,
+     "peakCO2Percent": 13.183
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_2",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 180,
+     "visibility": 175,
+     "asphyxiantDose": 285,
+     "heatDose": 195,
+     "co2TwoPercent": 202.2,
+     "peakCO2Percent": 14.27
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_2",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 180,
+     "visibility": 175,
+     "asphyxiantDose": 285,
+     "heatDose": 195,
+     "co2TwoPercent": 200.4,
+     "peakCO2Percent": 14.379
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_2",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 175,
+     "visibility": 175,
+     "asphyxiantDose": 280,
+     "heatDose": 195,
+     "co2TwoPercent": 198,
+     "peakCO2Percent": 14.325
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_2@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_2",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 175,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 175,
+     "visibility": 175,
+     "asphyxiantDose": 285,
+     "heatDose": 195,
+     "co2TwoPercent": 197.9,
+     "peakCO2Percent": 12.905
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_3",
+     "cell": 0.34,
+     "tree": "A",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 145,
+     "asphyxiantDose": 270,
+     "heatDose": 170,
+     "co2TwoPercent": 172.5,
+     "peakCO2Percent": 14.309
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_3",
+     "cell": 0.34,
+     "tree": "B",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 145,
+     "first": [
+      "temperature",
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 145,
+     "asphyxiantDose": 265,
+     "heatDose": 165,
+     "co2TwoPercent": 172.1,
+     "peakCO2Percent": 14.418
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_3",
+     "cell": 0.34,
+     "tree": "C",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 140,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 140,
+     "asphyxiantDose": 265,
+     "heatDose": 165,
+     "co2TwoPercent": 171.5,
+     "peakCO2Percent": 14.356
+    },
+    {
+     "run": "fsri-chairs/RedAccent_Open_Center_3@0.34",
+     "dataset": "fsri-chairs",
+     "test": "RedAccent_Open_Center_3",
+     "cell": 0.34,
+     "tree": "D",
+     "z": 1.87,
+     "moved": 0,
+     "stopped": false,
+     "frames": 180,
+     "closes": 140,
+     "first": [
+      "visibility"
+     ],
+     "temperature": 145,
+     "visibility": 140,
+     "asphyxiantDose": 270,
+     "heatDose": 165,
+     "co2TwoPercent": 173.9,
+     "peakCO2Percent": 12.845
+    }
+   ]
+  }
+ }
+}
