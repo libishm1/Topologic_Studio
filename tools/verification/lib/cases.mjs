@@ -8,7 +8,9 @@
  * Every pass mark below is the plan's and was written here before any case
  * was run. A case returns { id, name, guide, setup, expected, got, error,
  * mark, verdict, details }, the verdict "pass", "fail" or "recorded" (a
- * measurement with no pass mark).
+ * measurement with no pass mark). Called with { recorded: false } a case
+ * leaves out what is only recorded beside its judged part (the unit test
+ * does; the runner computes everything): the judged numbers are the same.
  *
  * Where the guide's setup cannot be made in this solver, the nearest setup is
  * used and the exact answer for that setup is the expected one; `setup` says
@@ -280,12 +282,11 @@ function corridor(settings) {
   };
 }
 
-export function case1() {
+export function case1({ recorded = true } = {}) {
   const blocks = [[5, 6, 0, 5, 3, 5], [9, 10, 5, 10, 8, 12], [3, 4, 8, 11, 10, 13]];
   const empty = throughFlow([]);
   const blocked = throughFlow(blocks);
-  const corridorDefault = corridor({});
-  const corridorTight = corridor({ projection: 500, projectionTolerance: 1e-5 });
+  const corridorRecorded = recorded ? { default: corridor({}), tight: corridor({ projection: 500, projectionTolerance: 1e-5 }) } : null;
   const worst = Math.max(empty.largest, blocked.largest);
   return {
     id: 1,
@@ -299,11 +300,15 @@ export function case1() {
     mark: `largest |div u| of every step at or under projectionTolerance / h = ${round(blocked.bound)} 1/s, with and without the blocks`,
     verdict: worst <= blocked.bound ? "pass" : "fail",
     details: {
+      largestEmpty: empty.largest,
+      largestWithBlocks: blocked.largest,
+      medianWithBlocks: blocked.median,
+      bound: blocked.bound,
       empty: Object.fromEntries(Object.entries(empty).map(([k, v]) => [k, round(v)])),
       blocks: Object.fromEntries(Object.entries(blocked).map(([k, v]) => [k, round(v)])),
       // A sweep that stops because no pressure moved the flow by more than the tolerance leaves each cell at most (its links) x tolerance / h: 6 x the bound.
       sixLinkBound: round(6 * blocked.bound),
-      corridorRecorded: { default: corridorDefault, tight: corridorTight },
+      ...(corridorRecorded ? { corridorRecorded } : {}),
     },
   };
 }
@@ -355,9 +360,8 @@ function slugRun(courant) {
   return { courant, steps, min: lo, max: hi, total: total() / start, l2: Math.sqrt(l2 / (N * N)), peakOfSlug1: peak1, peakOfSlug2: peak2 };
 }
 
-export function case2() {
+export function case2({ recorded = true } = {}) {
   const judged = slugRun(0.25);
-  const half = slugRun(0.5);
   const inRange = judged.min >= -MARKS.slugRange && judged.max <= 1 + MARKS.slugRange;
   const kept = Math.abs(judged.total - 1) <= MARKS.slugTotal;
   return {
@@ -370,7 +374,7 @@ export function case2() {
     error: `total ${round(judged.total - 1, 3)}; L2 ${round(judged.l2, 4)} (recorded)`,
     mark: "values in [0, 1] within 1e-6 and the total within 0.1 %; the L2 error is recorded",
     verdict: inRange && kept ? "pass" : "fail",
-    details: { courant025: mapRound(judged), courant05Recorded: mapRound(half) },
+    details: { l2: judged.l2, courant025: mapRound(judged), ...(recorded ? { courant05Recorded: mapRound(slugRun(0.5)) } : {}) },
   };
 }
 
@@ -459,13 +463,13 @@ function rotationVelocity(perMetre, courant) {
 
 const order = (coarse, fine) => Math.log2(coarse / fine);
 
-export function case3() {
+export function case3({ recorded = true } = {}) {
   const sizes = [16, 32, 64];
   const scalar = sizes.map((n) => rotationScalar(n));
   const velocity = sizes.map((n) => rotationVelocity(n, 0.25));
-  const velocityAtOne = sizes.map((n) => rotationVelocity(n, 1));
+  const velocityAtOne = recorded ? sizes.map((n) => rotationVelocity(n, 1)) : null;
   const orders = (rows) => [order(rows[0].l2, rows[1].l2), order(rows[1].l2, rows[2].l2)];
-  const so = orders(scalar), vo = orders(velocity), vo1 = orders(velocityAtOne);
+  const so = orders(scalar), vo = orders(velocity);
   return {
     id: 3,
     name: "Solid-body rotation of a cosine profile: observed order",
@@ -481,8 +485,7 @@ export function case3() {
       scalarOrder: so.map((x) => round(x, 4)),
       velocityCourant025: velocity.map(mapRound),
       velocityOrderCourant025: vo.map((x) => round(x, 4)),
-      velocityCourant1: velocityAtOne.map(mapRound),
-      velocityOrderCourant1: vo1.map((x) => round(x, 4)),
+      ...(velocityAtOne ? { velocityCourant1: velocityAtOne.map(mapRound), velocityOrderCourant1: orders(velocityAtOne).map((x) => round(x, 4)) } : {}),
     },
   };
 }
@@ -511,7 +514,17 @@ const meanTemperature = (sim, keep = null) => {
   return mt / m;
 };
 
-export function case4() {
+/** 16 kW for 30 s into the gas cells `pick(i, j, k)` accepts of a sealed 2 m cube of 0.2 m cells: its pressure rise, Pa. */
+function heatedBoxRise(pick) {
+  const g0 = { nx: 12, ny: 12, nz: 12 };
+  const cells = [];
+  for (let k = 1; k <= 10; k += 1) for (let j = 1; j <= 10; j += 1) for (let i = 1; i <= 10; i += 1) if (pick(i, j, k)) cells.push(cellAt(g0, i, j, k));
+  const sim = sealedBox([10, 10, 10], 0.2, {}, { pilot: { cells, power: 16e3, duration: 30 } });
+  advance(sim, 30);
+  return (sim.zones.pi[0] - 1) * P_AMBIENT;
+}
+
+export function case4({ recorded = true } = {}) {
   const h = 0.2;
   const g0 = { nx: 12, ny: 12, nz: 12 };
   const cells = [];
@@ -544,6 +557,7 @@ export function case4() {
     mark: "within 2 % of 24 kPa at 30 s",
     verdict: Math.abs(error) <= MARKS.pressure ? "pass" : "fail",
     details: {
+      errorPercent: round(100 * error, 4),
       heatJ: round(heat, 8),
       volumeM3: round(volume),
       solverGamma: round(gamma),
@@ -552,6 +566,8 @@ export function case4() {
       meanTemperatureRiseK: round(dT),
       // The guide's energy equation, Q t = c_p rho V dT - V dp, with the solver's c_p and density.
       expectedMeanTemperatureRiseK: round(dTExact),
+      // Recorded beside it, not judged (added after the first run, which failed): the same heat spread over the whole floor's layer of cells, and over every gas cell.
+      ...(recorded ? { spreadRecorded: { wholeFloorLayerPa: round(heatedBoxRise((i, j) => j === 1)), everyGasCellPa: round(heatedBoxRise(() => true)) } } : {}),
     },
   };
 }
@@ -559,7 +575,7 @@ export function case4() {
 // ------------------------------------- case 5: gas injected into a sealed box
 
 /** 0.2 kg of nitrogen (as CO, the same gas here) at 500 C into a sealed 1 m^3 box of nitrogen over `duration` s. */
-function injection(duration) {
+function injection(duration, everywhere = false) {
   const h = 0.1, TIN = 773.15, total = 0.2, CP_IN = 1040;
   const sim = sealedBox([10, 10, 10], h);
   const g = sim.grid;
@@ -570,7 +586,9 @@ function injection(duration) {
   }
   const rho0 = gasMass(sim) / (1000 * sim.V);
   const cells = [];
-  for (const j of [5, 6]) for (const k of [5, 6]) cells.push(cellAt(g, 1, j, k));
+  if (everywhere) {
+    for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] !== SOLID) cells.push(c);
+  } else for (const j of [5, 6]) for (const k of [5, 6]) cells.push(cellAt(g, 1, j, k));
   const delta = new Float64Array(NS);
   let injected = 0, dtNow = 0;
   // The gas enters where the solver's own sources act, after the step's first stage: mass by changeGas, mixed with the cell's gas at constant pressure with its enthalpy at 500 C.
@@ -599,7 +617,7 @@ function injection(duration) {
   };
 }
 
-export function case5() {
+export function case5({ recorded = true } = {}) {
   const guide = { pressureRisePa: 64253, densityKgM3: 1.365, temperatureC: 135.7 };
   const runs = [injection(10), injection(50)];
   const errors = runs.map((r) => Object.fromEntries(Object.keys(guide).map((k) => [k, r[k] / guide[k] - 1])));
@@ -621,13 +639,15 @@ export function case5() {
       errorsPercent: errors.map((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, round(100 * v, 3)]))),
       solverGamma: round(gamma),
       expectedWithSolverGammaPa: round((gamma * 0.2 * Rm * 773.15) / 1),
+      // Recorded beside it, not judged (added after the first run, which failed): the same gas in 10 s shared evenly among all the box's cells.
+      ...(recorded ? { spreadOverEveryCellRecorded: mapRound(injection(10, true)) } : {}),
     },
   };
 }
 
 // --------------------------------------------- case 6: a species injected
 
-export function case6() {
+function speciesInjection(everywhere = false) {
   const h = 0.1, rate = 0.04, duration = 25;
   // Two 1 m^3 chambers side by side with a solid partition between them.
   const nx = 23, ny = 12, nz = 12;
@@ -635,7 +655,9 @@ export function case6() {
   const g = sim.grid;
   const inA = (c) => c % nx < 11, inB = (c) => c % nx > 11;
   const cells = [];
-  for (const j of [5, 6]) for (const k of [5, 6]) cells.push(cellAt(g, 1, j, k));
+  if (everywhere) {
+    for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] !== SOLID && inA(c)) cells.push(c);
+  } else for (const j of [5, 6]) for (const k of [5, 6]) cells.push(cellAt(g, 1, j, k));
   const startA = speciesMasses(sim, inA), startB = speciesMasses(sim, inB);
   const delta = new Float64Array(NS);
   let injected = 0, dtNow = 0, excess = 0, lowest = 0;
@@ -668,6 +690,12 @@ export function case6() {
   const endA = speciesMasses(sim, inA), endB = speciesMasses(sim, inB);
   const found = endA[SPECIES.CO2] - startA[SPECIES.CO2];
   const sum = (m) => m.reduce((a, b) => a + b, 0);
+  return { sim, cells, injected, found, excess, lowest, startA, startB, endA, endB, sum };
+}
+
+export function case6({ recorded = true } = {}) {
+  const { sim, cells, injected, found, excess, lowest, startA, startB, endA, endB, sum } = speciesInjection();
+  const spread = recorded ? speciesInjection(true) : null;
   const foundOk = Math.abs(found / injected - 1) <= MARKS.speciesFound;
   const fractionsOk = excess <= MARKS.fractions && lowest >= -MARKS.fractions;
   return {
@@ -695,6 +723,8 @@ export function case6() {
       otherChamberCo2Kg: round(endB[SPECIES.CO2] - startB[SPECIES.CO2]),
       otherChamberGasGainKg: round(sum(endB) - sum(startB)),
       pressureOfAmbient: round(sim.zones.pi[sim.zones.cell[cells[0]]]),
+      // Recorded beside it, not judged (added after the first run, which failed): the same 1 kg shared evenly among all the chamber's cells.
+      ...(spread ? { spreadOverEveryCellRecorded: { injectedKg: round(spread.injected, 8), foundKg: round(spread.found) } } : {}),
     },
   };
 }
@@ -769,6 +799,7 @@ function reactingOpen() {
 }
 
 export function case7() {
+  // Nothing here is only recorded: both runs are judged.
   const sealed = reactingSealed();
   const open = reactingOpen();
   // Each species' residual over what was generated of it; nitrogen and the fuel (none generated or left in the gas) over all the products.
@@ -794,6 +825,8 @@ export function case7() {
     mark: "every residual under 1 % of what is generated (nitrogen and fuel vapour, of which none is generated, under 1 % of the products)",
     verdict: worst < MARKS.balance ? "pass" : "fail",
     details: {
+      worstSealedPercent: round(100 * worstS, 4),
+      worstOpenPercent: round(100 * worstO, 4),
       sealed: { layers: sealed.layers, burntKg: round(sealed.burntKg), releasedMJ: round(sealed.releasedMJ), pendingMJ: round(sealed.pendingMJ), pressureOfAmbient: round(sealed.pressureOfAmbient), generatedKg: kg(sealed.gen), foundKg: kg(sealed.change), residualPercent: pct(rs) },
       open: { layers: open.layers, burntKg: round(open.burntKg), releasedMJ: round(open.releasedMJ), pendingMJ: round(open.pendingMJ), generatedKg: kg(open.gen), foundAndLeftKg: kg(open.change), leftKg: kg(open.left), residualPercent: pct(ro), sootLeftBySolverKg: round(open.sootLeftBySolverKg), sootLeftByHookKg: round(open.sootLeftByHookKg), massFloorKg: round(open.massFloorKg), courantClamped: open.courantClamped },
     },
@@ -802,7 +835,7 @@ export function case7() {
 
 // --------------------------------- case 8: a fire in a room with adiabatic walls
 
-export function case8() {
+export function case8({ recorded = true } = {}) {
   const h = 0.5, nx = 26, ny = 14, nz = 22, Q = 1200e3, RAMP = 30, FROM = 120, TO = 180;
   const door = (j, k) => j <= 3 && k >= 9 && k <= 12;
   const vent = (i, k) => i >= 5 && i <= 6 && k >= 5 && k <= 6;
@@ -860,6 +893,24 @@ export function case8() {
   const out = (sumDoor + sumVent) / time;
   const stored = (roomHeat() - at0.room) / span;
   const error = out / hrr - 1;
+  const judgedEnd = { shell: sim.stats.shellHeat, pending: sim.burner.pending, maxT: sim.stats.maxT };
+  // Recorded beside it, not judged (added after the first run, which failed with the room still warming): the same run carried on, read over 300 to 360 s.
+  let lateOut = 0, lateTime = 0, late0 = null, later = null;
+  if (recorded) {
+  advance(sim, 360, {
+    after: (s, d) => {
+      if (late0 === null && s.time >= 300 - 1e-9) late0 = { released: s.stats.released, room: roomHeat(), time: s.time };
+      if (s.time > 300 + 1e-9) {
+        const f = flows();
+        lateOut += (f.outDoor + f.outVent) * d;
+        lateTime += d;
+      }
+    },
+  });
+  const lateSpan = sim.time - late0.time;
+  later = { window: [300, 360], heatReleasedKW: round((sim.stats.released - late0.released) / lateSpan / 1000), outKW: round(lateOut / lateTime / 1000), storedInRoomKW: round((roomHeat() - late0.room) / lateSpan / 1000) };
+  later.outOverReleased = round(later.outKW / later.heatReleasedKW);
+  }
   return {
     id: 8,
     name: "A fire in a room with adiabatic walls: enthalpy out equals heat released",
@@ -872,6 +923,7 @@ export function case8() {
     mark: "the mean enthalpy flow out within 5 % of the heat released",
     verdict: Math.abs(error) <= MARKS.enthalpy ? "pass" : "fail",
     details: {
+      errorPercent: round(100 * error, 4),
       window: [FROM, TO],
       heatReleasedKW: round(hrr / 1000),
       outDoorKW: round(sumDoor / time / 1000),
@@ -879,10 +931,11 @@ export function case8() {
       // Still warming: the heat stored in the room's gas over the window, and what left the whole domain (the solver's shell tally).
       storedInRoomKW: round(stored / 1000),
       outPlusStoredOverReleased: round((out + stored) / hrr),
-      leftDomainKW: round((sim.stats.shellHeat - at0.shell) / span / 1000),
+      leftDomainKW: round((judgedEnd.shell - at0.shell) / span / 1000),
       burnerLayers: layers,
-      pendingMJ: round(sim.burner.pending / 1e6),
-      maxTemperatureK: round(sim.stats.maxT),
+      pendingMJ: round(judgedEnd.pending / 1e6),
+      maxTemperatureK: round(judgedEnd.maxT),
+      ...(later ? { laterWindowRecorded: later } : {}),
     },
   };
 }
@@ -1049,20 +1102,20 @@ function planeLayer(tau, rays, dt = 0.01, steps = 10) {
   return { tau, rays, dt, steps, got: fraction, exactFinite: exact, exactInfinite: 1 - 2 * expIntegral3(tau), error: fraction / exact - 1, emittedOverUncapped: radiated / uncapped };
 }
 
-export function case9() {
+export function case9({ recorded = true } = {}) {
   // The expected answers, checked against the guide's text before any ray is cast.
   const tableGap = Math.max(...GUIDE_BOX_FACTORS.map(([y, f]) => Math.abs(boxFactor(y, y) - f)));
   const beadExact = ((293.15 ** 4 + 773.15 ** 4) / 2) ** 0.25 - 273.15;
   const rayCounts = [2, 8, 32, 128];
   const box = rayCounts.map((r) => boxFactors(r, 0));
-  const boxOnFaces = boxFactors(8, 1);
-  const beads = [2, 8, 32].map((r) => bead(r, 0));
-  const beadOnFaces = bead(8, 1);
+  const boxOnFaces = recorded ? boxFactors(8, 1) : null;
+  const bead8 = bead(8, 0);
+  const beadOnFaces = recorded ? bead(8, 1) : null;
   const taus = [0.01, 0.1, 0.5, 1, 10];
   const layerRays = [2, 8, 32];
   const layers = layerRays.map((r) => taus.map((t) => planeLayer(t, r)));
-  const layerAtRunStep = planeLayer(10, 8, DEFAULTS.dt);
-  const at8 = { box: box[1].meanAbsError, bead: beads[1].errorK, layer: Math.max(...layers[1].map((r) => Math.abs(r.error))) };
+  const layerAtRunStep = recorded ? planeLayer(10, 8, DEFAULTS.dt) : null;
+  const at8 = { box: box[1].meanAbsError, bead: bead8.errorK, layer: Math.max(...layers[1].map((r) => Math.abs(r.error))) };
   const layerErr = layers.map((rows) => Math.max(...rows.map((r) => Math.abs(r.error))));
   const falls = { box: box[box.length - 1].meanAbsError < box[0].meanAbsError, layer: layerErr[layerErr.length - 1] < layerErr[0] };
   const ok = { box: at8.box <= MARKS.radiation, bead: Math.abs(at8.bead) <= MARKS.beadK, layer: at8.layer <= MARKS.radiation, falls: falls.box && falls.layer };
@@ -1071,22 +1124,23 @@ export function case9() {
     id: 9,
     name: "Radiation: the box's configuration factors, a bead, a plane layer",
     guide: "Radiation inside a Box (radiation_box); Radiation and Thermocouples (TC_view_factor); Radiation from a Layer of Hot Gas (radiation_plane_layer)",
-    setup: "The radiation stage alone, every temperature set back after each step, black surfaces, the solver's default rays (8 a cell and step, cast from the cell's centre: surfaceRayStart 0). Box: the guide's 1 m cube of 20 cells a side, one wall at 1273.15 K, the factor on the opposite wall's diagonal from 600 steps of 0.1 s. Bead: no thermocouple model, so a lumped solid cell at the middle of a 1 m cube of 21 cells a side, half its walls at 20 C and half at 500 C, its mean temperature over 2000 steps. Layer: no gas radiation without soot and no infinite layer, so sooty gas at 1273.15 K, 1 m thick and 6 m square between walls at ambient, optical depths 0.01, 0.1, 0.5, 1 and 10 (the guide's table is not in its text), against the exact flux of that finite layer; steps of 0.01 s so the stage's cap on emission does not act.",
+    setup: "The radiation stage alone, every temperature set back after each step, black surfaces, the solver's default rays (8 a cell and step, cast from the cell's centre: surfaceRayStart 0). Box: the guide's 1 m cube of 20 cells a side, one wall at 1273.15 K, the factor on the opposite wall's diagonal from 600 steps of 0.1 s. Bead: no thermocouple model, so a lumped solid cell at the middle of a 1 m cube of 21 cells a side, half its walls at 20 C and half at 500 C, its mean temperature over 2000 steps (at 8 rays only: the runs at 2 and 32 rays, recorded in the first run as 371.97 and 371.46 C, were dropped for their cost). Layer: no gas radiation without soot and no infinite layer, so sooty gas at 1273.15 K, 1 m thick and 6 m square between walls at ambient, optical depths 0.01, 0.1, 0.5, 1 and 10 (the guide's table is not in its text), against the exact flux of that finite layer; steps of 0.01 s so the stage's cap on emission does not act.",
     expected: `factors ${GUIDE_BOX_FACTORS[0][1]} to ${GUIDE_BOX_FACTORS[9][1]}; bead ${round(beadExact, 4)} C; layer (1 - 2 E3(tau)) sigma T^4`,
-    got: `factors' mean error ${round(100 * at8.box, 3)} %; bead ${round(beads[1].gotC, 4)} C; layer's largest error ${round(100 * at8.layer, 3)} %`,
+    got: `factors' mean error ${round(100 * at8.box, 3)} %; bead ${round(bead8.gotC, 4)} C; layer's largest error ${round(100 * at8.layer, 3)} %`,
     error: `box ${round(100 * at8.box, 3)} %, bead ${round(at8.bead, 3)} K, layer ${round(100 * at8.layer, 3)} %`,
     mark: "at 8 rays: the factors' mean absolute error within 5 %, the bead within 5 K, the layer's flux within 5 % at every optical depth; and the box's and the layer's errors smaller at the most rays than at the fewest",
     verdict: ok.box && ok.bead && ok.layer && ok.falls ? "pass" : "fail",
     details: {
       parts: ok,
+      at8Rays: { boxMeanAbsErrorPercent: round(100 * at8.box, 4), beadErrorK: round(at8.bead, 4), layerLargestErrorPercent: round(100 * at8.layer, 4) },
       guideTableLargestGap: round(tableGap, 3),
       box: box.map(short),
       boxRowsAt8Rays: box[1].rows,
-      boxRaysFromFacesRecorded: { ...short(boxOnFaces), rows: boxOnFaces.rows },
-      bead: beads.map(mapRound),
-      beadRaysFromFacesRecorded: mapRound(beadOnFaces),
+      ...(boxOnFaces ? { boxRaysFromFacesRecorded: { ...short(boxOnFaces), rows: boxOnFaces.rows } } : {}),
+      bead: mapRound(bead8),
+      ...(beadOnFaces ? { beadRaysFromFacesRecorded: mapRound(beadOnFaces) } : {}),
       layer: layers.map((rows, q) => ({ rays: layerRays[q], largestAbsErrorPercent: round(100 * layerErr[q], 4), rows: rows.map(mapRound) })),
-      layerOpticalDepth10AtTheRunsStepRecorded: mapRound(layerAtRunStep),
+      ...(layerAtRunStep ? { layerOpticalDepth10AtTheRunsStepRecorded: mapRound(layerAtRunStep) } : {}),
     },
   };
 }
@@ -1147,7 +1201,7 @@ export function case10() {
     error: `flux ${round(100 * fluxError, 3)} %, temperatures ${round(100 * worstT, 3)} %`,
     mark: "the flux at both faces and every node's temperature (in C) within 1 %",
     verdict: fluxError <= MARKS.plate && worstT <= MARKS.plate ? "pass" : "fail",
-    details: { exactFluxWm2: round(q, 8), fluxOutWm2: round(fluxCold, 8), fluxInWm2: round(fluxHot, 8), nodes: W.n, surfaces: surfaces.map(mapRound), profile: rows },
+    details: { fluxErrorPercent: round(100 * fluxError, 4), temperatureErrorPercent: round(100 * worstT, 4), exactFluxWm2: round(q, 8), fluxOutWm2: round(fluxCold, 8), fluxInWm2: round(fluxHot, 8), nodes: W.n, surfaces: surfaces.map(mapRound), profile: rows },
   };
 }
 
