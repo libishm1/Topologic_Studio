@@ -98,3 +98,46 @@ Which of the app's closures comes first, and the median time of each where it is
 - **The dead-channel rule removes a real reading.** ISOHept26's oxygen under 1 % is most likely real in a fire short of air, and the rule taken from the suite drops the point. It was fixed before the result and stands; the dose there would be very large on both sides.
 - **A model value of zero has no ratio either.** FSE's methane test measured a little CO and the model has none; the pair falls out of the statistic as the zero measurements do.
 - **The dose under the ceiling is mostly an oxygen comparison** in FSE, not a CO one. 16.55 framed it as inheriting CO's caveat; it inherits O₂'s bias more.
+
+## 8. R8 beside 13.B on 0.34 m (added 2026-11-25)
+
+R8 is 13.B's flags with items 10, 11, 14 and 8 (`--surface-ray-start --surface-emit-floor --flame-radiant-once --gas-radiation`). Tables: `2026-11-24-species-results-r8-034.txt` and `.json`, and `-r8-chairs-034`.
+
+**The pairs check.** `species-r8-034` beside `2026-11-21-validation-r8-034`: 178 runs, 3886 pairs, 0 differences. `species-r8-chairs-034` beside `2026-11-21-validation-r8-chairs-034`: 13 runs, 427 pairs, 0 differences.
+
+**The stopped run.** FSE's ISOHept26 stops in R8 (16.52) and is left out. It costs CO its two largest measured peaks (0.020 and 0.044). It costs the dose nothing: that test was already out in 13.B for its oxygen channel. Its soot probe gave no time in either arm. FSE has no tree, so no 1.8 m cell is lost.
+
+**The word is "not calibrated" for every quantity in R8 too.**
+
+| Quantity | 13.B | R8 | What moved |
+| --- | --- | --- | --- |
+| CO, every positive pair, wet | 9 / 2.16 / 1.87 | 7 / 1.15 / 0.75 | the stopped test's two pairs are gone; see below |
+| CO, the same, dry | 9 / 2.23 / 1.83 | 7 / 1.23 / 0.73 | |
+| CO, measured at or above 0.0001, wet and dry | 8 / 1.56 / 1.83 and 1.60 / 1.79 | 6 / 0.87 / 0.61 and 0.93 / 0.59 | |
+| CO, measured at or above 0.0002, wet and dry | 6 / 1.24 / 1.94 and 1.33 / 1.91 | 4 / 0.77 / 0.71 and 0.84 / 0.70 | |
+| Time to visibility 10 m | 8 pairs, 2 early, 0 miss; 0.69 / 0.10 | 8 pairs, 2 early, 0 miss; 0.68 / 0.13 | nothing: each time moves by 9 s at most |
+| Dose ratio at the end, wet and dry | 9 / 537 / 2.77 and 511 / 2.81 | 9 / 150 / 2.42 and 120 / 2.41 | FSE's oxygen term falls, and stays enormous |
+| Time to a dose of 0.3, wet and dry | 3 pairs, 2 early, 0 miss; 0.46 and 0.51 | 3 pairs, 2 early, 0 miss; 0.50 and 0.56 | the three model times come 2 to 37 s later |
+| O₂ at 1.84 m, UL FSRI, every pair | 360 / 2.00 / 0.60 | 360 / 1.81 / 0.54 | a tenth lower |
+| the same, above the analyser's own figure | 216 / 1.36 / 0.50 | 216 / 1.27 / 0.45 | |
+| O₂ at 0.64 m, UL FSRI, above the 0.005 floor | 159 / 1.00 / 0.24 | 159 / 1.01 / 0.23 | nothing |
+| O₂ at 1.84 m, chairs | 52 / 1.74 / 0.39 | 52 / 1.73 / 0.39 | nothing |
+
+- **CO did not improve; a test dropped out.** On the seven devices both arms keep, 13.B reads 1.18 / 0.72 wet and 1.26 / 0.69 dry, against R8's 1.15 / 0.75 and 1.23 / 0.73. Device by device the model's peak changes by 8 % at most, but for FSE's rear probe in ISOHept25 (15 % lower). The fall from 2.16 / 1.87 is the loss of the two pairs where the model was 40 to 85 times too low. Item 8 does not touch the fixed yield.
+- **The dose's ratio.** NIST/NRC's five points read 0.9 to 2.7 in R8 against 1.0 to 3.0. FSE's four read 12 to 1200 against 15 to 1470; the front probe of the methane test falls most (a model dose of 134 to 15), which is the model's oxygen there, not its CO.
+- **Dry against wet** changes no word in R8 either. The floors move CO's bias from 1.15 to 0.77 and leave its scatter between 0.6 and 0.75.
+
+**What closes first at 1.8 m, model alone.** Almost as 13.B.
+
+| | 13.B | R8 |
+| --- | --- | --- |
+| temperature alone | 506 of 541 | 499 |
+| temperature and visibility in the same frame | 21 | 22 |
+| visibility alone | 4 | 6 |
+| temperature with the heat dose | 2 | 2 |
+| never in the run | 8 | 12 |
+| asphyxiant dose first | 0 | 0 |
+
+- The four cells that no longer close are in ATF (8 to 12 of 30): item 8 cools the far corridor, as 16.56 found for the temperature's misses.
+- Median closure by series is within 5 s of 13.B's, but ATF's (65 to 50 s among the cells that still close).
+- The chairs are unchanged: visibility first in 24 cells and with temperature in 28, median closure 155 s.
