@@ -1,0 +1,1508 @@
+{
+ "tool": "tools/calibration/pstep-read.mjs",
+ "plan": "wiki/research/fire-calibration-plan-2026-11-11.md, section 16.61, item 1",
+ "far": {
+  "nbs": [
+   "3",
+   "4",
+   "5",
+   "8"
+  ],
+  "atf": [
+   "B",
+   "C",
+   "F",
+   "G"
+  ]
+ },
+ "share": 0.2,
+ "cells": {
+  "0.34": {
+   "A": {
+    "label": "A-034",
+    "file": "2026-11-25-pstep-A-034.json",
+    "wallSeconds": 414,
+    "jobs": 6,
+    "runs": 9,
+    "stopped": [],
+    "runSeconds": 2265,
+    "solverRev": "98ca59880815f195f094f16473bb781fd00831e4",
+    "overrides": {},
+    "pressure": {
+     "runs": 9,
+     "projection": [
+      30
+     ],
+     "projectionTolerance": [
+      0.001
+     ],
+     "steps": 83140,
+     "sweepsMean": 7.32,
+     "sweepsMax": 30,
+     "stepsAtCapShare": 0.0025,
+     "divergenceLeftMax": 0.07618,
+     "divergenceLeftMaxMedianOverRuns": 0.02078,
+     "divergenceLeftMeanOfStepMax": 0.01359
+    },
+    "words": {
+     "headTemperature": {
+      "pooled": {
+       "n": 55,
+       "delta": 1.163,
+       "sigmaM": 0.795,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.264,
+        "sigmaM": 0.914,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 25,
+        "delta": 1.066,
+        "sigmaM": 0.641,
+        "tier": "not calibrated"
+       }
+      }
+     },
+     "hglDepth": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.269,
+       "sigmaM": 0.182,
+       "tier": "indicative"
+      },
+      "final": "indicative",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.278,
+        "sigmaM": 0.146,
+        "tier": "indicative"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.249,
+        "sigmaM": 0.257,
+        "tier": "within the calibrated band"
+       }
+      }
+     },
+     "hglTemperature": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.055,
+       "sigmaM": 0.715,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.067,
+        "sigmaM": 0.764,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.043,
+        "sigmaM": 0.599,
+        "tier": "not calibrated"
+       }
+      }
+     }
+    },
+    "times": {
+     "all": {
+      "devices": 55,
+      "pair": 34,
+      "unresolved": 7,
+      "early": 1,
+      "miss": 9,
+      "neither": 4
+     },
+     "series": {
+      "atf": {
+       "devices": 30,
+       "pair": 20,
+       "unresolved": 1,
+       "early": 1,
+       "miss": 4,
+       "neither": 4
+      },
+      "nbs": {
+       "devices": 25,
+       "pair": 14,
+       "unresolved": 6,
+       "early": 0,
+       "miss": 5,
+       "neither": 0
+      }
+     },
+     "far": {
+      "devices": 43,
+      "pair": 28,
+      "unresolved": 1,
+      "early": 1,
+      "miss": 9,
+      "neither": 4,
+      "median": 1.5505578961479558,
+      "series": {
+       "nbs": {
+        "devices": 19,
+        "pair": 14,
+        "unresolved": 0,
+        "early": 0,
+        "miss": 5,
+        "neither": 0,
+        "median": 1.3840110164835167
+       },
+       "atf": {
+        "devices": 24,
+        "pair": 14,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "median": 1.5505578961479558
+       }
+      },
+      "ratios": [
+       {
+        "id": "atf/500/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.6831691836288029,
+        "model": 31.214,
+        "measured": 45.69
+       },
+       {
+        "id": "atf/500/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.5746614559665546,
+        "model": 121.282,
+        "measured": 77.021
+       },
+       {
+        "id": "atf/500/G/TC_G06",
+        "dataset": "atf",
+        "ratio": 5.834603576719122,
+        "model": 543.54,
+        "measured": 93.158
+       },
+       {
+        "id": "atf/Mix/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.9881534653465347,
+        "model": 199.607,
+        "measured": 202
+       },
+       {
+        "id": "atf/Mix/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.9084494194607693,
+        "model": 292.905,
+        "measured": 153.478
+       },
+       {
+        "id": "atf/Mix/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.7299883923389436,
+        "model": 596.154,
+        "measured": 344.6
+       },
+       {
+        "id": "atf/100/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.9974200489641771,
+        "model": 90.852,
+        "measured": 91.087
+       },
+       {
+        "id": "atf/100/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 3.212378782568057,
+        "model": 219.958,
+        "measured": 68.472
+       },
+       {
+        "id": "atf/240/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.798710588746627,
+        "model": 44.104,
+        "measured": 55.219
+       },
+       {
+        "id": "atf/240/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.4885302405738372,
+        "model": 63.916,
+        "measured": 42.939
+       },
+       {
+        "id": "atf/240/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 3.706315422474115,
+        "model": 457.111,
+        "measured": 123.333
+       },
+       {
+        "id": "atf/250/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7772963604852687,
+        "model": 43.953,
+        "measured": 56.546
+       },
+       {
+        "id": "atf/250/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.526454336329357,
+        "model": 64.366,
+        "measured": 42.167
+       },
+       {
+        "id": "atf/250/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 3.325176,
+        "model": 415.647,
+        "measured": 125
+       },
+       {
+        "id": "nbs/100A/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.3590078660883626,
+        "model": 70.605,
+        "measured": 196.667
+       },
+       {
+        "id": "nbs/100A/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.3519052631578947,
+        "model": 33.431,
+        "measured": 95
+       },
+       {
+        "id": "nbs/100A/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 0.6314935483870968,
+        "model": 195.763,
+        "measured": 310
+       },
+       {
+        "id": "nbs/100A/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 2.0111085714285717,
+        "model": 175.972,
+        "measured": 87.5
+       },
+       {
+        "id": "nbs/100A/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 6.621909788945376,
+        "model": 816.7,
+        "measured": 123.333
+       },
+       {
+        "id": "nbs/100A/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 10.1045625,
+        "model": 808.365,
+        "measured": 80
+       },
+       {
+        "id": "nbs/100O/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.7569134615384615,
+        "model": 78.719,
+        "measured": 104
+       },
+       {
+        "id": "nbs/100O/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.6285769230769231,
+        "model": 49.029,
+        "measured": 78
+       },
+       {
+        "id": "nbs/100O/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 2.124829434933661,
+        "model": 219.565,
+        "measured": 103.333
+       },
+       {
+        "id": "nbs/100O/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 3.0011571428571426,
+        "model": 210.081,
+        "measured": 70
+       },
+       {
+        "id": "nbs/100O/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 9.510973684210526,
+        "model": 722.834,
+        "measured": 76
+       },
+       {
+        "id": "nbs/100O/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 9.958979310344827,
+        "model": 722.026,
+        "measured": 72.5
+       },
+       {
+        "id": "nbs/100Z/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.17686122448979594,
+        "model": 86.662,
+        "measured": 490
+       },
+       {
+        "id": "nbs/100Z/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.41944166666666666,
+        "model": 50.333,
+        "measured": 120
+       }
+      ]
+     }
+    }
+   },
+   "B": {
+    "label": "B-034",
+    "file": "2026-11-25-pstep-B-034.json",
+    "wallSeconds": 893,
+    "jobs": 6,
+    "runs": 9,
+    "stopped": [],
+    "runSeconds": 4647,
+    "solverRev": "98ca59880815f195f094f16473bb781fd00831e4",
+    "overrides": {
+     "projection": 500,
+     "projectionTolerance": 0.00001
+    },
+    "pressure": {
+     "runs": 9,
+     "projection": [
+      500
+     ],
+     "projectionTolerance": [
+      0.00001
+     ],
+     "steps": 83360,
+     "sweepsMean": 402.26,
+     "sweepsMax": 500,
+     "stepsAtCapShare": 0.6236,
+     "divergenceLeftMax": 0.01869,
+     "divergenceLeftMaxMedianOverRuns": 0.00277,
+     "divergenceLeftMeanOfStepMax": 0.0003224
+    },
+    "words": {
+     "headTemperature": {
+      "pooled": {
+       "n": 55,
+       "delta": 1.17,
+       "sigmaM": 0.803,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.266,
+        "sigmaM": 0.918,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 25,
+        "delta": 1.077,
+        "sigmaM": 0.659,
+        "tier": "not calibrated"
+       }
+      }
+     },
+     "hglDepth": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.265,
+       "sigmaM": 0.178,
+       "tier": "indicative"
+      },
+      "final": "indicative",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.272,
+        "sigmaM": 0.141,
+        "tier": "indicative"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.25,
+        "sigmaM": 0.254,
+        "tier": "within the calibrated band"
+       }
+      }
+     },
+     "hglTemperature": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.054,
+       "sigmaM": 0.725,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.064,
+        "sigmaM": 0.775,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.045,
+        "sigmaM": 0.607,
+        "tier": "not calibrated"
+       }
+      }
+     }
+    },
+    "times": {
+     "all": {
+      "devices": 55,
+      "pair": 34,
+      "unresolved": 7,
+      "early": 1,
+      "miss": 9,
+      "neither": 4
+     },
+     "series": {
+      "atf": {
+       "devices": 30,
+       "pair": 20,
+       "unresolved": 1,
+       "early": 1,
+       "miss": 4,
+       "neither": 4
+      },
+      "nbs": {
+       "devices": 25,
+       "pair": 14,
+       "unresolved": 6,
+       "early": 0,
+       "miss": 5,
+       "neither": 0
+      }
+     },
+     "far": {
+      "devices": 43,
+      "pair": 28,
+      "unresolved": 1,
+      "early": 1,
+      "miss": 9,
+      "neither": 4,
+      "median": 1.6290541781547332,
+      "series": {
+       "nbs": {
+        "devices": 19,
+        "pair": 14,
+        "unresolved": 0,
+        "early": 0,
+        "miss": 5,
+        "neither": 0,
+        "median": 1.367254423076923
+       },
+       "atf": {
+        "devices": 24,
+        "pair": 14,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "median": 1.6290541781547332
+       }
+      },
+      "ratios": [
+       {
+        "id": "atf/500/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.686320857955789,
+        "model": 31.358,
+        "measured": 45.69
+       },
+       {
+        "id": "atf/500/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.688137001596967,
+        "model": 130.022,
+        "measured": 77.021
+       },
+       {
+        "id": "atf/500/G/TC_G06",
+        "dataset": "atf",
+        "ratio": 5.827143133171601,
+        "model": 542.845,
+        "measured": 93.158
+       },
+       {
+        "id": "atf/Mix/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.9821336633663366,
+        "model": 198.391,
+        "measured": 202
+       },
+       {
+        "id": "atf/Mix/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.9944161378177978,
+        "model": 306.099,
+        "measured": 153.478
+       },
+       {
+        "id": "atf/Mix/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.7238044109112014,
+        "model": 594.023,
+        "measured": 344.6
+       },
+       {
+        "id": "atf/100/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.8587943394776422,
+        "model": 78.225,
+        "measured": 91.087
+       },
+       {
+        "id": "atf/100/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 3.1471842504965535,
+        "model": 215.494,
+        "measured": 68.472
+       },
+       {
+        "id": "atf/240/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.8911063220992774,
+        "model": 49.206,
+        "measured": 55.219
+       },
+       {
+        "id": "atf/240/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.5699713547124992,
+        "model": 67.413,
+        "measured": 42.939
+       },
+       {
+        "id": "atf/240/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 3.68246130394947,
+        "model": 454.169,
+        "measured": 123.333
+       },
+       {
+        "id": "atf/250/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7874650726841863,
+        "model": 44.528,
+        "measured": 56.546
+       },
+       {
+        "id": "atf/250/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.5284464154433561,
+        "model": 64.45,
+        "measured": 42.167
+       },
+       {
+        "id": "atf/250/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 3.184488,
+        "model": 398.061,
+        "measured": 125
+       },
+       {
+        "id": "nbs/100A/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.27994020349118054,
+        "model": 55.055,
+        "measured": 196.667
+       },
+       {
+        "id": "nbs/100A/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.3242842105263158,
+        "model": 30.807,
+        "measured": 95
+       },
+       {
+        "id": "nbs/100A/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 0.6283935483870967,
+        "model": 194.802,
+        "measured": 310
+       },
+       {
+        "id": "nbs/100A/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 1.84448,
+        "model": 161.392,
+        "measured": 87.5
+       },
+       {
+        "id": "nbs/100A/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 6.4731985762123685,
+        "model": 798.359,
+        "measured": 123.333
+       },
+       {
+        "id": "nbs/100A/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 9.6223,
+        "model": 769.784,
+        "measured": 80
+       },
+       {
+        "id": "nbs/100O/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.8900288461538461,
+        "model": 92.563,
+        "measured": 104
+       },
+       {
+        "id": "nbs/100O/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.6769615384615384,
+        "model": 52.803,
+        "measured": 78
+       },
+       {
+        "id": "nbs/100O/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 2.2829783321881685,
+        "model": 235.907,
+        "measured": 103.333
+       },
+       {
+        "id": "nbs/100O/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 2.893,
+        "model": 202.51,
+        "measured": 70
+       },
+       {
+        "id": "nbs/100O/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 9.597184210526315,
+        "model": 729.386,
+        "measured": 76
+       },
+       {
+        "id": "nbs/100O/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 10.35336551724138,
+        "model": 750.619,
+        "measured": 72.5
+       },
+       {
+        "id": "nbs/100Z/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.17465102040816324,
+        "model": 85.579,
+        "measured": 490
+       },
+       {
+        "id": "nbs/100Z/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.3633416666666667,
+        "model": 43.601,
+        "measured": 120
+       }
+      ]
+     }
+    }
+   },
+   "verdict": {
+    "missesA": 9,
+    "missesB": 9,
+    "missesDoNotRise": true,
+    "medianA": 1.5505578961479558,
+    "medianB": 1.6290541781547332,
+    "logDistanceA": 0.43861479916949375,
+    "logDistanceB": 0.4879995876026031,
+    "shareCovered": -0.11259261777445317,
+    "moved": false,
+    "crossedOne": false,
+    "depthWordA": "indicative",
+    "depthWordB": "indicative",
+    "wordUnchanged": true,
+    "passes": false
+   }
+  },
+  "0.27": {
+   "A": {
+    "label": "A-027",
+    "file": "2026-11-25-pstep-A-027.json",
+    "wallSeconds": 1075,
+    "jobs": 6,
+    "runs": 9,
+    "stopped": [],
+    "runSeconds": 5679,
+    "solverRev": "98ca59880815f195f094f16473bb781fd00831e4",
+    "overrides": {},
+    "pressure": {
+     "runs": 9,
+     "projection": [
+      30
+     ],
+     "projectionTolerance": [
+      0.001
+     ],
+     "steps": 138090,
+     "sweepsMean": 7.76,
+     "sweepsMax": 30,
+     "stepsAtCapShare": 0.0528,
+     "divergenceLeftMax": 0.06533,
+     "divergenceLeftMaxMedianOverRuns": 0.02719,
+     "divergenceLeftMeanOfStepMax": 0.01508
+    },
+    "words": {
+     "headTemperature": {
+      "pooled": {
+       "n": 55,
+       "delta": 1.752,
+       "sigmaM": 1.097,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 2.313,
+        "sigmaM": 1.38,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 25,
+        "delta": 1.274,
+        "sigmaM": 0.624,
+        "tier": "not calibrated"
+       }
+      }
+     },
+     "hglDepth": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.17,
+       "sigmaM": 0.176,
+       "tier": "within the calibrated band"
+      },
+      "final": "indicative",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.199,
+        "sigmaM": 0.139,
+        "tier": "within the calibrated band"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.1,
+        "sigmaM": 0.236,
+        "tier": "within the calibrated band"
+       }
+      }
+     },
+     "hglTemperature": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.49,
+       "sigmaM": 1.073,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.645,
+        "sigmaM": 1.218,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.173,
+        "sigmaM": 0.582,
+        "tier": "not calibrated"
+       }
+      }
+     }
+    },
+    "times": {
+     "all": {
+      "devices": 55,
+      "pair": 36,
+      "unresolved": 7,
+      "early": 1,
+      "miss": 7,
+      "neither": 4
+     },
+     "series": {
+      "atf": {
+       "devices": 30,
+       "pair": 20,
+       "unresolved": 1,
+       "early": 1,
+       "miss": 4,
+       "neither": 4
+      },
+      "nbs": {
+       "devices": 25,
+       "pair": 16,
+       "unresolved": 6,
+       "early": 0,
+       "miss": 3,
+       "neither": 0
+      }
+     },
+     "far": {
+      "devices": 43,
+      "pair": 30,
+      "unresolved": 1,
+      "early": 1,
+      "miss": 7,
+      "neither": 4,
+      "median": 1.4693491832131054,
+      "series": {
+       "nbs": {
+        "devices": 19,
+        "pair": 16,
+        "unresolved": 0,
+        "early": 0,
+        "miss": 3,
+        "neither": 0,
+        "median": 1.3676692345274848
+       },
+       "atf": {
+        "devices": 24,
+        "pair": 14,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "median": 1.4693491832131054
+       }
+      },
+      "ratios": [
+       {
+        "id": "atf/500/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.6293499671700591,
+        "model": 28.755,
+        "measured": 45.69
+       },
+       {
+        "id": "atf/500/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.3390503888549876,
+        "model": 103.135,
+        "measured": 77.021
+       },
+       {
+        "id": "atf/500/G/TC_G06",
+        "dataset": "atf",
+        "ratio": 4.5630434315893424,
+        "model": 425.084,
+        "measured": 93.158
+       },
+       {
+        "id": "atf/Mix/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.9083960396039604,
+        "model": 183.496,
+        "measured": 202
+       },
+       {
+        "id": "atf/Mix/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.602835585556236,
+        "model": 246,
+        "measured": 153.478
+       },
+       {
+        "id": "atf/Mix/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.6691207196749853,
+        "model": 575.179,
+        "measured": 344.6
+       },
+       {
+        "id": "atf/100/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.8027270631374399,
+        "model": 73.118,
+        "measured": 91.087
+       },
+       {
+        "id": "atf/100/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 2.266371655567239,
+        "model": 155.183,
+        "measured": 68.472
+       },
+       {
+        "id": "atf/240/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7828283742914576,
+        "model": 43.227,
+        "measured": 55.219
+       },
+       {
+        "id": "atf/240/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.4700854700854702,
+        "model": 63.124,
+        "measured": 42.939
+       },
+       {
+        "id": "atf/240/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 2.258016913559226,
+        "model": 278.488,
+        "measured": 123.333
+       },
+       {
+        "id": "atf/250/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7289817140027588,
+        "model": 41.221,
+        "measured": 56.546
+       },
+       {
+        "id": "atf/250/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.4686128963407403,
+        "model": 61.927,
+        "measured": 42.167
+       },
+       {
+        "id": "atf/250/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 2.07868,
+        "model": 259.835,
+        "measured": 125
+       },
+       {
+        "id": "nbs/100A/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.2198233562315996,
+        "model": 43.232,
+        "measured": 196.667
+       },
+       {
+        "id": "nbs/100A/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.27298947368421056,
+        "model": 25.934,
+        "measured": 95
+       },
+       {
+        "id": "nbs/100A/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 0.48444516129032256,
+        "model": 150.178,
+        "measured": 310
+       },
+       {
+        "id": "nbs/100A/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 1.1242171428571428,
+        "model": 98.369,
+        "measured": 87.5
+       },
+       {
+        "id": "nbs/100A/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 5.014724364119903,
+        "model": 618.481,
+        "measured": 123.333
+       },
+       {
+        "id": "nbs/100A/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.7045,
+        "model": 616.36,
+        "measured": 80
+       },
+       {
+        "id": "nbs/100O/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.651423076923077,
+        "model": 67.748,
+        "measured": 104
+       },
+       {
+        "id": "nbs/100O/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.3884358974358974,
+        "model": 30.298,
+        "measured": 78
+       },
+       {
+        "id": "nbs/100O/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 1.6111213261978266,
+        "model": 166.482,
+        "measured": 103.333
+       },
+       {
+        "id": "nbs/100O/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 2.247314285714286,
+        "model": 157.312,
+        "measured": 70
+       },
+       {
+        "id": "nbs/100O/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 8.002842105263158,
+        "model": 608.216,
+        "measured": 76
+       },
+       {
+        "id": "nbs/100O/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.721158620689655,
+        "model": 559.784,
+        "measured": 72.5
+       },
+       {
+        "id": "nbs/100Z/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.09036530612244899,
+        "model": 44.279,
+        "measured": 490
+       },
+       {
+        "id": "nbs/100Z/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.25766666666666665,
+        "model": 30.92,
+        "measured": 120
+       },
+       {
+        "id": "nbs/100Z/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 3.5774,
+        "model": 804.915,
+        "measured": 225
+       },
+       {
+        "id": "nbs/100Z/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.1408776847572355,
+        "model": 761.696,
+        "measured": 106.667
+       }
+      ]
+     }
+    }
+   },
+   "B": {
+    "label": "B-027",
+    "file": "2026-11-25-pstep-B-027.json",
+    "wallSeconds": 1672,
+    "jobs": 6,
+    "runs": 9,
+    "stopped": [],
+    "runSeconds": 8223,
+    "solverRev": "98ca59880815f195f094f16473bb781fd00831e4",
+    "overrides": {
+     "projection": 500,
+     "projectionTolerance": 0.00001
+    },
+    "pressure": {
+     "runs": 9,
+     "projection": [
+      500
+     ],
+     "projectionTolerance": [
+      0.00001
+     ],
+     "steps": 138750,
+     "sweepsMean": 318.13,
+     "sweepsMax": 500,
+     "stepsAtCapShare": 0.4514,
+     "divergenceLeftMax": 0.0132,
+     "divergenceLeftMaxMedianOverRuns": 0.003996,
+     "divergenceLeftMeanOfStepMax": 0.0006088
+    },
+    "words": {
+     "headTemperature": {
+      "pooled": {
+       "n": 55,
+       "delta": 1.762,
+       "sigmaM": 1.121,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 2.317,
+        "sigmaM": 1.391,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 25,
+        "delta": 1.291,
+        "sigmaM": 0.692,
+        "tier": "not calibrated"
+       }
+      }
+     },
+     "hglDepth": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.195,
+       "sigmaM": 0.186,
+       "tier": "within the calibrated band"
+      },
+      "final": "indicative",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.235,
+        "sigmaM": 0.144,
+        "tier": "within the calibrated band"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.095,
+        "sigmaM": 0.244,
+        "tier": "within the calibrated band"
+       }
+      }
+     },
+     "hglTemperature": {
+      "pooled": {
+       "n": 42,
+       "delta": 1.475,
+       "sigmaM": 1.081,
+       "tier": "not calibrated"
+      },
+      "final": "not calibrated",
+      "series": {
+       "atf": {
+        "n": 30,
+        "delta": 1.619,
+        "sigmaM": 1.219,
+        "tier": "not calibrated"
+       },
+       "nbs": {
+        "n": 12,
+        "delta": 1.181,
+        "sigmaM": 0.628,
+        "tier": "not calibrated"
+       }
+      }
+     }
+    },
+    "times": {
+     "all": {
+      "devices": 55,
+      "pair": 36,
+      "unresolved": 7,
+      "early": 1,
+      "miss": 7,
+      "neither": 4
+     },
+     "series": {
+      "atf": {
+       "devices": 30,
+       "pair": 20,
+       "unresolved": 1,
+       "early": 1,
+       "miss": 4,
+       "neither": 4
+      },
+      "nbs": {
+       "devices": 25,
+       "pair": 16,
+       "unresolved": 6,
+       "early": 0,
+       "miss": 3,
+       "neither": 0
+      }
+     },
+     "far": {
+      "devices": 43,
+      "pair": 30,
+      "unresolved": 1,
+      "early": 1,
+      "miss": 7,
+      "neither": 4,
+      "median": 1.4749732495088654,
+      "series": {
+       "nbs": {
+        "devices": 19,
+        "pair": 16,
+        "unresolved": 0,
+        "early": 0,
+        "miss": 3,
+        "neither": 0,
+        "median": 1.5260736347813104
+       },
+       "atf": {
+        "devices": 24,
+        "pair": 14,
+        "unresolved": 1,
+        "early": 1,
+        "miss": 4,
+        "neither": 4,
+        "median": 1.4749732495088654
+       }
+      },
+      "ratios": [
+       {
+        "id": "atf/500/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.6316699496607573,
+        "model": 28.861,
+        "measured": 45.69
+       },
+       {
+        "id": "atf/500/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.4300515443839992,
+        "model": 110.144,
+        "measured": 77.021
+       },
+       {
+        "id": "atf/500/G/TC_G06",
+        "dataset": "atf",
+        "ratio": 4.729803130165955,
+        "model": 440.619,
+        "measured": 93.158
+       },
+       {
+        "id": "atf/Mix/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.9155049504950494,
+        "model": 184.932,
+        "measured": 202
+       },
+       {
+        "id": "atf/Mix/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.6053180260363047,
+        "model": 246.381,
+        "measured": 153.478
+       },
+       {
+        "id": "atf/Mix/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 1.6711578641903655,
+        "model": 575.881,
+        "measured": 344.6
+       },
+       {
+        "id": "atf/100/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.8012669206363147,
+        "model": 72.985,
+        "measured": 91.087
+       },
+       {
+        "id": "atf/100/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 2.3518956653814698,
+        "model": 161.039,
+        "measured": 68.472
+       },
+       {
+        "id": "atf/240/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7883337257103533,
+        "model": 43.531,
+        "measured": 55.219
+       },
+       {
+        "id": "atf/240/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.4878315750250355,
+        "model": 63.886,
+        "measured": 42.939
+       },
+       {
+        "id": "atf/240/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 2.3878037508209484,
+        "model": 294.495,
+        "measured": 123.333
+       },
+       {
+        "id": "atf/250/B/TC_B06",
+        "dataset": "atf",
+        "ratio": 0.7118805927917093,
+        "model": 40.254,
+        "measured": 56.546
+       },
+       {
+        "id": "atf/250/C/TC_C06",
+        "dataset": "atf",
+        "ratio": 1.4621149239926956,
+        "model": 61.653,
+        "measured": 42.167
+       },
+       {
+        "id": "atf/250/F/TC_F06",
+        "dataset": "atf",
+        "ratio": 2.098568,
+        "model": 262.321,
+        "measured": 125
+       },
+       {
+        "id": "nbs/100A/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.16740480100881186,
+        "model": 32.923,
+        "measured": 196.667
+       },
+       {
+        "id": "nbs/100A/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.26333684210526315,
+        "model": 25.017,
+        "measured": 95
+       },
+       {
+        "id": "nbs/100A/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 0.4412,
+        "model": 136.772,
+        "measured": 310
+       },
+       {
+        "id": "nbs/100A/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 1.2271542857142859,
+        "model": 107.376,
+        "measured": 87.5
+       },
+       {
+        "id": "nbs/100A/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 5.517850048243374,
+        "model": 680.533,
+        "measured": 123.333
+       },
+       {
+        "id": "nbs/100A/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.498075,
+        "model": 599.846,
+        "measured": 80
+       },
+       {
+        "id": "nbs/100O/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.42823076923076925,
+        "model": 44.536,
+        "measured": 104
+       },
+       {
+        "id": "nbs/100O/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.3736153846153846,
+        "model": 29.142,
+        "measured": 78
+       },
+       {
+        "id": "nbs/100O/4/T#4 60",
+        "dataset": "nbs",
+        "ratio": 1.824992983848335,
+        "model": 188.582,
+        "measured": 103.333
+       },
+       {
+        "id": "nbs/100O/4/T#4 72",
+        "dataset": "nbs",
+        "ratio": 1.883857142857143,
+        "model": 131.87,
+        "measured": 70
+       },
+       {
+        "id": "nbs/100O/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 7.6124210526315785,
+        "model": 578.544,
+        "measured": 76
+       },
+       {
+        "id": "nbs/100O/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.956068965517242,
+        "model": 576.815,
+        "measured": 72.5
+       },
+       {
+        "id": "nbs/100Z/3/T#3 60",
+        "dataset": "nbs",
+        "ratio": 0.09723877551020407,
+        "model": 47.647,
+        "measured": 490
+       },
+       {
+        "id": "nbs/100Z/3/T#3 72",
+        "dataset": "nbs",
+        "ratio": 0.2568916666666667,
+        "model": 30.827,
+        "measured": 120
+       },
+       {
+        "id": "nbs/100Z/5/T#5 60",
+        "dataset": "nbs",
+        "ratio": 3.4906533333333334,
+        "model": 785.397,
+        "measured": 225
+       },
+       {
+        "id": "nbs/100Z/5/T#5 72",
+        "dataset": "nbs",
+        "ratio": 7.316161511995275,
+        "model": 780.393,
+        "measured": 106.667
+       }
+      ]
+     }
+    }
+   },
+   "verdict": {
+    "missesA": 7,
+    "missesB": 7,
+    "missesDoNotRise": true,
+    "medianA": 1.4693491832131054,
+    "medianB": 1.4749732495088654,
+    "logDistanceA": 0.3848195702475799,
+    "logDistanceB": 0.3886398537011323,
+    "shareCovered": -0.009927466659490625,
+    "moved": false,
+    "crossedOne": false,
+    "depthWordA": "indicative",
+    "depthWordB": "indicative",
+    "wordUnchanged": true,
+    "passes": false
+   }
+  }
+ },
+ "supports": false,
+ "cellsRead": [
+  "0.34",
+  "0.27"
+ ]
+}

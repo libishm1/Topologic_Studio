@@ -1,0 +1,33 @@
+
+=== 0.34 m
+A-034: 9 runs, 414 s wall (6 jobs), stopped 0; projection 30, tolerance 0.001; sweeps mean 7.32, max 30, steps at the limit 0.3 %; divergence left: largest 0.07618 1/s, mean of each step's largest 0.01359 1/s
+  time to 60 C, atf: devices 30, pairs 20, unresolved 1, early 1, misses 4, neither 4
+  time to 60 C, nbs: devices 25, pairs 14, unresolved 6, early 0, misses 5, neither 0
+  far trees: devices 43, pairs 28, misses 9, median ratio 1.551 (nbs 1.384, 14 pairs; atf 1.551, 14 pairs)
+  headTemperature: pooled 55: 1.16 / 0.80, word not calibrated; atf 30: 1.26 / 0.91 (not calibrated); nbs 25: 1.07 / 0.64 (not calibrated)
+  hglDepth: pooled 42: 1.27 / 0.18, word indicative; atf 30: 1.28 / 0.15 (indicative); nbs 12: 1.25 / 0.26 (within the calibrated band)
+B-034: 9 runs, 893 s wall (6 jobs), stopped 0; projection 500, tolerance 0.00001; sweeps mean 402.26, max 500, steps at the limit 62.4 %; divergence left: largest 0.01869 1/s, mean of each step's largest 0.0003224 1/s
+  time to 60 C, atf: devices 30, pairs 20, unresolved 1, early 1, misses 4, neither 4
+  time to 60 C, nbs: devices 25, pairs 14, unresolved 6, early 0, misses 5, neither 0
+  far trees: devices 43, pairs 28, misses 9, median ratio 1.629 (nbs 1.367, 14 pairs; atf 1.629, 14 pairs)
+  headTemperature: pooled 55: 1.17 / 0.80, word not calibrated; atf 30: 1.27 / 0.92 (not calibrated); nbs 25: 1.08 / 0.66 (not calibrated)
+  hglDepth: pooled 42: 1.26 / 0.18, word indicative; atf 30: 1.27 / 0.14 (indicative); nbs 12: 1.25 / 0.25 (within the calibrated band)
+rule: misses 9 -> 9 (do not rise); far median 1.551 -> 1.629, log distance 0.439 -> 0.488, share covered -0.113 (under 0.2); depth word indicative -> indicative; this cell fails
+
+=== 0.27 m
+A-027: 9 runs, 1075 s wall (6 jobs), stopped 0; projection 30, tolerance 0.001; sweeps mean 7.76, max 30, steps at the limit 5.3 %; divergence left: largest 0.06533 1/s, mean of each step's largest 0.01508 1/s
+  time to 60 C, atf: devices 30, pairs 20, unresolved 1, early 1, misses 4, neither 4
+  time to 60 C, nbs: devices 25, pairs 16, unresolved 6, early 0, misses 3, neither 0
+  far trees: devices 43, pairs 30, misses 7, median ratio 1.469 (nbs 1.368, 16 pairs; atf 1.469, 14 pairs)
+  headTemperature: pooled 55: 1.75 / 1.10, word not calibrated; atf 30: 2.31 / 1.38 (not calibrated); nbs 25: 1.27 / 0.62 (not calibrated)
+  hglDepth: pooled 42: 1.17 / 0.18, word indicative; atf 30: 1.20 / 0.14 (within the calibrated band); nbs 12: 1.10 / 0.24 (within the calibrated band)
+B-027: 9 runs, 1672 s wall (6 jobs), stopped 0; projection 500, tolerance 0.00001; sweeps mean 318.13, max 500, steps at the limit 45.1 %; divergence left: largest 0.0132 1/s, mean of each step's largest 0.0006088 1/s
+  time to 60 C, atf: devices 30, pairs 20, unresolved 1, early 1, misses 4, neither 4
+  time to 60 C, nbs: devices 25, pairs 16, unresolved 6, early 0, misses 3, neither 0
+  far trees: devices 43, pairs 30, misses 7, median ratio 1.475 (nbs 1.526, 16 pairs; atf 1.475, 14 pairs)
+  headTemperature: pooled 55: 1.76 / 1.12, word not calibrated; atf 30: 2.32 / 1.39 (not calibrated); nbs 25: 1.29 / 0.69 (not calibrated)
+  hglDepth: pooled 42: 1.20 / 0.19, word indicative; atf 30: 1.24 / 0.14 (within the calibrated band); nbs 12: 1.09 / 0.24 (within the calibrated band)
+rule: misses 7 -> 7 (do not rise); far median 1.469 -> 1.475, log distance 0.385 -> 0.389, share covered -0.010 (under 0.2); depth word indicative -> indicative; this cell fails
+
+does not support the cause
+wrote benchmark/results/2026-11-25-pstep-read.json
