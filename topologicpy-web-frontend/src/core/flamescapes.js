@@ -503,7 +503,7 @@ export function oxygenLimitAt(limit, T, Ta) {
   return T < FREE_BURN_TEMPERATURE ? (limit.yMin * (limit.Tc - T)) / (limit.Tc - Ta) : 0;
 }
 
-/** The share of a fuel's carbon that step 1 turns to CO; the rest is soot. FDS's default (Source/read.f90 line 5020). */
+/** The share of a fuel's carbon that step 1 turns to CO; the rest is soot. FDS's default (Source/read.f90 line 5019). */
 export const FUEL_CARBON_TO_CO = 2 / 3;
 /**
  * Step 2's heats: CO + 1/2 O2 -> CO2 gives 283.0 kJ per mol of CO, and
@@ -525,7 +525,7 @@ export const NI = 2;
  * is what its final products hold. Step 1 turns FUEL_CARBON_TO_CO of it to
  * CO and the rest to soot, and all the hydrogen to water (the fuel's final
  * water), as FDS's two-reaction simple chemistry does (Source/read.f90 lines
- * 3899 to 3912), with oxygen `o2`, giving `co` and `soot` and the heat
+ * 3907 to 3913), with oxygen `o2`, giving `co` and `soot` and the heat
  * `heat`. Of these, `xco` and `xsoot` are beyond the fuel's final yields:
  * step 2 burns them to CO2, which is exactly the fuel's final CO2, with the
  * rest of the oxygen, and gives HEAT_CO and HEAT_SOOT per kg. Mass, carbon
