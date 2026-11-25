@@ -146,6 +146,14 @@
  * radCapped, radNegative, radShareNegative, gasRays, gasCrossings,
  * gasEmitters, surfaceFloor, surfaceCapped, flameSilenced, burnerRadiatedOut
  * and radRoundoff (own, deposits, burner). None enters a statistic.
+ *
+ * --oxygen-limit (added 2026-11-25, plan 16.61, item 4) puts an oxygen limit
+ * in gas combustion (the solver's oxygenLimit: 1, off by default; CPU only):
+ * no burning in a cell whose oxygen is under FDS's limit for the fuel at the
+ * cell's temperature. The burner's fuel then carries the test fuel's name
+ * (fdsFuel), so that the solver takes that fuel's constants. The suite stops
+ * at its start if the solver at --solver-rev has no such item. Without the
+ * flag the suite's output is as before.
  */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
@@ -309,7 +317,7 @@ async function runCase(c) {
   // The test fuel's heat of combustion and yields (plan 12.9); --fuel app keeps the class A fuel with its
   // CO2 yield set to the test fuel's CO2 per joule (the rule of the runs before 2026-11-12, 12.3).
   const fuel = c.fuelRule !== "app" && T.fuel
-    ? { heatOfCombustion: T.fuel.heatOfCombustion, yields: { co2: T.fuel.yields.co2, co: T.fuel.yields.co ?? 0, soot: T.fuel.yields.soot ?? 0 }, embers: false, ignitionTemperature: A.ignitionTemperature }
+    ? { heatOfCombustion: T.fuel.heatOfCombustion, yields: { co2: T.fuel.yields.co2, co: T.fuel.yields.co ?? 0, soot: T.fuel.yields.soot ?? 0 }, embers: false, ignitionTemperature: A.ignitionTemperature, ...(c.oxygenLimit && T.fuel.name ? { fdsFuel: T.fuel.name } : {}) }
     : T.co2PerJ ? { ...A, yields: { ...A.yields, co2: T.co2PerJ * A.heatOfCombustion } } : A;
   const spec = R.itemBurner(grid, solid, cell0, { alpha: 0.0117, item: { area: T.burner.area, mass: 1 }, fuel });
   spec.hrr = T.burner.hrrW;
@@ -342,8 +350,10 @@ async function runCase(c) {
   const flameRadiantOnce = c.flameRadiantOnce ? { flameRadiantOnce: 1 } : {};
   // --gas-radiation (plan 16.43, item 8, second attempt): the gas's CO2 and H2O radiate; the tables are read only then.
   const gasRadiation = c.gasRadiation ? { gasRadiation: 1 } : {};
+  // --oxygen-limit (plan 16.61, item 4): no gas fuel burns under its oxygen limit.
+  const oxygenLimit = c.oxygenLimit ? { oxygenLimit: 1 } : {};
   const gasTables = c.gasRadiation ? { gasTables: (await import(pathToFileURL(path.join(core, "gasRadiation.js")).href)).gasTablesFrom(readFileSync(c.gasTables)) } : {};
-  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...gasTables, ...c.solver });
+  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...gasTables, ...oxygenLimit, ...c.solver });
   // Whether the solver took the walls' materials (a solver without options.inert keeps its stone).
   let wallCheck = null;
   if (inert) {
@@ -679,7 +689,7 @@ async function runCase(c) {
     trees: trees.map((tr) => ({ id: tr.id, modelCeiling: tr.modelH != null ? +tr.modelH.toFixed(3) : null, nominal: tr.H, cells: tr.cells ? tr.cells.length : null, droppedCells: tr.dropped ?? null, pockets: { dropped: tr.pocket.dropped.map((q) => ({ z: +q.z.toFixed(3), j: q.j, c: q.c, ...(q.pocket ? { pocket: true } : {}) })), midTree: tr.pocket.midTree, endsAt: tr.all.length ? +(tr.all[tr.all.length - 1].z + h / 2).toFixed(3) : null, snappedCeiling: tr.pocket.ceiling != null ? +tr.pocket.ceiling.toFixed(3) : null } })),
     points: points.map((p) => ({ id: p.id, moved: p.cell ? p.cell.moved : null, ...(p.pathCells ? { pathCells: p.pathCells.length } : {}) })),
     fuel: { heatOfCombustion: fuel.heatOfCombustion, yields: fuel.yields, rule: c.fuelRule !== "app" && T.fuel ? "the test fuel's" : T.co2PerJ ? "class A, CO2 per joule matched" : "class A as the app has it" },
-    solverOptions: { ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...c.solver },
+    solverOptions: { ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...oxygenLimit, ...c.solver },
     door: door && door.z ? { cells: door.z.length, width: +door.width.toFixed(3), sill: door.sill != null ? +door.sill.toFixed(3) : null, soffit: door.soffit != null ? +door.soffit.toFixed(3) : null, measured: { width: T.opening?.[0]?.width ?? null, sill: T.door.sill, soffit: T.door.soffit } } : null,
     region,
     walls: inert ? { slots: T.materials.slots.map((m) => m.surface), rhoModel: inert.map((m) => +m.rho.toFixed(2)), solidCells: wallCells, check: wallCheck } : "the solver's stone",
@@ -1036,6 +1046,12 @@ async function main() {
     rmSync(snapshot.dir, { recursive: true, force: true });
     throw new Error(`--surface-emit-floor: the solver${rev ? ` at ${rev}` : ""} has no item 11 (plan 13.26)`);
   }
+  // --oxygen-limit (plan 16.61, item 4).
+  const oxygenLimitOn = args.includes("--oxygen-limit");
+  if (oxygenLimitOn && !("oxygenLimit" in F.DEFAULTS)) {
+    rmSync(snapshot.dir, { recursive: true, force: true });
+    throw new Error(`--oxygen-limit: the solver${rev ? ` at ${rev}` : ""} has no item 4 (plan 16.61)`);
+  }
   const walls = flag("--walls", "test");
   const fuelRule = flag("--fuel", "test");
   const cases = [];
@@ -1060,7 +1076,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, ...(oxygenLimitOn ? { oxygenLimit: true } : {}) });
       }
     }
   }
@@ -1110,7 +1126,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);

@@ -322,6 +322,19 @@ export const DEFAULTS = Object.freeze({
   gasRadiation: 0,
   gasEmitRise: 10, // K above ambient: cooler gas casts no rays, a numerical cut fixed from no data (plan 13.19, point 5)
   gasRays: 8, // per emitting gas cell and step, with gasRadiation
+  // An oxygen limit in gas combustion (calibration plan 16.61, item 4; FDS's
+  // simplest extinction rule, oxygenLimitOf and oxygenLimitAt): no gas fuel
+  // burns in a cell whose oxygen mass fraction is under
+  // Y_min (T_c - T) / (T_c - T_ambient), T the cell's gas temperature; at or
+  // above 600 C it burns freely. T_c and Y_min are the fuel's (FLAME_LIMITS).
+  // It acts on the fuel vapour's combustion (chemistry), on the burner
+  // (burnInCell: fuel a cell may not burn goes on to the next and then waits,
+  // as fuel that finds no oxygen does). A
+  // solid's surface oxidation is left as it is: it is no gas flame, and it
+  // is already first order in the oxygen beside it. 0 leaves every path as
+  // before. CPU only: with 1 a scene leaves the GPU (flamescapesGpu.js
+  // supported). Off until its checks pass and the user agrees.
+  oxygenLimit: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -435,6 +448,49 @@ export function stoichiometry(fuel) {
 }
 
 /**
+ * The oxygen limit's constants (oxygenLimit; calibration plan 16.61, item
+ * 4), from the defaults of FDS (github.com/firemodels/fds, master at commit
+ * 7a488f4): a fuel's critical flame temperature in C and its lower oxygen
+ * limit as a volume fraction.
+ *   - default: Source/data.f90 line 2689 (1427 C) and line 2720 (0.135);
+ *   - methane: Source/data.f90 line 2681 (1507 C) and line 2712 (0.139);
+ *   - heptane (n-heptane): Source/data.f90 line 2684 (1497 C) and line 2715 (0.134).
+ * A fuel names its entry as `fdsFuel`, or gives its own `flameLimit`
+ * ({ criticalFlameTemperature, lowerOxygenLimit }); the burner's default
+ * fuel, METHANE, is methane; any other fuel takes the default.
+ */
+export const FLAME_LIMITS = Object.freeze({
+  default: Object.freeze({ criticalFlameTemperature: 1427, lowerOxygenLimit: 0.135 }),
+  methane: Object.freeze({ criticalFlameTemperature: 1507, lowerOxygenLimit: 0.139 }),
+  heptane: Object.freeze({ criticalFlameTemperature: 1497, lowerOxygenLimit: 0.134 }),
+});
+/** Above this gas temperature fuel and oxygen burn freely, K: 600 C, FDS's default (Source/cons.f90 line 428). */
+export const FREE_BURN_TEMPERATURE = 600 + KELVIN;
+
+/**
+ * A fuel's oxygen limit: { Tc, the critical flame temperature in K; yMin, the
+ * lower oxygen limit as a mass fraction }. The volume fraction X becomes
+ * X M_O2 / (X M_O2 + (1 - X) M_N2), oxygen in nitrogen, as FDS converts it
+ * (Source/read.f90 line 4782).
+ */
+export function oxygenLimitOf(fuel) {
+  const own = fuel?.flameLimit || (fuel === METHANE ? FLAME_LIMITS.methane : FLAME_LIMITS[fuel?.fdsFuel]) || FLAME_LIMITS.default;
+  const x = own.lowerOxygenLimit;
+  return { Tc: own.criticalFlameTemperature + KELVIN, yMin: (x * MOLAR[SPECIES.O2]) / (x * MOLAR[SPECIES.O2] + (1 - x) * MOLAR_N2) };
+}
+
+/**
+ * The oxygen mass fraction under which nothing burns in gas at T (K), with
+ * the ambient at Ta: Y_min (T_c - T) / (T_c - T_a), and 0 at or above the
+ * free-burn temperature (FDS's extinction model 1: Source/fire.f90 lines
+ * 1510 to 1534; Technical Reference Guide, the combustion chapter's simple
+ * extinction model). In ambient gas the limit is Y_min itself.
+ */
+export function oxygenLimitAt(limit, T, Ta) {
+  return T < FREE_BURN_TEMPERATURE ? (limit.yMin * (limit.Tc - T)) / (limit.Tc - Ta) : 0;
+}
+
+/**
  * Build the solver state from a voxelised scene.
  *
  * scene: { grid, fraction (cells x MATERIALS), contents: {cells, masses},
@@ -518,7 +574,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   const rho0 = gasDensity(P.ambient, Y, 0);
   rho.fill(rho0);
 
-  return {
+  const sim = {
     P,
     grid,
     N,
@@ -586,6 +642,10 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // of the burner's rays (burnerMarch), and what the burner's rays carried beyond the grid.
     stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
   };
+  // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
+  sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
+  if (sim.limits && sim.burner) sim.burner.limit = oxygenLimitOf(scene.burner.fuel || METHANE);
+  return sim;
 }
 
 /**
@@ -2444,6 +2504,7 @@ function chemistry(sim, dt) {
   // (suppressionSystems.js; null when off): each room's state this step.
   const sys = sim.systems;
   if (sys) sys.update(sim.time);
+  const limits = sim.limits;
   sim.burning.fill(0);
   if (!sim.solidLoss) sim.solidLoss = new Float32Array(sim.N);
   sim.solidLoss.fill(0);
@@ -2593,7 +2654,8 @@ function chemistry(sim, dt) {
       const yO = sim.Y[c * NS + SPECIES.O2];
       // Clean agent at or above the extinguishing concentration of the
       // vapour's fuel: no flame in the cell (tested only where a flame could be).
-      if (yF > 1e-7 && yO > 1e-6 && !(sys && sys.room[c] && flooded(sim, sys, c))) {
+      // Item 4 (plan 16.61): nor under the oxygen limit of the vapour's fuel at the cell's gas temperature (limits is null when off).
+      if (yF > 1e-7 && yO > 1e-6 && !(limits && yO < oxygenLimitAt(limits[sim.fuelVapourKind?.[c] ?? 0], sim.T[c], P.ambient)) && !(sys && sys.room[c] && flooded(sim, sys, c))) {
         const mass = sim.rho[c] * sim.V;
         const kindF = sim.fuelVapourKind?.[c] ?? 0;
         const st = sim.stoich[kindF];
@@ -4372,6 +4434,8 @@ export function burnerEnergy(b, t) {
  * gas (the fuel enters at ambient temperature). Returns the kg burnt.
  */
 function burnInCell(sim, b, c, fuel) {
+  // Item 4 (plan 16.61): nothing under the fuel's oxygen limit at the cell's gas temperature (b.limit is unset when off).
+  if (b.limit && sim.Y[c * NS + SPECIES.O2] < oxygenLimitAt(b.limit, sim.T[c], sim.P.ambient)) return 0;
   const mass = sim.rho[c] * sim.V;
   const burnt = Math.min(fuel, Math.max(0, (sim.Y[c * NS + SPECIES.O2] * mass) / b.stoich.o2));
   if (!(burnt > 0)) return 0;

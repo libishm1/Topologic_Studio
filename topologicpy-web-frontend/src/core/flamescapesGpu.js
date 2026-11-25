@@ -1093,6 +1093,8 @@ function supported(sim) {
   if (sim.burner && sim.burner.radiantFraction > 0 && sim.P.flameRadiantOnce > 0) return false;
   // With gasRadiation (calibration plan 16.43, item 8, point 20), the scene runs on the CPU.
   if (sim.P.gasRadiation > 0) return false;
+  // With the oxygen limit (calibration plan 16.61, item 4), the scene runs on the CPU: the GPU has no such rule.
+  if (sim.P.oxygenLimit > 0) return false;
   for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] === 2 && sim.fuelMass[c] > 0) return false;
   return true;
 }
