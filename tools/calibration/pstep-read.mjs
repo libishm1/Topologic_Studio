@@ -14,6 +14,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** The far trees (16.61): NBS's corridor (3, 4, 5) and target room (8) trees; ATF's trees beyond the first (A). */
 export const FAR = Object.freeze({ nbs: ["3", "4", "5", "8"], atf: ["B", "C", "F", "G"] });
@@ -87,7 +88,7 @@ export function readFile(report) {
   return { wallSeconds: Math.round(report.wallSeconds), jobs: report.jobs, runs: runs.length, stopped: runs.filter((r) => !r.health.ok).map((r) => r.id), runSeconds: Math.round(runs.reduce((s, r) => s + r.wallSeconds, 0)), solverRev: report.git?.solverRev, overrides: report.solver?.overrides, pressure, words };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")).toLowerCase();
+const isMain = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
 if (isMain) {
   const args = process.argv.slice(2);
   const flag = (name) => {
