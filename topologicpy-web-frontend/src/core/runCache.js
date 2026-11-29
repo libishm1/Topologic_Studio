@@ -63,8 +63,16 @@ export const MAX_RUN = 96 * 2 ** 20;
  * kept run is lost and RUN_CACHE_VERSION does not rise for them. Item 11's
  * surfaceEmitFloor (plan 13.26) is keyed the same way, and its option
  * surfaceWarmRays whenever a run sets it (its default, null, casts `rays`).
+ * Item 12's burnerFlameRays (plan 16.10) and item 14's flameRadiantOnce
+ * (plan 16.14) are keyed the same way; the app sets none of them.
+ * Item 16's sourceExpansion (plan 16.19) is keyed the same way.
+ * Item 17's porousExchange (plan 16.26) is keyed the same way.
+ * Item 18's burnoutHeat (plan 16.33) is keyed the same way.
+ * Item 19's porousRate (plan 16.31) is keyed the same way.
+ * Item 13's timberLinings (plan 16.11) is keyed the same way; the app sets
+ * none of them.
  */
-export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays"]);
+export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings"]);
 export function switchesKey(solverOptions) {
   return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
 }

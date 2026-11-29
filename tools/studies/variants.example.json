@@ -1,0 +1,25 @@
+{
+  "defaults": {
+    "cell": 0.27,
+    "horizon": 300,
+    "frameSeconds": 1,
+    "fireClass": "A",
+    "growth": "class",
+    "fire": { "space": "Room", "offset": [-1.2, 0] },
+    "doors": "open",
+    "furniture": "spread",
+    "linings": null,
+    "points": "rooms",
+    "threshold": 1.8,
+    "sprinklers": false
+  },
+  "variants": [
+    { "id": "stone-spread" },
+    { "id": "ifc-linings", "linings": "ifc" },
+    { "id": "gypsum-on-concrete-walls", "linings": { "walls": { "layers": [["gypsum", 0.0125], ["concrete", 0.2], ["gypsum", 0.0125]] }, "*": "ifc" } },
+    { "id": "softwood-walls-thermal-only", "linings": { "walls": { "layers": [["softwood", 0.018], ["concrete", 0.214], ["softwood", 0.018]] }, "*": "ifc" } },
+    { "id": "furniture", "furniture": "on" },
+    { "id": "no-contents", "furniture": "off" },
+    { "id": "fast-doors-closed-sprinklers", "growth": "fast", "doors": "closed", "sprinklers": { "mode": "activation" } }
+  ]
+}

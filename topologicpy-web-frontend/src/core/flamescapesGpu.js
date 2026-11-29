@@ -33,7 +33,10 @@
  *     CPU's own flags): each transport sweep a pass in which every cell
  *     computes both its faces, a sealed region's mean expansion a float32
  *     tree over the regions the CPU's topology found at upload; the CPU's
- *     tallies of the mass floor and the shell's heat are not kept.
+ *     tallies of the mass floor and the shell's heat are not kept. With
+ *     sourceExpansion (plan 16.19 item 16), each changeGas adds its moles'
+ *     ln(1 + dn/n) to its cell's D field, in float32, cleared at the step's
+ *     start; the CPU's tallies of it are not kept.
  *   - The initial state is the CPU's createSolver, uploaded, so both paths
  *     start from the same state; node cells are the CPU's headCells.
  *   - Per frame only the node readings, the frame's per-step heat release,
@@ -44,8 +47,19 @@
  *     runs on the CPU solver instead.
  */
 
-import { DEFAULTS, NS, burnerHeat, createSolver, healthReadings, healthVerdict, substepsFor, surfaceFloorOf, topology, ventLeakList, warmRaysOf, zoneState } from "./flamescapes.js";
+import { DEFAULTS, NS, burnerHeat, createSolver, healthReadings, healthVerdict, porousRateTable, substepsFor, surfaceFloorOf, topology, ventLeakList, warmRaysOf, zoneState } from "./flamescapes.js";
 import { detectorChambers } from "./tenability.js";
+
+/**
+ * Item 19's uniforms for a step dt (plan 16.31, point 9): on or off, and the
+ * factors of a face beside one or two porous cells, from porousRateTable's
+ * float64 values (rounded once to float32 as they are stored).
+ */
+function porousRateParams(P, dt) {
+  if (!(P.porousRate > 0)) return { porousRate: 0, porousE1: 1, porousE2: 1, porousPhi1: 1, porousPhi2: 1 };
+  const { e, phi } = porousRateTable(P.porousVelocity, dt);
+  return { porousRate: 1, porousE1: e[1], porousE2: e[2], porousPhi1: phi[1], porousPhi2: phi[2] };
+}
 import {
   KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
@@ -61,6 +75,12 @@ const waterFlags = (fuel) => (fuel?.water?.wets === false ? 0 : 1) + (fuel?.wate
 const MAX_WG_PER_DIM = 65535;
 /** Conduction's passes, in the order that gives every solid cell the CPU's order of exchanges. */
 const CONDUCTION = ["conductPorous", "conduct_x0", "conduct_x1", "conduct_y0", "conduct_y1", "conduct_z0", "conduct_z1", "conduct_bx", "conduct_by", "conduct_bz"];
+/**
+ * With porousExchange (calibration plan 16.26, item 17): a porous cell's
+ * exchanges solved together (conductShares, conductTogether) in place of
+ * conductPorous, then the nine face passes, which skip them.
+ */
+const CONDUCTION_TOGETHER = ["conductShares", "conductTogether", ...CONDUCTION.slice(1)];
 /** The conserved transport's passes (proposal F): the CPU's three sweeps, then T from the gas law. */
 const TRANSPORT = ["transport_x_start", "transport_y_scratch", "transport_z_live", "transportEnd"];
 /** On odd steps the sweeps run z, y, x (the CPU's order alternates by sim.steps: a fixed one favoured the first axis). */
@@ -223,11 +243,15 @@ class GpuSim {
     this.radiationOn = Number.isFinite(P.emitAbove) && P.emitAbove < 1e8;
     // A surface's rays start on its emitting face (flamescapes.js surfaceRayStart, plan 13.25): the deposits are joules, the rays leaving the grid counted.
     this.surfaceRaysOn = P.surfaceRayStart > 0;
+    // A porous cell's exchanges in conduction solved together (flamescapes.js porousExchange, plan 16.26 item 17).
+    this.conduction = P.porousExchange > 0 ? CONDUCTION_TOGETHER : CONDUCTION;
     this.embersOn = Boolean(P.embers) && this.particlesOn;
     this.vorticityOn = P.vorticity > 0;
     // Proposal F, as the CPU's flags: the conserved transport and the expansion.
     this.conservativeOn = P.conservative > 0;
     this.expansionOn = P.expansion > 0;
+    // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16): only with the expansion.
+    this.sourceExpansionOn = this.expansionOn && P.sourceExpansion > 0;
     // Pressure zones (flamescapes.js pressureZones): the sealed regions with a pressure each, when the CPU has them.
     this.zonesOn = P.pressureZones > 0 && sim.zones !== null && topology(sim).sealed.some((x) => x);
     this.sealed = this.expansionOn || this.zonesOn ? sealedRegions(sim) : null;
@@ -420,6 +444,12 @@ class GpuSim {
       // Surfaces emit from just above ambient (flamescapes.js surfaceFloorOf, plan 13.26 item 11): theta with the item on, else
       // emitAbove (every comparison as before); and a warm surface's rays, `rays` unless surfaceWarmRays acts.
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),
+      // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16).
+      sourceExpansion: this.sourceExpansionOn ? 1 : 0,
+      porousExchange: P.porousExchange > 0 ? 1 : 0,
+      // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18).
+      burnoutHeat: P.burnoutHeat > 0 ? 1 : 0,
+      ...porousRateParams(P, P.dt),
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -633,6 +663,8 @@ class GpuSim {
     // oxygen, where there is oxygen, and tallies what burnt (kernels.js burner).
     const burnerE = this.burner ? burnerHeat(this.burner, this.time, this.time + dt) : 0;
     this.setParams({ dt, stepNo: this.stepBase + this.stepCount, slot, settle, time: this.time, burnerHeat: burnerE });
+    // Item 19: this step's porous factors (plan 16.31, point 9).
+    if (P.porousRate > 0) this.setParams(porousRateParams(P, dt));
     this.writeParams();
     // Each flooded or foamed room's state for this step (the CPU's chemistry computes the same at its start).
     if (this.systems) device.queue.writeBuffer(buf.sys, this.sysAt.state * 4, this.systems.update(this.time));
@@ -640,6 +672,8 @@ class GpuSim {
     enc.clearBuffer(buf.atom, AT_FIELDS * N * 4, this.gsSlots * 4);
     // The step's starting T, from which the expansion reads what the heat sources did (the CPU's expansionStart).
     if (this.expansionOn) enc.copyBufferToBuffer(buf.cf, CF.T * N * 4, buf.snap, this.snapAt.expand * 4, N * 4);
+    // Item 16 (plan 16.19 point 9): the D field gathers the step's source moles (changeGas) from the burner on, so it starts at 0.
+    if (this.sourceExpansionOn) enc.clearBuffer(buf.cf, CF.D * N * 4, N * 4);
     let pass = enc.beginComputePass();
     // Ignition source, then particles (lines 8 to 14).
     if (this.burner) this.dispatch(pass, "burner");
@@ -711,7 +745,7 @@ class GpuSim {
     if (d.sprayCols) this.dispatch(pass, "spray");
     if (d.sysWet) this.dispatch(pass, "systemsWet");
     if (this.particlesOn) this.dispatch(pass, "cullFlameFront");
-    for (const name of CONDUCTION) this.dispatch(pass, name);
+    for (const name of this.conduction) this.dispatch(pass, name);
     // One-dimensional walls after conduction (the CPU's walls stage), then their gas takes what they gave.
     if (d.wallN) {
       this.dispatch(pass, "walls");
@@ -913,6 +947,23 @@ class GpuSim {
   }
 
   /** Whole fields, for tests only: T, Ts, rho, p, fuel, moisture, Y, u, v, w, kind, soot deposited per cell (sootDeposit), one-dimensional walls' nodes (wallT), and pressure zones' pi and mass (zones). */
+  /**
+   * One conduction stage alone (its passes as step dispatches them) on the
+   * state as it stands, then the fields: a hook for the item 17 check tool
+   * (tools/porous-exchange-check.mjs; calibration plan 16.26, point 9). No
+   * run calls it.
+   */
+  async conductionPass({ dt = this.sim.P.dt } = {}) {
+    this.setParams({ dt });
+    this.writeParams();
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    for (const name of this.conduction) this.dispatch(pass, name);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return this.readFields();
+  }
+
   async readFields() {
     const { device, buf, dims: d } = this;
     const N = d.N;
@@ -1053,6 +1104,24 @@ class GpuSim {
   }
 
   /**
+   * The chemistry stage alone (kernels.js chemistry and its reduction) from the
+   * state as uploaded, then the fields read back (readFields), for
+   * tools/burnout-heat-check.mjs (plan 16.33 (a) and (c)1). No run calls it.
+   */
+  async chemistryPass({ dt = this.sim.P.dt } = {}) {
+    const slot = Math.min(this.slot, this.slots - 1);
+    this.setParams({ dt, stepNo: this.stepBase + this.stepCount, slot, time: this.time });
+    this.writeParams();
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.dispatch(pass, "chemistry");
+    this.dispatch(pass, "reduceFinish");
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return this.readFields();
+  }
+
+  /**
    * Heads opened (suppression.js openHeads): copy Evans's decay times and
    * opening times, and the spray's columns. The rates stay on the GPU: every
    * cell starts armed, and its first covered step reads its own.
@@ -1087,10 +1156,20 @@ class GpuSim {
   }
 }
 
-/** Fuel inside a SOLID cell trades gas with a neighbour, which the per-cell chemistry kernel does not do. */
-function supported(sim) {
+/**
+ * Whether the GPU covers a solver's scene; where it does not, runScene falls
+ * back to the CPU (or throws when cpuFallback is false). Fuel inside a SOLID
+ * cell trades gas with a neighbour, which the per-cell chemistry kernel does
+ * not do. Exported for the unit tests; the check tools read its source.
+ */
+export function supported(sim) {
   // A validation burner (radiating along rays) runs on the CPU; a design-fire item's runs here.
   if (sim.burner && !sim.burner.design) return false;
+  // With flameRadiantOnce (calibration plan 16.14, item 14), a burner with a radiant fraction runs on the CPU.
+  if (sim.burner && sim.burner.radiantFraction > 0 && sim.P.flameRadiantOnce > 0) return false;
+  // With timberLinings (calibration plan 16.11 point 13, item 13), a scene with a timber face runs on the CPU:
+  // the kernels treat a timber lining as inert. sim.wall.timber is set only with the item on and a timber face present.
+  if (sim.wall?.timber) return false;
   for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] === 2 && sim.fuelMass[c] > 0) return false;
   return true;
 }

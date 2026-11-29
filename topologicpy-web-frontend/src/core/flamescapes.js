@@ -69,11 +69,43 @@
  *     lumped solid or a one-dimensional wall emits from 10 K above ambient,
  *     not from 500 K (surfaceFloorOf), and what it omits below that floor,
  *     what the cap holds back and the stage's float32 round-off are counted.
+ *   - With burnerFlameRays (plan 16.10 item 12; off by default), a validation
+ *     burner's radiant part leaves from its flame: each ray from a uniform
+ *     point of a cell where its fuel burnt that step, drawn by the kg burnt
+ *     there, in a uniform direction, clear of the flame's own cells, to the
+ *     first surface or out of the grid (burnerStep, flameRays, burnerMarch).
+ *     Before, it left one point half a cell above the burner's top along 16
+ *     fixed directions, half of them downward (plan 16.9, point 3).
+ *   - With flameRadiantOnce (plan 16.14 item 14; off by default), a burner
+ *     with a radiant fraction radiates it once: the cells where its fuel
+ *     burnt that step emit nothing by Eq. 17 (radiation) and its rays cross
+ *     them without loss (burnerMarch), so the flame's radiant output is
+ *     chi_r Q. Before, a sooty flame also emitted by its soot (plan 16.12,
+ *     finding 1).
+ *   - With sourceExpansion (plan 16.19 item 16, read with the coordinator's
+ *     decisions 16.20; off by default), the gas a source adds pushes out the
+ *     gas it displaces: every change a source makes to a gas cell's moles
+ *     (changeGas: the burner, the contents, gas-phase combustion, the spray,
+ *     soot deposition) adds ln(1 + dn/n) to the cell's expansion
+ *     (moleChange, expansionEnd), as heat adds ln(T1/T0), FDS's mass-source
+ *     term in its divergence. Before, the gas law's reset of the density
+ *     deleted the moles a source added in an open region, with their heat,
+ *     and filled what a sink took from nowhere.
+ *   - With burnoutHeat (plan 16.33 item 18; off by default), the reactions of
+ *     a call that burns a porous cell out give their heat to the cell's own
+ *     gas, not to a solid that vanishes in the same call (chemistry); a cell
+ *     that turns gas keeps no solid temperature; and the flame front reads a
+ *     solid's temperature only from a solid that holds heat (particleStep).
+ *   - With timberLinings (plan 16.11 item 13; off by default; CPU only), a
+ *     one-dimensional wall's timber layer facing gas ignites at its ignition
+ *     temperature and burns from a char front at that isotherm, its vapour
+ *     fuel of its own kind in the gas (timberSetup, timberFaces, timberVapour).
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
 import { T_BOIL, TERMINAL_SPEED, VAPOUR_CP, WATER_CP, WATER_TEMPERATURE, evansFactor } from "./suppression.js";
 import { STATE } from "./suppressionSystems.js";
+import { FIRE_CLASSES } from "./fireClasses.js";
 
 export const R_GAS = 8.314462618; // J / (mol K)
 export const SIGMA = 5.670374419e-8; // W / (m^2 K^4)
@@ -114,6 +146,38 @@ export const INERT = [
   { name: "glass", rho: 2500, c: 840, k: 1.0, eps: 0.9 },
   { name: "metal", rho: 7850, c: 470, k: 52.5, eps: 0.7 },
 ];
+
+/**
+ * Item 13's reference timber (calibration plan 16.11, point 3; 16.12,
+ * decision 1): southern pine after Tran and White (1992), every constant
+ * held constant. Oven-dry density 508 kg/m^3 (their Table 1); ignition and
+ * char-front temperature 593.15 K (320 C, their Table 3); apparent thermal
+ * inertia k rho c 0.183 (kJ)^2/(m^4 K^2 s) (their Table 3); k from Janssens
+ * (1991) eqs. 15 and 16 at T = (293 + 593.15) / 2, 0.1895 W/(m K), and c =
+ * k rho c / (k rho), 1901 J/(kg K); emissivity 0.88 (Janssens 1991, 174); char
+ * yield 0.24 and the volatiles' heat 13.88 MJ/kg of dry mass lost (the means
+ * of their Tables 5 and 4); its layers graded by 1.5 (point 10, a numerical
+ * choice). A material's layer is timber when it carries `timber` (timberLayer).
+ */
+const PINE_RHO = 508;
+const PINE_K = (0.0237 + 2e-4 * PINE_RHO) * ((293 + 593.15) / 2 / 293);
+export const TIMBER_SOUTHERN_PINE = Object.freeze({
+  name: "southern pine (Tran and White 1992)",
+  rho: PINE_RHO,
+  c: 0.183e6 / (PINE_K * PINE_RHO),
+  k: PINE_K,
+  eps: 0.88,
+  stretch: 1.5,
+  timber: Object.freeze({ ignition: 593.15, charYield: 0.24, heat: 13.88e6 }),
+});
+
+/** The thickest timber layer item 13 takes, m (16.12, decision 8): a thicker one stays inert, and the run says so (wall.timberRefused). */
+export const TIMBER_MAX_THICKNESS = 0.1;
+
+/** A layer of the reference timber (or `wood`, of TIMBER_SOUTHERN_PINE's shape) `thickness` m thick, as a material's `layers` entry. */
+export function timberLayer(thickness, wood = TIMBER_SOUTHERN_PINE) {
+  return { thickness, rho: wood.rho, c: wood.c, k: wood.k, stretch: wood.stretch, timber: wood.timber };
+}
 
 /**
  * Solver parameters. Defaults follow the supplement's wind-driven structure
@@ -191,6 +255,17 @@ export const DEFAULTS = Object.freeze({
   // place. 0 restores the paper's transport.
   conservative: 1,
   expansion: 1,
+  // Gas a source adds pushes out the gas it displaces (calibration plan
+  // 16.19, item 16, with the coordinator's decisions 16.20; changeGas,
+  // moleChange, expansionEnd): with `expansion`, each change a source makes
+  // to a gas cell's moles (the burner, the contents, gas-phase combustion,
+  // the spray, soot deposition) adds ln(1 + dn/n) to the cell's expansion,
+  // as heat adds ln(T1/T0), so the flow carries out the volume the moles take
+  // at constant pressure (FDS's mass-source term). 0 asks no volume of them,
+  // as before: in an open region the gas law's reset of the density then
+  // deleted the gas a source added, with its heat, and filled what a sink
+  // took from nowhere. Off until its checks pass and the user agrees.
+  sourceExpansion: 0,
   // A pressure for each sealed region (calibration plan 13.8, item 5;
   // pressureZones), as FDS's pressure zones: a region no open side reaches
   // keeps its gas's mass, and its pressure follows that mass and its heat.
@@ -220,6 +295,17 @@ export const DEFAULTS = Object.freeze({
   leakageWall: 0.21e-3,
   leakageFloor: 0.52e-4,
   porousVelocity: 0.5, // velocity multiplier in porous cells
+  // The porous multiplier as a drag rate (calibration plan 16.31, item 19;
+  // project, porousFace): m is read as the share of its velocity a porous
+  // cell's gas keeps over POROUS_REFERENCE_STEP (0.1 s, the solver's default
+  // step) with no force acting, a drag beta = ln(1/m)/0.1 s per porous cell,
+  // and each face touching a porous cell integrates du/dt = F - beta u exactly
+  // over the step for the step's forcing (exponential time differencing of
+  // the first order). 0 takes the factor once a step, as before: a drag of
+  // rate ln(1/m)/dt, which grows as the step falls, so a porous cell's air,
+  // and the contents' heat release with it, fell with the step (plan 16.31,
+  // part 1). Off until its checks pass and the user agrees (plan 16.32).
+  porousRate: 0,
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
   diffusivity: 2e-5, // m^2 / s, species at ambient (Eq. 11), scaled by (T/T0)^1.75
@@ -253,6 +339,66 @@ export const DEFAULTS = Object.freeze({
   // number; null casts `rays`, as before (plan 13.26, "An option that holds
   // the cost down"; the coordinator's decision 9).
   surfaceWarmRays: null,
+  // A validation burner's radiant part leaves from its flame (calibration
+  // plan 16.10, item 12; burnerStep, flameRays, burnerMarch): each of its
+  // rays starts at a uniform point of a cell where its fuel burnt this step,
+  // the cell drawn by the kg burnt there, in a direction uniform on the
+  // sphere; it loses nothing in those cells, is absorbed by soot in the
+  // others, and runs until it meets a surface or leaves the grid (rayReach
+  // does not stop it); its deposits wait in float64 arrays until every ray
+  // is cast, and what leaves the grid is counted (stats.burnerRadiatedOut).
+  // 0 casts them from one point half a cell above the burner's top along 16
+  // fixed directions turned each step, as before. A burner without rays or
+  // radiant part (the app's design fire) is unchanged; CPU only. Off until
+  // its checks pass and the user agrees (plan 16.10, Default; 16.12).
+  burnerFlameRays: 0,
+  // A burner's flame radiates its radiant fraction once (calibration plan
+  // 16.14, item 14; 16.15): in a step, the cells where a burner with a
+  // radiant fraction burnt its fuel (stamped in burnerStep) cast nothing by
+  // Eq. 17 in the radiation stage, what they would have emitted being counted
+  // (stats.flameSilenced), and the burner's rays cross them without loss
+  // (burnerMarch), what their soot would have taken being counted
+  // (stats.flameCleared); what the burner's rays carry beyond the grid is
+  // counted (stats.burnerRadiatedOut). So the flame's radiant output is
+  // chi_r Q. Rays cast by other gas cells and by surfaces are absorbed in the
+  // flame as before. 0 leaves both as before: a sooty flame radiates chi_r Q
+  // and its soot's emission. Alone or with burnerFlameRays; a burner with
+  // radiant fraction 0 (the app's design fire) is unchanged; CPU only. Off
+  // until its checks pass and the user agrees (plan 16.14, Default; 16.15).
+  flameRadiantOnce: 0,
+  // A porous cell's exchanges in conduction solved together (calibration plan
+  // 16.26, item 17; conduct, porousTogether): every exchange that touches a
+  // porous cell whose solid holds heat is solved from the stage's starting
+  // temperatures, each body taking the share of its capacity that the
+  // exchange's conductance is of its conductances in those exchanges, so no
+  // order of cells decides a nearly burnt-out cell. 0 keeps the sequence of
+  // two-body exchanges, as before, in which such a cell ends near the last
+  // body it meets and the GPU meets them in another order (plan 16.18, 16.26).
+  // Off until its checks pass and the user agrees (plan 16.27, decision 2).
+  porousExchange: 0,
+  // Burn-out's last heat (calibration plan 16.33, item 18; chemistry,
+  // particleStep). With 1: a call whose reactions leave a porous cell with no
+  // inert mass at most 1e-7 kg of fuel (the cell then turns gas) writes their
+  // heat, dOx dH_c - dPy L_p, into the cell's own gas, not into T_s divided
+  // by a capacity floored at 1e-6 J/K; a cell that turns gas takes T_s =
+  // ambient, as every gas cell holds; and a flame-front particle or an ember
+  // takes a cell's T_s only where the cell is not gas and its solid holds
+  // heat, the ambient temperature elsewhere. 0, as before: the last heat set
+  // T_s to 1e8 to 5e9 K in a cell that then turned gas, and burnt-out cells
+  // and contents of no mass spawned flame particles at it. Off until its
+  // checks pass and the user agrees (plan 16.34, decision 3).
+  burnoutHeat: 0,
+  // Timber linings (calibration plan 16.11, item 13; 16.12's decisions;
+  // timberSetup, timberFaces, timberVapour): with 1, an end face of a
+  // one-dimensional wall whose layer at that end carries `timber` starts to
+  // pyrolyse when its end node first reaches the timber's ignition
+  // temperature; a char front at that isotherm then advances by conduction,
+  // and 1 - charYield of the charred mass enters the open cell beyond the face
+  // as fuel vapour of its own kind (2), with no heat of its own, burnt by the
+  // gas combustion at the timber's heat. A timber layer over
+  // TIMBER_MAX_THICKNESS stays inert. CPU only. 0 keeps every layer inert, as
+  // before. Off until its checks pass (plan 16.11, "Default").
+  timberLinings: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -299,6 +445,42 @@ export const DEFAULTS = Object.freeze({
   maxParticles: 20000,
   seed: 1,
 });
+
+/**
+ * The step over which a porous cell's gas keeps the share porousVelocity of
+ * its velocity with porousRate on (plan 16.31, point 6): the solver's default
+ * step, frozen, not a run's own dt.
+ */
+export const POROUS_REFERENCE_STEP = DEFAULTS.dt;
+
+/**
+ * Item 19's factors for a step dt (plan 16.31, point 2), indexed by n, the
+ * porous cells beside a face (0, 1 or 2): e[n] = exp(-x) and phi[n] = (1 -
+ * exp(-x))/x, x = n ln(1/m) dt/POROUS_REFERENCE_STEP; e[0] = phi[0] = 1.
+ */
+export function porousRateTable(m, dt) {
+  const lambda = (Math.log(1 / m) * dt) / POROUS_REFERENCE_STEP;
+  const e = [1, 1, 1], phi = [1, 1, 1];
+  for (let n = 1; n <= 2; n += 1) {
+    const x = n * lambda;
+    if (x > 0) {
+      e[n] = Math.exp(-x);
+      phi[n] = -Math.expm1(-x) / x;
+    }
+  }
+  return { e, phi };
+}
+
+/**
+ * Item 19's face (plan 16.31, points 2 and 3), for the checks: a face beside
+ * n porous cells, its velocity u0 at the step's start and uStar the velocity
+ * the projection receives; returns e, phi and the predicted velocity
+ * uTilde = e u0 + phi (uStar - u0) (uStar itself where n is 0).
+ */
+export function porousFace(u0, uStar, n, m, dt) {
+  const { e, phi } = porousRateTable(m, dt);
+  return { e: e[n], phi: phi[n], uTilde: n === 0 ? uStar : e[n] * u0 + phi[n] * (uStar - u0) };
+}
 
 /** First-order Arrhenius rate k(T) = A exp(-E / (R T)), 1 / s (Eq. 10's form). */
 export function arrhenius(A, E, T) {
@@ -424,6 +606,11 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   }
   const fuels = [contentsFuel, ignitionFuel];
   const stoich = fuels.map(stoichiometry);
+  // Item 13 (plan 16.11, point 9): the timber vapour's fuel, kind 2, made only when a timber face exists.
+  if (wall?.timber) {
+    fuels.push(wall.timber.fuel);
+    stoich.push(stoichiometry(wall.timber.fuel));
+  }
   // A design-fire first item is the scene's burner, not fuel in the grid.
   if (scene.ignition && !scene.ignition.designFire) {
     const { cell, mass } = scene.ignition;
@@ -475,6 +662,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     p: new Float32Array(N),
     // Soot each open cell has lost to the solid surfaces beside it (kg, deposition), when deposition is on.
     sootDeposit: P.sootDeposition > 0 ? new Float32Array(N) : null,
+    // Item 16 (plan 16.19 point 8): each cell's ln of the volume ratio its sources' moles asked this step (changeGas),
+    // which expansionEnd puts into the expansion; only with sourceExpansion and expansion, null otherwise.
+    sourceExpand: P.sourceExpansion > 0 && P.expansion > 0 ? new Float64Array(N) : null,
     flame: new Float32Array(N), // hottest flame-front or ember temperature in a cell this step
     burning: new Uint8Array(N), // combustion took place in the cell this step
     ignitedAt: new Float32Array(N).fill(Infinity),
@@ -508,7 +698,16 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}) },
+    // With burnerFlameRays (flameRays): what the burner's rays carried beyond the grid (J), and its rays and the cells they crossed.
+    // With flameRadiantOnce (J): what the flame's cells would have emitted by Eq. 17 (radiation), what their soot would have taken
+    // of the burner's rays (burnerMarch), and what the burner's rays carried beyond the grid.
+    // With sourceExpansion and expansion (plan 16.19 point 7): the moles the sources' changes added (mol), and the volume
+    // their moles asked the flow to carry out of open regions (m^3); and (plan 16.24 point 14) the volume of those moles
+    // that the logarithm leaves to the density reset, sourceShortfall (m^3).
+    // With burnoutHeat (chemistry, plan 16.33): the heat the calls that burnt cells out gave their gas (J), and the cells that turned gas.
+    // With timber faces (item 13, plan 16.11 point 12): the timber pyrolysed and sent out of the grid (kg), its endotherm and its
+    // vapour's heat released in the gas (J), and the faces past onset.
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}) },
   };
 }
 
@@ -636,6 +835,18 @@ const DIRS = [
   [0, 0, -1],
 ];
 
+/**
+ * The solid temperature a particle spawned from cell c takes. With burnoutHeat
+ * (plan 16.33, point 6), T_s only where the cell is not gas and its solid holds
+ * heat, else the ambient temperature every gas cell holds (float32, as
+ * createSolver fills T_s): a solid of no capacity has no temperature to give.
+ * Without it, T_s, as before.
+ */
+function spawnSolidT(sim, c) {
+  if (!(sim.P.burnoutHeat > 0)) return sim.Ts[c];
+  return sim.kind[c] !== GAS && solidCapacity(sim, c) > 0 ? sim.Ts[c] : Math.fround(sim.P.ambient);
+}
+
 /** Algorithm 1 lines 8 to 14: spawn and move embers and flame-front particles. */
 export function particleStep(sim, dt) {
   const { P, grid: g, parts: pr } = sim;
@@ -658,7 +869,7 @@ export function particleStep(sim, dt) {
     if (!sim.burning[c]) continue;
     if (share < 1 && hashUnit(c, sim.steps, 5, P.seed) >= share) continue;
     const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
-    const temp = Math.max(sim.T[c], sim.Ts[c]);
+    const temp = Math.max(sim.T[c], spawnSolidT(sim, c));
     for (let d = 0; d < 6; d += 1) {
       const [a, b, e] = DIRS[d];
       spawn(sim, 0, i + 0.5, j + 0.5, k + 0.5, a * P.flameSpeed, b * P.flameSpeed, e * P.flameSpeed, temp, d, P.flameLifetime);
@@ -679,7 +890,7 @@ export function particleStep(sim, dt) {
         const x = i + sim.random(), y = j + 1 + sim.random() * 0.5, z = k + sim.random();
         velocityAt(sim, x, y, z, vel);
         const m = P.emberMass[0] + (P.emberMass[1] - P.emberMass[0]) * sim.random();
-        if (spawn(sim, 1, x, y, z, vel[0], vel[1], vel[2], Math.max(sim.Ts[c], 900), m, P.emberLifetime)) sim.stats.embersSpawned += 1;
+        if (spawn(sim, 1, x, y, z, vel[0], vel[1], vel[2], Math.max(spawnSolidT(sim, c), 900), m, P.emberLifetime)) sim.stats.embersSpawned += 1;
       }
     }
   }
@@ -892,6 +1103,13 @@ function lumpedFloor(sim, c, dt) {
  * mean less `last`, the J by which their changes round apart). With
  * surfaceWarmRays, a surface whose emitting faces are all at or below
  * emitAbove casts that many rays, each carrying its emission over that number.
+ *
+ * With flameRadiantOnce (calibration plan 16.14, item 14), a gas cell in
+ * which the burner burnt its fuel this step (flameOfStep) casts no rays and
+ * keeps its temperature: the burner has cast its radiant fraction already.
+ * What the cell would have emitted, with its cap, is added to
+ * stats.flameSilenced, not to stats.radiated. Rays from other cells are
+ * absorbed in it as before.
  */
 function radiation(sim, dt) {
   const { P, grid: g } = sim;
@@ -899,6 +1117,9 @@ function radiation(sim, dt) {
   const A = h * h;
   const Ta4 = P.ambient ** 4;
   const dir = [0, 0, 0];
+  // Item 14 (plan 16.14): the step's flame, null when off (the one flag a stage).
+  const flame = P.flameRadiantOnce > 0 ? flameOfStep(sim) : null;
+  let silenced = 0;
   // One-dimensional walls emit from, and take rays on, the face concerned
   // (wallEmit, march): their ends' deposits wait in lo and hi with the rest.
   const W = sim.wall;
@@ -973,6 +1194,11 @@ function radiation(sim, dt) {
       emitted = 4 * P.sootAbsorption * ys * SIGMA * (sim.T[c] ** 4 - Ta4) * sim.V * dt;
       emitted = Math.min(emitted, 0.5 * Cg * (sim.T[c] - P.ambient));
       if (emitted <= 0) continue;
+      if (flame && flame.stamp[c] === flame.mark) {
+        // Item 14: the burner burnt here this step and has cast its radiant fraction; this cell casts nothing.
+        silenced += emitted;
+        continue;
+      }
       if (tally) {
         const meant = sim.T[c] - emitted / Cg;
         sim.T[c] = meant;
@@ -1079,6 +1305,7 @@ function radiation(sim, dt) {
     }
   }
   if (fromFaces) sim.stats.radiatedOut += dep.out[0];
+  if (flame) sim.stats.flameSilenced = (sim.stats.flameSilenced || 0) + silenced;
   if (tally) {
     const st = sim.stats;
     st.surfaceFloor = (st.surfaceFloor || 0) + tally.floor;
@@ -1719,6 +1946,11 @@ function chemistry(sim, dt) {
               if (kc === POROUS && sim.inertC[c] === 0) {
                 sim.kind[c] = GAS;
                 sim.kindVersion += 1;
+                // Item 18 (plan 16.33, point 5): a cell that turns gas holds the T_s every gas cell holds.
+                if (P.burnoutHeat > 0) {
+                  sim.Ts[c] = P.ambient;
+                  sim.stats.burnouts += 1;
+                }
               }
             }
           }
@@ -1750,12 +1982,25 @@ function chemistry(sim, dt) {
         dOx *= f;
         dPy *= f;
       }
+      // Item 18 (plan 16.33, points 2 and 3): a call whose two reactions leave a porous cell with no inert mass
+      // at most 1e-7 kg of fuel (the test of the burn-out below, made before the writes, with the fuel rounded
+      // as it is stored) turns the cell gas; its reactions then write their heat, Q_b, into the cell's own
+      // gas below, not into a solid that vanishes in the same call.
+      let burnout = false;
+      let Qb = 0;
+      if (P.burnoutHeat > 0 && kc === POROUS && sim.inertC[c] === 0 && !(st.ash > 0 && dOx > 0)) {
+        let left = sim.fuelMass[c];
+        if (dOx > 0) left = Math.fround(left - dOx);
+        if (dPy > 0) left = Math.fround(left - dPy);
+        burnout = left <= 1e-7;
+      }
       if (dOx > 0) {
         sim.fuelMass[c] -= dOx;
         // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
         if (st.ash > 0) sim.inertC[c] += st.ash * dOx * 900;
         const heat = dOx * st.heat;
-        sim.Ts[c] += heat / Math.max(solidCapacity(sim, c), 1e-6);
+        if (burnout) Qb += heat;
+        else sim.Ts[c] += heat / Math.max(solidCapacity(sim, c), 1e-6);
         addProducts(sim, gcell, st, dOx);
         released += heat;
         burnt += dOx;
@@ -1763,7 +2008,8 @@ function chemistry(sim, dt) {
       }
       if (dPy > 0) {
         sim.fuelMass[c] -= dPy;
-        sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
+        if (burnout) Qb -= dPy * P.pyrolysisHeat;
+        else sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
         addGas(sim, gcell, SPECIES.FUEL, dPy * P.pyrolysisFuel);
         addGas(sim, gcell, SPECIES.SOOT, dPy * (1 - P.pyrolysisFuel));
         if (dPy > 0) sim.stats.sootReleased += dPy * (1 - P.pyrolysisFuel);
@@ -1787,7 +2033,18 @@ function chemistry(sim, dt) {
         if (kc === POROUS && sim.inertC[c] === 0) {
           sim.kind[c] = GAS; // burnt out
           sim.kindVersion += 1;
+          // Item 18 (point 5): the cell holds the T_s every gas cell holds.
+          if (P.burnoutHeat > 0) {
+            sim.Ts[c] = P.ambient;
+            sim.stats.burnouts += 1;
+          }
         }
+      }
+      // Item 18 (point 4): the gas takes Q_b once, after the block's last change to it, as gas combustion
+      // puts its heat into the gas.
+      if (burnout && Qb !== 0) {
+        sim.T[gcell] += Qb / (sim.rho[gcell] * sim.V * mixtureCp(sim.Y, gcell * NS));
+        sim.stats.burnoutHeat += Qb;
       }
       }
     }
@@ -1815,6 +2072,8 @@ function chemistry(sim, dt) {
           sim.T[c] += heat / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
+          // Item 13: timber vapour's heat (kind 2 exists only with timber faces).
+          if (kindF === 2) sim.stats.timberReleased += heat;
           sim.burning[c] = 1;
           if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
         }
@@ -1825,6 +2084,14 @@ function chemistry(sim, dt) {
   sim.stats.released += released;
   sim.stats.burnt += burnt;
 }
+
+/**
+ * The chemistry stage alone, for the checks (tools/source-expansion-check.mjs,
+ * calibration plan 16.19 point 8; item 15, plan 16.16 point 9, exports the
+ * same for its own; tools/timber-lining-check.mjs and
+ * tools/burnout-heat-check.mjs); no run calls it.
+ */
+export const chemistryStage = chemistry;
 
 /**
  * The sprinklers' spray (suppression.js; sprinkler-physics-2026-11-07.md
@@ -2001,12 +2268,49 @@ export function cellSpeed(sim, c) {
 const scratch = new Float64Array(NS);
 
 /**
+ * Item 16 (calibration plan 16.19 point 2): the moles of a gas cell of `mass`
+ * kg and mass fractions Y (NS from `offset`, nitrogen the rest), n = sum_q
+ * m_q / M_q + max(0, m_N2) / M_N2 with m_q = Y_q mass, and the moles a
+ * change `delta` (kg of each species) adds, dn = sum_q d_q / M_q, with
+ * d_q = delta_q, or -m_q where m_q + delta_q < 0 (changeGas's clamp).
+ * Nitrogen does not change; dn is summed from the changes, so it keeps its
+ * precision where dn << n. Writes { n, dn } into `out` and returns it. A
+ * pure function, which changeGas calls and the checks test.
+ */
+export function moleChange(mass, Y, offset, delta, out = { n: 0, dn: 0 }) {
+  let n2 = mass, n = 0, dn = 0;
+  for (let q = 0; q < NS; q += 1) {
+    const m = Y[offset + q] * mass;
+    n2 -= m;
+    n += m / MOLAR[q];
+    dn += (m + delta[q] < 0 ? -m : delta[q]) / MOLAR[q];
+  }
+  out.n = n + Math.max(0, n2) / MOLAR_N2;
+  out.dn = dn;
+  return out;
+}
+
+const moles = { n: 0, dn: 0 };
+
+/**
  * Change a gas cell's species masses by `delta` (kg each), nitrogen kept,
- * and renormalise: Y_k = m_k / sum m, rho = sum m / V.
+ * and renormalise: Y_k = m_k / sum m, rho = sum m / V. With sourceExpansion
+ * (item 16, plan 16.19 points 2 and 3), before its writes, the change's
+ * volume ratio at constant pressure and temperature, ln(1 + dn/n)
+ * (moleChange), is added to the cell's sourceExpand for expansionEnd.
  */
 export function changeGas(sim, c, delta) {
   const o = c * NS;
   const mass = sim.rho[c] * sim.V;
+  const A = sim.sourceExpand;
+  if (A) {
+    moleChange(mass, sim.Y, o, delta, moles);
+    // A change that empties the cell (n + dn = 0) is not made below and asks nothing.
+    if (moles.dn !== 0 && moles.n > 0 && moles.dn > -moles.n) {
+      A[c] += Math.log1p(moles.dn / moles.n);
+      sim.stats.sourceMoles += moles.dn;
+    }
+  }
   let n2 = mass;
   let total = 0;
   for (let q = 0; q < NS; q += 1) {
@@ -2055,14 +2359,84 @@ function addProducts(sim, c, st, dm, vapour = false) {
 // ---------------------------------------------------------- heat transfer
 
 /**
+ * Item 17 (calibration plan 16.26, points 1 to 3; porousExchange): the
+ * exchanges of the stage that touch a porous cell whose solid holds heat (its
+ * solid with its own gas, with a gas neighbour, with a porous or lumped solid
+ * neighbour of capacity > 0; no one-dimensional wall), solved together from
+ * the stage's starting temperatures. A body is a cell's solid (2c, Ts) or its
+ * gas (2c + 1, T). S sums each body's conductances over these exchanges; in
+ * each exchange a body takes the share G / S of its capacity, and the
+ * exchange is the exact two-body relaxation between the two shares. What each
+ * body gains is summed in float64 and added once, after every exchange is
+ * solved, so no order of cells enters. A body with one such exchange takes its
+ * whole capacity into it (G / G = 1), the present arithmetic bit for bit.
+ */
+function porousTogether(sim, dt) {
+  const { P, grid: g } = sim;
+  const { nx, ny, nz, h } = g;
+  const A = h * h;
+  const wall = sim.wall ? sim.wall.index : null;
+  const S = workArray(sim, "porousShares", 2 * sim.N, Float64Array);
+  const d = workArray(sim, "porousChange", 2 * sim.N, Float64Array);
+  S.fill(0);
+  d.fill(0);
+  const gasCap = (c) => sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V;
+  // Each porous exchange once: (body a, body b, G), a the porous cell's solid.
+  const each = (fn) => {
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] !== POROUS || (wall && wall[c] >= 0)) continue;
+      const Cs = solidCapacity(sim, c);
+      if (!(Cs > 0)) continue;
+      fn(2 * c, 2 * c + 1, P.convection * Math.max(sim.area[c], A), Cs, gasCap(c));
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      for (const [a, b, e] of DIRS) {
+        const ii = i + a, jj = j + b, kk = k + e;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+        const n = at(g, ii, jj, kk);
+        if (wall && wall[n] >= 0) continue;
+        const kn = sim.kind[n];
+        if (kn === GAS) {
+          fn(2 * c, 2 * n + 1, P.convection * A, Cs, gasCap(n));
+          continue;
+        }
+        const Cn = solidCapacity(sim, n);
+        if (!(Cn > 0)) continue; // contents drawn with no mass: nothing to exchange (0 / 0)
+        // Two porous cells holding heat: the pair is taken once, from the lower of them.
+        if (kn === POROUS && n < c) continue;
+        const kk2 = 0.5 * (Math.max(sim.inertK[c], 0.1) + Math.max(sim.inertK[n], 0.1));
+        fn(2 * c, 2 * n, (kk2 * A) / h, Cs, Cn);
+      }
+    }
+  };
+  each((a, b, G) => {
+    S[a] += G;
+    S[b] += G;
+  });
+  const T0 = (q) => ((q & 1) === 0 ? sim.Ts[q >> 1] : sim.T[q >> 1]);
+  each((a, b, G, Ca, Cb) => {
+    const q = exchange(T0(a), T0(b), Ca * (G / S[a]), Cb * (G / S[b]), G, dt);
+    d[a] -= q / Ca;
+    d[b] += q / Cb;
+  });
+  for (let c = 0; c < sim.N; c += 1) {
+    if (S[2 * c] > 0) sim.Ts[c] += d[2 * c];
+    if (S[2 * c + 1] > 0) sim.T[c] += d[2 * c + 1];
+  }
+}
+
+/**
  * Line 30: conduction in solids (Eq. 18) and the interface exchange of Eq. 19
  * between each solid or porous cell and the gas beside or inside it, each as
- * an exact two-body relaxation.
+ * an exact two-body relaxation. With porousExchange (item 17) the exchanges
+ * that touch a porous cell holding heat are solved together first
+ * (porousTogether), and this loop skips them.
  */
 function conduct(sim, dt) {
   const { P, grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const A = h * h;
+  const together = P.porousExchange > 0;
+  if (together) porousTogether(sim, dt);
   // A one-dimensional wall exchanges through its own profile (walls), and
   // with no solid beside it, as FDS's walls conduct normal to their faces only.
   const wall = sim.wall ? sim.wall.index : null;
@@ -2074,7 +2448,7 @@ function conduct(sim, dt) {
         if (kc === GAS || (wall && wall[c] >= 0)) continue;
         const Cs = solidCapacity(sim, c);
         if (!(Cs > 0)) continue;
-        if (kc === POROUS) {
+        if (kc === POROUS && !together) {
           // Gas flows through: exchange with the cell's own gas over the
           // fuel's exposed surface.
           const Cg = sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V;
@@ -2091,6 +2465,8 @@ function conduct(sim, dt) {
           const n = at(g, ii, jj, kk);
           if (wall && wall[n] >= 0) continue;
           const kn = sim.kind[n];
+          // Item 17: a porous cell's exchanges were solved together above.
+          if (together && (kc === POROUS || kn === POROUS)) continue;
           if (kn === GAS) {
             const Cg = sim.rho[n] * mixtureCp(sim.Y, n * NS) * sim.V;
             const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hc * A, dt);
@@ -2126,7 +2502,9 @@ export const WALL_NODES_MAX = 24;
  * steep early profile under a heated face is resolved. Per unit area: node
  * capacities C (J/(m^2 K), half of each interval beside the node) and the
  * conductances G between neighbouring nodes (k / interval, W/(m^2 K)); heat,
- * their sum; x, the nodes' depths.
+ * their sum; x, the nodes' depths; intervals, each layer's count. A layer
+ * that gives its own `stretch` (item 13's timber, plan 16.11 point 10) is
+ * graded by it in place of `stretch`.
  */
 export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS.wallStretch) {
   const n = Math.min(WALL_NODES_MAX, Math.max(layers.length + 1, nodes | 0));
@@ -2145,10 +2523,11 @@ export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS
   let q = 0;
   layers.forEach((l, li) => {
     const m = intervals[li];
+    const st = l.stretch ?? stretch;
     let sum = 0;
-    for (let i = 0; i < m; i += 1) sum += stretch ** Math.min(i, m - 1 - i);
+    for (let i = 0; i < m; i += 1) sum += st ** Math.min(i, m - 1 - i);
     for (let i = 0; i < m; i += 1) {
-      const d = (l.thickness * stretch ** Math.min(i, m - 1 - i)) / sum;
+      const d = (l.thickness * st ** Math.min(i, m - 1 - i)) / sum;
       G[q] = l.k / d;
       C[q] += (l.rho * l.c * d) / 2;
       C[q + 1] += (l.rho * l.c * d) / 2;
@@ -2156,7 +2535,7 @@ export function wallStack(layers, nodes = DEFAULTS.wallNodes, stretch = DEFAULTS
       q += 1;
     }
   });
-  return { n, C, G, x, heat: C.reduce((a, b) => a + b, 0), thickness: x[n - 1] };
+  return { n, C, G, x, heat: C.reduce((a, b) => a + b, 0), thickness: x[n - 1], intervals };
 }
 
 const wallCp = new Float64Array(WALL_NODES_MAX);
@@ -2283,7 +2662,7 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
   // Each stack's heat from its float32 capacities, as both paths sum them.
   const heat = Float32Array.from(stacks, (s, k) => C.subarray(k * n, (k + 1) * n).reduce((a, b) => a + b, 0));
   for (let w = 0; w < W; w += 1) inertC[cells[w]] = heat[meta[w] >> 2] * h * h;
-  return {
+  const wall = {
     n,
     cells: Int32Array.from(cells),
     index,
@@ -2296,6 +2675,203 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     heat,
     thickness: Float32Array.from(stacks, (s) => s.thickness),
   };
+  // Item 13 (plan 16.11): timber faces, built only with the switch on.
+  if (P.timberLinings > 0) timberSetup(wall, grid, usable, stacks, stackOf, inert);
+  return wall;
+}
+
+/**
+ * Item 13's timber faces (calibration plan 16.11, points 1 to 12; 16.12's
+ * decisions), with timberLinings on. An end face of a one-dimensional wall
+ * is a timber face when the layer at that end carries `timber` ({ignition K,
+ * charYield, heat J/kg}); a layer over TIMBER_MAX_THICKNESS stays inert and
+ * is listed in wall.timberRefused (16.12, decision 8). A single timber layer
+ * gives its wall two faces that share it (partners): together their fronts
+ * stop at its thickness. Sets wall.timber (left unset when no face exists):
+ * per face its wall, its end node (0 or n - 1) and the step inward, its
+ * outward direction (DIRS), its layer's record (ends), its partner, and its
+ * state: delta (char depth, m), charAt (the end of the step of onset, s;
+ * Infinity before) and released (kg); per wall its first face and count;
+ * the vapour's fuel (kind 2); and toGas (kg the gas cells were given) and
+ * roundoff (J, the endotherm writes' float32 rounding, (stored - meant) x
+ * capacity), for the checks.
+ */
+function timberSetup(W, grid, usable, stacks, stackOf, inert) {
+  const n = W.n;
+  const refused = [];
+  // Per stack and end (node 0, node n - 1): an index into `ends`, or -1.
+  const endOf = stacks.map(() => [-1, -1]);
+  const ends = [];
+  let heat = null;
+  usable.forEach((layers, m) => {
+    if (!layers) return;
+    const last = layers.length - 1;
+    const ok = (l) => {
+      if (!l.timber) return false;
+      if (l.thickness <= TIMBER_MAX_THICKNESS) return true;
+      if (!refused.some((r) => r.material === m && r.thickness === l.thickness)) refused.push({ material: m, name: inert[m].name ?? null, thickness: l.thickness });
+      return false;
+    };
+    const base = stackOf[m];
+    // The base stack has its first layer at node 0; its reversed twin, at node n - 1.
+    for (const [s, layerAt] of [[base, [0, last]], [base + 1, [last, 0]]]) {
+      const st = stacks[s];
+      for (const e of [0, 1]) {
+        const li = layerAt[e], l = layers[li];
+        if (!ok(l)) continue;
+        if (heat === null) heat = l.timber.heat;
+        else if (l.timber.heat !== heat) throw new Error("Timber linings: one timber vapour a run (every timber layer's heat must be the same)");
+        const count = stacks[base].intervals[li] + 1;
+        const depth = new Float64Array(count);
+        for (let i = 1; i < count; i += 1) depth[i] = Math.abs(st.x[e ? n - 1 - i : i] - st.x[e ? n - 1 : 0]);
+        depth[count - 1] = l.thickness; // the layer's own thickness at its last node (point 6)
+        endOf[s][e] = ends.length;
+        ends.push({ count, depth, L: l.thickness, rho: l.rho, yc: l.timber.charYield, tp: l.timber.ignition, shared: last === 0 });
+      }
+    }
+  });
+  if (refused.length) W.timberRefused = refused;
+  const Wn = W.cells.length;
+  const first = new Int32Array(Wn).fill(-1), count = new Uint8Array(Wn);
+  const wall = [], node = [], inward = [], dir = [], end = [], partner = [];
+  for (let w = 0; w < Wn; w += 1) {
+    const s = W.meta[w] >> 2, axis = W.meta[w] & 3;
+    for (const e of [0, 1]) {
+      if (endOf[s][e] < 0) continue;
+      if (first[w] < 0) first[w] = wall.length;
+      count[w] += 1;
+      wall.push(w);
+      node.push(e ? n - 1 : 0);
+      inward.push(e ? -1 : 1);
+      // Node 0 faces down the axis (an odd direction), node n - 1 up it.
+      dir.push(e ? 2 * axis : 2 * axis + 1);
+      end.push(endOf[s][e]);
+      partner.push(-1);
+    }
+    if (count[w] === 2 && ends[end[first[w]]].shared) {
+      partner[first[w]] = first[w] + 1;
+      partner[first[w] + 1] = first[w];
+    }
+  }
+  const F = wall.length;
+  // No timber face: the wall stays as with the switch off (no `timber`).
+  if (!F) return;
+  const N = grid.nx * grid.ny * grid.nz;
+  W.timber = {
+    faces: F,
+    wall: Int32Array.from(wall),
+    node: Int32Array.from(node),
+    inward: Int8Array.from(inward),
+    dir: Uint8Array.from(dir),
+    end: Int32Array.from(end),
+    partner: Int32Array.from(partner),
+    ends,
+    first,
+    count,
+    delta: new Float64Array(F),
+    charAt: new Float64Array(F).fill(Infinity),
+    released: new Float64Array(F),
+    // Class A's CO and soot yields and its carbon for CO2 (fireClasses.js), at the timber's heat (point 9).
+    fuel: { name: "timber vapour", heatOfCombustion: heat, yields: { ...FIRE_CLASSES.A.fuel.yields }, embers: false },
+    gas: new Float64Array(N),
+    touched: [],
+    toGas: 0,
+    roundoff: 0,
+  };
+}
+
+/**
+ * Item 13 (plan 16.11, points 5 to 8 and 11): wall w's timber faces after its
+ * wallStep, before its mean is written. A face starts to pyrolyse when its
+ * end node first reaches T_p (its onset). Then its char depth delta becomes
+ * the largest of delta and d*, the largest depth in its layer at which the
+ * nodes' temperatures, linear between neighbouring nodes, are at least T_p
+ * (the layer's thickness when its last node is). For a layer two faces share,
+ * d* is read along the run of nodes at or above T_p from the face, and the two
+ * depths together stop at the layer's thickness. The charred mass's 1 - Y_c,
+ * rho (1 - Y_c) h^2 (delta' - delta), goes to the open cell beyond the face
+ * (gathered in float64; timberVapour adds it), or out of the grid on its side
+ * (stats.timberOut); its endotherm, pyrolysisHeat a kg, leaves the deepest
+ * node of the layer at or above T_p within the new depth.
+ */
+function timberFaces(sim, TB, w, c, o, co, dt) {
+  const W = sim.wall, g = sim.grid, A = g.h * g.h, st = sim.stats;
+  for (let f = TB.first[w], last = f + TB.count[w]; f < last; f += 1) {
+    const e = TB.ends[TB.end[f]], q0 = TB.node[f], s = TB.inward[f], tp = e.tp;
+    if (TB.charAt[f] === Infinity) {
+      if (!(W.T[o + q0] >= tp)) continue;
+      TB.charAt[f] = sim.time + dt;
+      if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+      st.timberFaces += 1;
+    }
+    const m = e.count - 1, z = e.depth;
+    let top = -1;
+    if (e.shared) {
+      while (top < m && W.T[o + q0 + s * (top + 1)] >= tp) top += 1;
+    } else {
+      for (let i = m; i >= 0; i -= 1) {
+        if (W.T[o + q0 + s * i] >= tp) {
+          top = i;
+          break;
+        }
+      }
+    }
+    if (top < 0) continue;
+    let reach = e.L;
+    if (top < m) {
+      const a = W.T[o + q0 + s * top], b = W.T[o + q0 + s * (top + 1)];
+      reach = z[top] + ((a - tp) / (a - b)) * (z[top + 1] - z[top]);
+    }
+    const p = TB.partner[f];
+    const next = Math.min(Math.max(TB.delta[f], reach), p >= 0 ? e.L - TB.delta[p] : e.L);
+    if (!(next > TB.delta[f])) continue;
+    const dm = e.rho * (1 - e.yc) * A * (next - TB.delta[f]);
+    TB.delta[f] = next;
+    TB.released[f] += dm;
+    st.timberPyrolysed += dm;
+    // The endotherm from the deepest node at or above T_p no deeper than the new front.
+    let k = top;
+    while (k > 0 && z[k] > next) k -= 1;
+    const E = sim.P.pyrolysisHeat * dm;
+    if (E !== 0) {
+      const q = q0 + s * k, cap = W.C[co + q] * A;
+      const meant = W.T[o + q] - E / cap;
+      W.T[o + q] = meant;
+      TB.roundoff += (W.T[o + q] - meant) * cap;
+      st.timberEndotherm += E;
+    }
+    const nb = openNeighbour(sim, c % g.nx, Math.floor(c / g.nx) % g.ny, Math.floor(c / (g.nx * g.ny)), TB.dir[f]);
+    if (nb < 0) {
+      // Along its normal a one-dimensional wall has no solid beside it: this face is on the grid's side.
+      st.timberOut += dm;
+    } else {
+      if (TB.gas[nb] === 0) TB.touched.push(nb);
+      TB.gas[nb] += dm;
+    }
+  }
+}
+
+/**
+ * Item 13 (plan 16.11, point 7): each open cell beside a timber face takes
+ * the vapour gathered in walls as fuel of kind 2, its gas keeping its
+ * enthalpy above ambient, m c_p (T - T_a), as the burner's fuel does
+ * (burnInCell): the vapour brings no heat of its own.
+ */
+function timberVapour(sim, TB) {
+  const list = TB.touched;
+  if (!list.length) return;
+  const Ta = sim.P.ambient;
+  sim.fuelVapourKind ??= new Uint8Array(sim.N);
+  for (let q = 0; q < list.length; q += 1) {
+    const c = list[q], dm = TB.gas[c];
+    TB.gas[c] = 0;
+    const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+    addGas(sim, c, SPECIES.FUEL, dm);
+    sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+    sim.fuelVapourKind[c] = 2;
+    TB.toGas += dm;
+  }
+  list.length = 0;
 }
 
 /** Wall w's area on a side face (not on its normal): its edge, its thickness by the cell, at most the face. */
@@ -2430,6 +3006,8 @@ export function walls(sim, dt) {
   const { nx, ny, h } = g;
   const A = h * h, hc = P.wallConvection, n = W.n;
   const out = wallOut;
+  // Item 13's timber faces (timberSetup): null unless the switch is on and a face exists.
+  const TB = W.timber;
   for (let w = 0; w < W.cells.length; w += 1) {
     const c = W.cells[w];
     const axis = W.meta[w] & 3, s = W.meta[w] >> 2;
@@ -2457,6 +3035,7 @@ export function walls(sim, dt) {
     wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, lo >= 0 ? hc : 0, lo >= 0 ? sim.T[lo] : 0, hi >= 0 ? hc : 0, hi >= 0 ? sim.T[hi] : 0, out);
     W.Q[w * 6 + 2 * axis + 1] = out[0] * A;
     W.Q[w * 6 + 2 * axis] = out[1] * A;
+    if (TB && TB.count[w] > 0) timberFaces(sim, TB, w, c, o, co, dt);
     mean = 0;
     for (let q = 0; q < n; q += 1) mean += W.C[co + q] * W.T[o + q];
     sim.Ts[c] = (mean * A) / total;
@@ -2480,6 +3059,8 @@ export function walls(sim, dt) {
       }
     }
   }
+  // Item 13: the timber faces' vapour, once every wall has stepped.
+  if (TB) timberVapour(sim, TB);
 }
 
 const wallOut = [0, 0];
@@ -2634,7 +3215,9 @@ function expansionEnd(sim, dt) {
   if (!(sim.P.expansion > 0)) return;
   const { nx, ny, nz } = sim.grid;
   const D = sim.work.expand, T1 = sim.work.expandT1;
-  for (let c = 0; c < sim.N; c += 1) {
+  // Item 16 (plan 16.19 point 4): with sourceExpansion, the same, each cell's source moles added (sourceExpansionEnd).
+  if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
+  else for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
     if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
@@ -2644,6 +3227,52 @@ function expansionEnd(sim, dt) {
   const L = sim.ventLeaks, leak = sim.work.leakDiv;
   if (L && leak) for (let q = 0; q < L.length; q += 1) D[L[q].cell] += leak[q];
 }
+
+/**
+ * Item 16 (calibration plan 16.19 points 4 and 7): expansionEnd's loop with
+ * the sources' moles. An open cell outside the domain's shell whose A (the
+ * sum of its changes' ln(1 + dn/n) since the last expansionEnd, changeGas)
+ * is not 0 takes D = (D + ln(T/T1) + A) / dt, the ln of its gas's volume
+ * ratio over the step's sources, the moles and the heat together; one whose
+ * A is 0 takes expansionEnd's own line. The shell's cells are held at 0, as
+ * now. Then A is cleared, so every change counts once, in the step whose
+ * expansionEnd follows it. Tallies: stats.sourceVolume, the sum of V A over
+ * the open cells outside sealed regions and the shell (what the flow is asked
+ * to carry out of open regions); and stats.sourceShortfall (plan 16.24 point
+ * 14), the sum over the same cells of V (e^A - 1 - A): the volume the moles
+ * take at constant pressure, V (e^A - 1), less what the flow is asked, which
+ * the density reset still deletes.
+ */
+function sourceExpansionEnd(sim, dt, D, T1) {
+  const { nx, ny, nz } = sim.grid;
+  const A = sim.sourceExpand;
+  const { region, sealed } = topology(sim);
+  let volume = 0, shortfall = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    const a = A[c];
+    if (a !== 0) A[c] = 0;
+    if (sim.kind[c] === SOLID) continue;
+    const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+    if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
+    else if (a !== 0) {
+      D[c] = (D[c] + Math.log(sim.T[c] / T1[c]) + a) / dt;
+      if (!(region[c] >= 0 && sealed[region[c]])) {
+        volume += sim.V * a;
+        shortfall += sim.V * (Math.expm1(a) - a);
+      }
+    } else D[c] = (D[c] + Math.log(sim.T[c] / T1[c])) / dt;
+  }
+  sim.stats.sourceVolume += volume;
+  sim.stats.sourceShortfall += shortfall;
+}
+
+/**
+ * The expansion's four stages alone, for the checks
+ * (tools/source-expansion-check.mjs, calibration plan 16.19 point 8); no run
+ * calls them: expansionStart, expansionBeforeAdvect, expansionAfterAdvect and
+ * expansionEnd, as step runs them.
+ */
+export const expansionStages = Object.freeze({ expansionStart, expansionBeforeAdvect, expansionAfterAdvect, expansionEnd });
 
 /**
  * Line 31: the equation of state for every open cell, a pressure zone's at
@@ -3132,6 +3761,29 @@ function project(sim, dt) {
   let porous = false;
   if (pv < 1) for (let c = 0; c < sim.N && !porous; c += 1) porous = sim.kind[c] === POROUS;
   const pf = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 1 : sim.kind[at(g, i, j, k)] === POROUS ? pv : 1);
+  // Item 19 (plan 16.31, porousRate): each face beside n porous cells (outside
+  // the domain counts as none) integrates du/dt = F - beta_n u over the step,
+  // beta_n = n ln(1/m)/POROUS_REFERENCE_STEP, for the step's forcing (u* - u0
+  // and the pressure's): u = e_n u0 + phi_n (u* - u0) - phi_n k2 dp. So the
+  // divergence is that of the predicted velocity u~ = e_n u0 + phi_n (u* - u0),
+  // the links weigh phi_n, and a face with n = 0 is the weighted projection's
+  // as before, number for number. u0 is the step's starting velocity, the
+  // copy the advection takes (advect).
+  const rate = porous && P.porousRate > 0;
+  let eT = null, phiT = null, u0a = null, v0a = null, w0a = null;
+  if (rate) {
+    ({ e: eT, phi: phiT } = porousRateTable(pv, dt));
+    u0a = sim.work?.u0;
+    v0a = sim.work?.v0;
+    w0a = sim.work?.w0;
+    if (!u0a || !v0a || !w0a) throw new Error("porousRate: the step's starting velocity (the advection's copy) is missing.");
+  }
+  const pn = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 0 : sim.kind[at(g, i, j, k)] === POROUS ? 1 : 0);
+  const tilde = (n, u0, us) => (n === 0 ? us : eT[n] * u0 + phiT[n] * (us - u0));
+  // The predicted velocity of the faces (lower side at i, j or k); faces of solids and the ground carry nothing, as zeroed above.
+  const faceU = (i, j, k) => (solid(i - 1, j, k) || solid(i, j, k) ? 0 : tilde(pn(i - 1, j, k) + pn(i, j, k), u0a[uAt(g, i, j, k)], sim.u[uAt(g, i, j, k)]));
+  const faceV = (i, j, k) => (j === 0 || solid(i, j - 1, k) || solid(i, j, k) ? 0 : tilde(pn(i, j - 1, k) + pn(i, j, k), v0a[vAt(g, i, j, k)], sim.v[vAt(g, i, j, k)]));
+  const faceW = (i, j, k) => (solid(i, j, k - 1) || solid(i, j, k) ? 0 : tilde(pn(i, j, k - 1) + pn(i, j, k), w0a[wAt(g, i, j, k)], sim.w[wAt(g, i, j, k)]));
   const div = workArray(sim, "div", sim.N);
   div.fill(0);
   for (let k = 0; k < nz; k += 1) {
@@ -3139,6 +3791,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID) continue;
+        if (rate) {
+          div[c] = (faceU(i + 1, j, k) - faceU(i, j, k) + faceV(i, j + 1, k) - faceV(i, j, k) + faceW(i, j, k + 1) - faceW(i, j, k)) / h;
+          continue;
+        }
         if (porous) {
           const me = pf(i, j, k);
           div[c] =
@@ -3200,8 +3856,8 @@ function project(sim, dt) {
         const ii = i + a, jj = j + b, kk = k + e;
         let w = 0;
         if (jj < 0) w = 0;
-        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me;
-        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk);
+        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = rate ? phiT[pn(i, j, k)] : me;
+        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = rate ? phiT[pn(i, j, k) + pn(ii, jj, kk)] : me * pf(ii, jj, kk);
         beta[c * 6 + d] = w;
         ws += w;
       }
@@ -3254,7 +3910,10 @@ function project(sim, dt) {
       for (let i = 0; i <= nx; i += 1) {
         if (solid(i - 1, j, k) || solid(i, j, k)) continue;
         const f = uAt(g, i, j, k);
-        if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
+        if (rate && pn(i - 1, j, k) + pn(i, j, k) > 0) {
+          const n = pn(i - 1, j, k) + pn(i, j, k);
+          sim.u[f] = tilde(n, u0a[f], sim.u[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i - 1, j, k)));
+        } else if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
         else sim.u[f] -= k2 * (pr(i, j, k) - pr(i - 1, j, k));
       }
     }
@@ -3264,7 +3923,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j - 1, k) || solid(i, j, k)) continue;
         const f = vAt(g, i, j, k);
-        if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
+        if (rate && pn(i, j - 1, k) + pn(i, j, k) > 0) {
+          const n = pn(i, j - 1, k) + pn(i, j, k);
+          sim.v[f] = tilde(n, v0a[f], sim.v[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j - 1, k)));
+        } else if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
         else sim.v[f] -= k2 * (pr(i, j, k) - pr(i, j - 1, k));
       }
     }
@@ -3274,7 +3936,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j, k - 1) || solid(i, j, k)) continue;
         const f = wAt(g, i, j, k);
-        if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
+        if (rate && pn(i, j, k - 1) + pn(i, j, k) > 0) {
+          const n = pn(i, j, k - 1) + pn(i, j, k);
+          sim.w[f] = tilde(n, w0a[f], sim.w[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j, k - 1)));
+        } else if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
         else sim.w[f] -= k2 * (pr(i, j, k) - pr(i, j, k - 1));
       }
     }
@@ -3351,7 +4016,8 @@ export const METHANE = Object.freeze({ heatOfCombustion: 50.0e6, yields: Object.
  *   - the radiant part leaves the burner's axis cell along `rays`
  *     directions (a Fibonacci sphere, turned each step), absorbed by soot on
  *     the way and by the first solid it meets (march), as the gas's own
- *     radiation is;
+ *     radiation is; with burnerFlameRays (plan 16.10, item 12) it leaves
+ *     from the cells where the fuel burnt instead (flameRays);
  *   - all of Q dt counts as released heat (sim.stats.released), so the
  *     frame heat release that the sprinklers' Alpert estimate reads
  *     (runScene) includes the burner.
@@ -3596,9 +4262,27 @@ function burnInCell(sim, b, c, fuel) {
  * (b.pending) and is tried again in the next step. Before, the share heated
  * each cell whatever its oxygen, and a cell under a corridor's ceiling with
  * none left passed 3,000 K.
+ *
+ * With burnerFlameRays (calibration plan 16.10, item 12) a burner with rays
+ * and a radiant part records where its fuel burns this step (flameRecord,
+ * burnInFlame), and its rays leave from there (flameRays). Which cells burn,
+ * how much, the heat, products and pending are as without it.
+ *
+ * With flameRadiantOnce (calibration plan 16.14, item 14) a burner with a
+ * radiant part stamps the cells where its fuel burns this step (flameOnce,
+ * burnInStamp, or item 12's record when that is on). The radiation stage
+ * then leaves them silent (flameOfStep), and the burner's rays cross them
+ * without loss: with item 12 its own rays, and without it the rays from the
+ * axis cell as before, marched by burnerMarch in place of march. Tallies:
+ * flameCleared and burnerRadiatedOut, and b.rayFate for the step.
  */
 export function burnerStep(sim, dt) {
   const b = sim.burner;
+  // Item 12: the step's record of the cells that burn, null when off (the one flag a step).
+  const fl = sim.P.burnerFlameRays > 0 ? flameRecord(sim, b) : null;
+  // Item 14: the step's stamp (item 12's record when it has one), null when off (one more flag a step).
+  const once = sim.P.flameRadiantOnce > 0 ? flameOnce(sim, b, fl) : null;
+  const burn = fl ? burnInFlame : once ? burnInStamp : burnInCell;
   const E = burnerHeat(b, sim.time, sim.time + dt) + b.pending;
   b.flameCells = 0;
   if (!(E > 0)) return;
@@ -3607,12 +4291,12 @@ export function burnerStep(sim, dt) {
   const H = b.stoich.heat;
   let left = E / H;
   const each = left / n;
-  for (let q = 0; q < n; q += 1) left -= burnInCell(sim, b, b.cells[q], each);
+  for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
   // The burner's own cells beyond those its flame reached, then the cells round them.
-  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burnInCell(sim, b, b.cells[q], left);
+  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
   if (left > 1e-12) {
     const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
-    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burnInCell(sim, b, b.reach[q], left);
+    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
   }
   left = Math.max(0, left);
   b.pending = left * H;
@@ -3623,22 +4307,340 @@ export function burnerStep(sim, dt) {
   const rays = b.dirs.length / 3;
   const radiant = burnt - convective;
   if (rays && radiant > 0) {
-    // The directions turn about the vertical by the golden angle each step,
-    // so the radiant heat spreads over the surfaces without random numbers.
-    b.turn += Math.PI * (3 - Math.sqrt(5));
-    const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
-    for (let r = 0; r < rays; r += 1) {
-      const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
-      b.dir[0] = cos * x - sin * z;
-      b.dir[1] = b.dirs[r * 3 + 1];
-      b.dir[2] = sin * x + cos * z;
-      march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+    if (fl) flameRays(sim, b, fl, radiant, rays, once ? b.rayFate : null);
+    else if (once) axisRaysClear(sim, b, once, radiant, rays);
+    else {
+      // The directions turn about the vertical by the golden angle each step,
+      // so the radiant heat spreads over the surfaces without random numbers.
+      b.turn += Math.PI * (3 - Math.sqrt(5));
+      const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
+      for (let r = 0; r < rays; r += 1) {
+        const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+        b.dir[0] = cos * x - sin * z;
+        b.dir[1] = b.dirs[r * 3 + 1];
+        b.dir[2] = sin * x + cos * z;
+        march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+      }
     }
+    if (once) sim.stats.flameCleared = (sim.stats.flameCleared || 0) + b.rayFate.cleared;
   }
   b.released += burnt;
   b.convective += convective;
   b.radiant += radiant;
   sim.stats.released += burnt;
+}
+
+// ------------------------------------------- burner rays from the flame (item 12)
+
+/**
+ * Item 12's record for one burner step (calibration plan 16.10, points 2, 6
+ * and 8), or null for a burner without rays or radiant part, which is as
+ * before. Made once a run: a stamp per cell (Uint32), the list of the cells
+ * that burn and the running sum of their kg. Each step the mark moves on
+ * (a cell stamped with it burnt this step; 0 is no step), the list empties,
+ * and the deposit arrays (burnerGas, burnerSolid in kelvin, burnerWallLo,
+ * burnerWallHi, and burnerOut in J) start at 0: they keep the step's
+ * deposits until the next step, for the checks to read.
+ */
+function flameRecord(sim, b) {
+  if (!(b.dirs.length > 0 && b.radiantFraction > 0)) return null;
+  const W = sim.wall;
+  let fl = b.flame;
+  if (!fl) {
+    const size = b.cells.length + b.reach.length;
+    fl = b.flame = { stamp: new Uint32Array(sim.N), mark: 0, n: 0, cells: new Int32Array(size), sum: new Float64Array(size), dep: null };
+  }
+  fl.mark += 1;
+  fl.n = 0;
+  fl.dep = {
+    T: workArray(sim, "burnerGas", sim.N, Float64Array).fill(0),
+    Ts: workArray(sim, "burnerSolid", sim.N, Float64Array).fill(0),
+    lo: W ? workArray(sim, "burnerWallLo", W.cells.length, Float64Array).fill(0) : null,
+    hi: W ? workArray(sim, "burnerWallHi", W.cells.length, Float64Array).fill(0) : null,
+    out: workArray(sim, "burnerOut", 1, Float64Array).fill(0),
+  };
+  return fl;
+}
+
+/** burnInCell, and with item 12 the cell, if fuel burnt there, stamped and listed with the running sum of the kg burnt (plan 16.10, point 2). */
+function burnInFlame(sim, b, c, fuel) {
+  const burnt = burnInCell(sim, b, c, fuel);
+  if (burnt > 0) {
+    const fl = b.flame;
+    if (fl.n === fl.cells.length) {
+      // Never reached: a cell burns at most once a step, and the list holds the burner's cells and its reach.
+      const cells = new Int32Array(2 * fl.n + 1), sum = new Float64Array(2 * fl.n + 1);
+      cells.set(fl.cells);
+      sum.set(fl.sum);
+      fl.cells = cells;
+      fl.sum = sum;
+    }
+    fl.stamp[c] = fl.mark;
+    fl.cells[fl.n] = c;
+    fl.sum[fl.n] = (fl.n ? fl.sum[fl.n - 1] : 0) + burnt;
+    fl.n += 1;
+  }
+  return burnt;
+}
+
+/**
+ * Item 12's choice of the cell a ray leaves (plan 16.10, point 4): the first
+ * q whose running sum of the kg burnt, sum[q], exceeds u times their whole,
+ * sum[n - 1]; so cell q is drawn with probability m_q / sum m, its share of
+ * the heat. `sum` is non-decreasing; u in [0, 1).
+ */
+export function burnerFlameCell(sum, n, u) {
+  const target = u * sum[n - 1];
+  let lo = 0, hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sum[mid] > target) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/**
+ * Item 12 (plan 16.10, points 3 to 9): the burner's radiant part over its
+ * `rays` rays, each carrying radiant / rays, as before. One stream a step,
+ * the axis cell's of salt 4; per ray six draws in order: u0 the cell
+ * (burnerFlameCell), u1 and u2 the direction (mu = 2 u1 - 1, phi = 2 pi u2,
+ * y up), u3 to u5 the start's fractions of the cell along i, j and k. Each
+ * ray runs in burnerMarch; once all are cast their float64 deposits are
+ * added to the state as the radiation stage adds its own, a wall's ends
+ * through wallEnd. Tallies: burnerRadiatedOut (J), burnerRays, burnerCrossings.
+ * With item 14, `fate` (b.rayFate) takes where each ray's energy went and
+ * what the flame's soot would have taken of it (burnerMarch).
+ */
+function flameRays(sim, b, fl, radiant, rays, fate = null) {
+  const { P, grid: g } = sim;
+  const W = sim.wall;
+  const dep = fl.dep;
+  const share = radiant / rays;
+  const dir = [0, 0, 0];
+  const frac = [0, 0, 0];
+  let stream = cellStream(b.axis, sim.steps, 4, P.seed);
+  const draw = () => {
+    stream = pcgHash(stream);
+    return (stream >>> 8) / 16777216;
+  };
+  // At most n_x + n_y + n_z crossings: enough to leave the grid from any cell.
+  const reach = g.nx + g.ny + g.nz;
+  // No cell burnt, yet rounding left `burnt` above 0 (E - (E / H) H): the rays carry that residue from the axis cell.
+  const none = fl.n === 0;
+  let crossings = 0;
+  for (let r = 0; r < rays; r += 1) {
+    const u0 = draw();
+    const c = none ? b.axis : fl.cells[burnerFlameCell(fl.sum, fl.n, u0)];
+    const mu = 2 * draw() - 1;
+    const phi = 2 * Math.PI * draw();
+    const s = Math.sqrt(1 - mu * mu);
+    dir[0] = s * Math.cos(phi);
+    dir[1] = mu;
+    dir[2] = s * Math.sin(phi);
+    frac[0] = draw();
+    frac[1] = draw();
+    frac[2] = draw();
+    const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+    crossings += burnerMarch(sim, i, j, k, frac, dir, share, fl, dep, reach, -1, fate);
+  }
+  for (let c = 0; c < sim.N; c += 1) {
+    if (dep.T[c]) sim.T[c] += dep.T[c];
+    if (dep.Ts[c]) sim.Ts[c] += dep.Ts[c];
+  }
+  if (W) {
+    for (let q = 0; q < W.cells.length; q += 1) {
+      if (dep.lo[q]) wallEnd(sim, q, W.cells[q], 0, dep.lo[q]);
+      if (dep.hi[q]) wallEnd(sim, q, W.cells[q], 1, dep.hi[q]);
+    }
+  }
+  const st = sim.stats;
+  st.burnerRadiatedOut = (st.burnerRadiatedOut || 0) + dep.out[0];
+  st.burnerRays = (st.burnerRays || 0) + rays;
+  st.burnerCrossings = (st.burnerCrossings || 0) + crossings;
+}
+
+/**
+ * march for the burner's rays alone (plan 16.10, points 5 to 8; the
+ * coordinator's decision 4 in 16.12 keeps march itself as it was), with item
+ * 12's rays and with item 14's (plan 16.14, point 4). The ray starts in cell
+ * (i, j, k) at the fractions `frac` of it. In a gas cell stamped with the
+ * step's mark (where the burner burnt this step) it loses nothing; in every
+ * other gas cell but `from` soot absorbs it as in march. The first non-gas
+ * cell it enters takes the rest whole, a one-dimensional wall reached along
+ * its normal on the face it crossed. It runs for at most `reach` crossings.
+ * Its deposits go into `dep` (float64, kelvin a cell) and what it carries
+ * beyond the grid into dep.out (J), as item 12 has them; with `dep` null they
+ * are made at once, as march makes them (item 14 without item 12, whose rays
+ * leave the axis cell, `from`, and stop at rayReach as before).
+ *
+ * With item 14, `fate` (b.rayFate, J, float64) takes where the energy went:
+ * stamped (a ray's remainder left in a stamped cell), gas, solid (solids and
+ * walls' ends) and out (beyond the grid); and `cleared`, what the stamped
+ * cells' soot would have taken of the ray under the present rule: a shadow of
+ * the ray, absorbed in every gas cell it crosses but the one it starts in,
+ * whose loss in stamped cells is counted. The shadow changes nothing.
+ * Returns the crossings it made.
+ */
+function burnerMarch(sim, i, j, k, frac, dir, energy, fl, dep, reach, from = -1, fate = null) {
+  const { P, grid: g } = sim;
+  const h = g.h;
+  const stamp = fl.stamp, mark = fl.mark;
+  const step = dir.map((d) => (d > 0 ? 1 : -1));
+  const tDelta = dir.map((d) => (d !== 0 ? Math.abs(1 / d) : Infinity));
+  const tMax = dir.map((d, a) => (d !== 0 ? (d > 0 ? 1 - frac[a] : frac[a]) / Math.abs(d) : Infinity));
+  // Item 14: the shadow skips the cell the ray starts in, as march skips the cell that casts a ray.
+  const own = fate ? at(g, i, j, k) : -1;
+  let shadow = energy;
+  let left = energy;
+  let t = 0;
+  let n = 0;
+  for (; n < reach && left > 1e-9 * energy; n += 1) {
+    const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : tMax[1] < tMax[2] ? 1 : 2;
+    const length = (tMax[a] - t) * h;
+    t = tMax[a];
+    const c = at(g, i, j, k);
+    if (sim.kind[c] === GAS) {
+      const flame = stamp[c] === mark;
+      // Absorbed by soot along the segment (Section 4.6), outside the flame (and outside `from`).
+      const absorbs = !flame && c !== from;
+      const shades = fate !== null && c !== own;
+      if (absorbs || shades) {
+        const tau = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT] * length;
+        if (tau > 0) {
+          const lost = 1 - Math.exp(-tau);
+          if (shades) {
+            const s = shadow * lost;
+            shadow -= s;
+            if (flame) fate.cleared += s;
+          }
+          if (absorbs) {
+            const taken = left * lost;
+            const rise = taken / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
+            if (dep) dep.T[c] += rise;
+            else sim.T[c] += rise;
+            if (fate) fate.gas += taken;
+            left -= taken;
+          }
+        }
+      }
+    }
+    tMax[a] += tDelta[a];
+    if (a === 0) i += step[0];
+    else if (a === 1) j += step[1];
+    else k += step[2];
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) {
+      // Leaves the domain, counted.
+      if (dep) dep.out[0] += left;
+      if (fate) fate.out += left;
+      return n + 1;
+    }
+    const next = at(g, i, j, k);
+    if (sim.kind[next] !== GAS) {
+      const rise = left / Math.max(solidCapacity(sim, next), 1e-6);
+      const w = sim.wall ? sim.wall.index[next] : -1;
+      if (fate) fate.solid += left;
+      if (w >= 0 && a === (sim.wall.meta[w] & 3)) {
+        // A one-dimensional wall reached along its normal takes the ray on the
+        // face it crossed: its low end when the ray runs up the axis.
+        const end = step[a] > 0 ? 0 : 1;
+        if (dep) (end ? dep.hi : dep.lo)[w] += rise;
+        else wallEnd(sim, w, next, end, rise);
+        return n + 1;
+      }
+      if (dep) dep.Ts[next] += rise;
+      else sim.Ts[next] += rise;
+      return n + 1;
+    }
+  }
+  // Below the cut-off, or out of reach: what the ray still carries is
+  // absorbed in the cell it ended in, so no energy is lost.
+  if (left > 0 && i >= 0 && j >= 0 && k >= 0 && i < g.nx && j < g.ny && k < g.nz) {
+    const c = at(g, i, j, k);
+    if (sim.kind[c] === GAS) {
+      const rise = left / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
+      if (dep) dep.T[c] += rise;
+      else sim.T[c] += rise;
+      if (fate) {
+        if (stamp[c] === mark) {
+          fate.stamped += left;
+          fate.stampedEnds += 1;
+        } else fate.gas += left;
+      }
+    } else {
+      const rise = left / Math.max(solidCapacity(sim, c), 1e-6);
+      if (dep) dep.Ts[c] += rise;
+      else sim.Ts[c] += rise;
+      if (fate) fate.solid += left;
+    }
+  }
+  return n;
+}
+
+// ------------------------------------------- a flame radiates its radiant fraction once (item 14)
+
+/**
+ * Item 14's stamp for one burner step (calibration plan 16.14, points 2 and
+ * 6; 16.15), or null for a burner with radiant fraction 0, which is as
+ * before. With item 12's record (`fl`) it is that record, whose mark has
+ * moved on already; otherwise a stamp per cell (Uint32), made once a run,
+ * whose mark moves on each step (0 is no step). `step` names the step the
+ * mark was set in, so the radiation stage reads only this step's flame.
+ * The step's b.rayFate starts at 0.
+ */
+function flameOnce(sim, b, fl) {
+  if (!(b.radiantFraction > 0)) return null;
+  let rec = fl || b.flame;
+  if (!rec) rec = b.flame = { stamp: new Uint32Array(sim.N), mark: 0, n: 0, cells: null, sum: null, dep: null };
+  if (!fl) rec.mark += 1;
+  rec.step = sim.steps;
+  const fate = b.rayFate || (b.rayFate = { stamped: 0, gas: 0, solid: 0, out: 0, cleared: 0, stampedEnds: 0 });
+  fate.stamped = 0;
+  fate.gas = 0;
+  fate.solid = 0;
+  fate.out = 0;
+  fate.cleared = 0;
+  fate.stampedEnds = 0;
+  return rec;
+}
+
+/** burnInCell, and with item 14 (without item 12) the cell, if fuel burnt there, stamped with the step's mark (plan 16.14, point 2). */
+function burnInStamp(sim, b, c, fuel) {
+  const burnt = burnInCell(sim, b, c, fuel);
+  if (burnt > 0) b.flame.stamp[c] = b.flame.mark;
+  return burnt;
+}
+
+/**
+ * Item 14 without item 12 (plan 16.14, point 4): the burner's rays as
+ * before, from the axis cell's centre along its `rays` directions turned by
+ * the golden angle each step, each carrying radiant / rays, absorbed nowhere
+ * in the axis cell and stopped at rayReach, their deposits made at once; but
+ * marched by burnerMarch, so they cross the step's flame without loss. The
+ * start, as fractions of the axis cell, is exactly march's. Tallies:
+ * burnerRadiatedOut (J), and b.rayFate.
+ */
+function axisRaysClear(sim, b, rec, radiant, rays) {
+  b.turn += Math.PI * (3 - Math.sqrt(5));
+  const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
+  const i = Math.floor(b.origin[0]), j = Math.floor(b.origin[1]), k = Math.floor(b.origin[2]);
+  const centre = [b.origin[0] - i, b.origin[1] - j, b.origin[2] - k];
+  const fate = b.rayFate;
+  for (let r = 0; r < rays; r += 1) {
+    const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+    b.dir[0] = cos * x - sin * z;
+    b.dir[1] = b.dirs[r * 3 + 1];
+    b.dir[2] = sin * x + cos * z;
+    burnerMarch(sim, i, j, k, centre, b.dir, radiant / rays, rec, null, sim.P.rayReach, b.axis, fate);
+  }
+  sim.stats.burnerRadiatedOut = (sim.stats.burnerRadiatedOut || 0) + fate.out;
+}
+
+/** Item 14: the burner's stamp if it was set in this step (plan 16.14, point 3), else null. */
+function flameOfStep(sim) {
+  const b = sim.burner;
+  const rec = b && b.radiantFraction > 0 ? b.flame : null;
+  return rec && rec.step === sim.steps ? rec : null;
 }
 
 /**
@@ -3659,8 +4661,26 @@ function copyOf(sim, name, field) {
   return a;
 }
 
-/** Algorithm 1's stages in order, as [name, function(sim, dt)]. */
-const STAGES = [
+/**
+ * The conduction stage alone, for the item 17 check tool
+ * (tools/porous-exchange-check.mjs; calibration plan 16.26, point 7). No run
+ * calls it.
+ */
+export function conductionStage(sim, dt = sim.P.dt) {
+  conduct(sim, dt);
+}
+
+/** The projection alone (item 19's checks, plan 16.31 point 8); no run calls it. */
+export function projectStage(sim, dt) {
+  project(sim, dt);
+}
+
+/**
+ * Algorithm 1's stages in order, as [name, function(sim, dt)]. Exported read
+ * only, for the item 17 check tool (plan 16.26, point 7): it runs the stages
+ * before conduction to take a state. No run changes it.
+ */
+export const STAGES = [
   ["expansionStart", expansionStart],
   ["pilot", pilot],
   ["particles", particleStep],
@@ -3715,3 +4735,8 @@ export function step(sim, dt = sim.P.dt) {
   sim.steps += 1;
   return sim;
 }
+
+// For tools/burnout-heat-check.mjs (plan 16.33): a solid's heat capacity. The one chemistry stage it runs is chemistryStage,
+// exported above for item 16, and the stage list it reads (for the report of conduct's two orders beside (c)2, 16.38) is
+// STAGES, exported above for item 17. No run calls them.
+export { solidCapacity };

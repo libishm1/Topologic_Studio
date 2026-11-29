@@ -40,7 +40,7 @@ import { DEFAULTS, NS, SPECIES, MOLAR, SOLID as SOLID_KIND, burnerRate, cellSpee
 import { EVANS_MIN_DENSITY, activationFrame, activationSummary, createActivation, createSuppression, evansTau, openHeads, sprinklerSetup } from "./suppression.js";
 import { systemsDetect, systemsSetup, systemsSummary } from "./suppressionSystems.js";
 import { detectorChambers } from "./tenability.js";
-import { MATERIAL, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, toLocal, toWorld, volumeFractions } from "./voxelize.js";
+import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, toLocal, toWorld, volumeFractions } from "./voxelize.js";
 // The CO dose and the forecast from frames live in forecast.js, so the
 // forecast worker does not load the solver; re-exported here.
 export { CO_LIMIT, coDoseRate, forecastFromFrames } from "./forecast.js";
@@ -68,7 +68,18 @@ export function visibility(rhoSoot, C = SIGN_CONSTANT, sigma = SOOT_EXTINCTION) 
  *                           reach (m); fireLoad (J/m^2); contentsFuel, ignitionFuel; item: {mass, area};
  *                           burner: {power (W), duration (s)}; seed;
  *                           ventilation: {terminals: [[x, y, z]] in the viewer frame, flow (m^3/s a terminal)},
- *                           the running ventilation's air terminals (ductsFor)
+ *                           the running ventilation's air terminals (ductsFor);
+ *                           and two options of the materials study (tools/studies, 2026-11-15), off by
+ *                           default, the app passing neither:
+ *                           materialOf: (mesh, group) -> the volume-fraction slot (0 to MATERIALS - 1) of
+ *                           a mesh of a group (walls, floors, roofs, ceilings, stairs, obstacles, doors),
+ *                           the run passing the slots' properties as the solver's `inert`; null tags
+ *                           every mesh stone, as before;
+ *                           contents: null for the statistical fire load spread over the interior, as
+ *                           before; {mode: "none"} for no contents; {mode: "furniture", items: [{meshes,
+ *                           mass (kg of the contents fuel), id?}]} for each item's mass over the open cells
+ *                           its meshes fill (furnitureContents). The first item is placed as before in
+ *                           every mode, on the interior's cells, and contents under it leave the grid.
  */
 /** How far in plan a fire may stand off a void's box and still be under its atrium (m). */
 const ATRIUM_REACH = 1;
@@ -121,20 +132,24 @@ export function buildScene(geometry, {
   designFire = null,
   ventilation = null,
   seed = 1,
+  materialOf = null,
+  contents = null,
 } = {}) {
-  const tag = (list, material) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material }));
+  const tag = materialOf
+    ? (list, material, group) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material: materialOf(m, group) ?? material }))
+    : (list, material) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material }));
   let meshes = [
-    ...tag(geometry.walls, MATERIAL.STONE),
-    ...tag(geometry.floors, MATERIAL.STONE),
-    ...tag(geometry.roofs, MATERIAL.STONE),
+    ...tag(geometry.walls, MATERIAL.STONE, "walls"),
+    ...tag(geometry.floors, MATERIAL.STONE, "floors"),
+    ...tag(geometry.roofs, MATERIAL.STONE, "roofs"),
     // Suspended ceilings (IfcCovering CEILING): the heads hang from them and
     // the plume meets them, not the slab above. About 5 cm thick, they are a
     // seventh of a 0.37 m cell and snap to it as thin elements (occupancy).
-    ...tag(geometry.ceilings, MATERIAL.STONE),
-    ...tag(geometry.stairs, MATERIAL.STONE),
-    ...tag(geometry.obstacles, MATERIAL.STONE),
+    ...tag(geometry.ceilings, MATERIAL.STONE, "ceilings"),
+    ...tag(geometry.stairs, MATERIAL.STONE, "stairs"),
+    ...tag(geometry.obstacles, MATERIAL.STONE, "obstacles"),
     // Closed doors, when the run closes them: inert leaves in their openings.
-    ...tag(geometry.doors, MATERIAL.STONE),
+    ...tag(geometry.doors, MATERIAL.STONE, "doors"),
   ];
   if (!meshes.length) throw new Error("The model has no walls or floors to build a fire grid from.");
 
@@ -210,20 +225,38 @@ export function buildScene(geometry, {
   // are the item, so they leave the grid (the burner heated them directly,
   // as if another item stood inside it).
   const itemFire = designFire && ignitionCell >= 0 ? itemBurner(grid, solid, ignitionCell, { ...designFire, item, fuel: ignitionFuel }) : null;
-  let contentsCells = cells, contentsMasses = fuel.masses;
+  // The contents: the spread fire load (the app's), or the materials study's
+  // none or furniture (the `contents` option).
+  let pool = { cells, masses: fuel.masses };
+  let summary = { cells: cells.length, area: fuel.area, mass: fuel.total, energy: fuel.energy };
+  if (contents) {
+    if (contents.mode === "none") {
+      pool = { cells: [], masses: new Float32Array(0) };
+      summary = { mode: "none", cells: 0, mass: 0, energy: 0 };
+    } else if (contents.mode === "furniture") {
+      const placed = furnitureContents(grid, solid, contents.items || []);
+      pool = { cells: placed.cells, masses: placed.masses };
+      summary = { mode: "furniture", cells: placed.cells.length, mass: placed.mass, energy: placed.mass * contentsFuel.heatOfCombustion, items: placed.items };
+    } else {
+      throw new Error(`Unknown contents mode: ${contents.mode}`);
+    }
+  }
+  let contentsCells = pool.cells, contentsMasses = pool.masses;
   if (itemFire) {
     const under = new Set(itemFire.layers.flat());
     const keep = [];
-    for (let q = 0; q < cells.length; q += 1) if (!under.has(cells[q])) keep.push(q);
-    contentsCells = keep.map((q) => cells[q]);
-    contentsMasses = keep.map((q) => fuel.masses[q]);
+    for (let q = 0; q < pool.cells.length; q += 1) if (!under.has(pool.cells[q])) keep.push(q);
+    contentsCells = keep.map((q) => pool.cells[q]);
+    contentsMasses = keep.map((q) => pool.masses[q]);
+    // The study's furniture under the first item leaves the grid with it: how much, said.
+    if (contents?.mode === "furniture") summary.underItem = Math.max(0, summary.mass - contentsMasses.reduce((a, m) => a + m, 0));
   }
   return {
     grid,
     fraction,
     solid,
     contents: { cells: contentsCells, masses: contentsMasses },
-    contentsSummary: { cells: cells.length, area: fuel.area, mass: fuel.total, energy: fuel.energy },
+    contentsSummary: summary,
     ignition: ignitionCell >= 0 ? { cell: ignitionCell, mass: item.mass, area: item.area, ...(itemFire ? { designFire: itemFire.design } : {}) } : null,
     pilot: ignitionCell >= 0 && !itemFire ? { cells: [ignitionCell], ...burner } : null,
     ...(itemFire ? { burner: itemFire } : {}),
@@ -231,6 +264,46 @@ export function buildScene(geometry, {
     clipped,
     fuels: { contentsFuel, ignitionFuel },
   };
+}
+
+/**
+ * Furniture as contents (the materials study's contents option): each item's
+ * mass (kg of the contents fuel) over the open cells its closed meshes fill,
+ * in proportion to the volume each holds (volumeFractions, the voxeliser's own
+ * rays), as the contents are POROUS cells the gas flows through. Cells the
+ * walls or floors made solid hold none: the item's mass goes to its open
+ * cells, and the share of its volume in solid cells is reported. An item with
+ * no open cell in the grid (outside a clipped grid, or inside a wall) places
+ * nothing, and says so. Cells shared by items add up, one entry a cell, in
+ * ascending order.
+ *
+ * @returns {{cells: number[], masses: Float32Array, mass: number, items: object[]}}
+ */
+export function furnitureContents(grid, solid, items) {
+  const byCell = new Map();
+  const report = [];
+  const rays = raysFor(grid);
+  for (const [n, item] of items.entries()) {
+    const meshes = (item.meshes || []).map((m) => ({ positions: m.positions, indices: m.indices, material: 0 }));
+    const f = meshes.length ? volumeFractions(grid, meshes, { rays }) : new Float32Array(0);
+    const picked = [];
+    let open = 0, closed = 0;
+    for (let c = 0; c < f.length / MATERIALS; c += 1) {
+      const v = f[c * MATERIALS];
+      if (!(v > 0)) continue;
+      if (solid[c]) closed += v;
+      else {
+        picked.push(c);
+        open += v;
+      }
+    }
+    const mass = Math.max(0, Number(item.mass) || 0);
+    if (open > 0) for (const c of picked) byCell.set(c, (byCell.get(c) || 0) + (mass * f[c * MATERIALS]) / open);
+    report.push({ id: item.id ?? n, mass, placed: open > 0 ? mass : 0, cells: picked.length, volume: open * grid.h ** 3, solidShare: open + closed > 0 ? closed / (open + closed) : null });
+  }
+  const cells = [...byCell.keys()].sort((a, b) => a - b);
+  const masses = Float32Array.from(cells, (c) => byCell.get(c));
+  return { cells, masses, mass: report.reduce((a, r) => a + r.placed, 0), items: report };
 }
 
 /**
@@ -796,8 +869,11 @@ export function sprinklerResult(run) {
  * smoke at their cells with Heskestad's entry lag at the gas speed there
  * (tenability.js chamberStep, a frame at a time): `detectors` and
  * `detectorVis` are then the chambers' visibility.
+ * With `inspect` (the materials study, tools/studies), inspect(sim, {k, time,
+ * reading, hrr}) is called after each healthy frame, to read the solver's
+ * state (its trees, its heat ledger); it must change nothing.
  */
-export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headHeight = 1.8, horizon = 300, frameSeconds = 5, embers = false, dt = DEFAULTS.dt, onFrame = null, shouldStop = null, particles = 3000, smoke = false, solverOptions = {}, profileInto = null, keep = true, sprinklers = null, sensorGas = false, systems = null, detectorEntryLag = false } = {}) {
+export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headHeight = 1.8, horizon = 300, frameSeconds = 5, embers = false, dt = DEFAULTS.dt, onFrame = null, shouldStop = null, particles = 3000, smoke = false, solverOptions = {}, profileInto = null, keep = true, sprinklers = null, sensorGas = false, systems = null, detectorEntryLag = false, inspect = null } = {}) {
   const sim = createSolver(scene, { contentsFuel: scene.fuels.contentsFuel, ignitionFuel: scene.fuels.ignitionFuel, embers, dt, seed: 1, ...solverOptions });
   // Per-stage timing for the benchmark (tools/fire-bench.mjs).
   if (profileInto) sim.profile = profileInto;
@@ -868,6 +944,8 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
       flooded = systemsFrame(sys, { t1: end, vis: chambers ? chambers.systems.step(read.soot, speedsAt(sys.detectorCells), frameSeconds) : read.vis });
     }
     itemSuppression(sim, spr, sys, end);
+    // The materials study's reading of the state each frame (tools/studies): it reads and changes nothing.
+    if (inspect) inspect(sim, { k, time: end, reading, hrr: hrr[k] });
     onFrame?.({
       k,
       time: end,

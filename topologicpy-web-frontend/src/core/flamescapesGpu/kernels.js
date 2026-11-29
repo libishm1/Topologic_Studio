@@ -199,6 +199,23 @@ export const PARAMS = [
   // whose emitting faces are all at or below emitAbove (surfaceWarmRays; else
   // `rays`).
   ["surfaceFloor", "f32"], ["surfaceWarmRays", "u32"],
+  // Gas a source adds pushes out the gas it displaces (flamescapes.js
+  // sourceExpansion, plan 16.19 item 16): 1 only with the item and the
+  // expansion on. The step then clears the D field before the burner, each
+  // changeGas adds its ln(1 + dn/n) to its cell's D, and expandBefore adds
+  // the heat's term to what is there.
+  ["sourceExpansion", "u32"],
+  // A porous cell's exchanges in conduction solved together (flamescapes.js
+  // porousExchange, plan 16.26 item 17): conductShares and conductTogether
+  // run in place of conductPorous, and the nine face passes skip them.
+  ["porousExchange", "u32"],
+  // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18): on.
+  ["burnoutHeat", "u32"],
+  // The porous multiplier as a drag rate (flamescapes.js porousRate,
+  // porousRateTable, plan 16.31 item 19): on, and this step's factors for a
+  // face beside one or two porous cells, e = exp(-x) and phi = (1 - exp(-x))/x,
+  // set by the host each step from float64.
+  ["porousRate", "u32"], ["porousE1", "f32"], ["porousE2", "f32"], ["porousPhi1", "f32"], ["porousPhi2", "f32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -334,6 +351,9 @@ export const KERNELS = {
   reduceFinish: { uses: [0, 10], threads: () => WG },
   cullFlameFront: { uses: [0, 3, 7, 9], threads: particles },
   conductPorous: { uses: [0, 1, 2, 3], threads: cells },
+  // Item 17 (porousExchange): each cell's conductances and its stage-start temperatures, then its exchanges solved together.
+  conductShares: { uses: [0, 1, 2, 3], threads: cells },
+  conductTogether: { uses: [0, 1, 2, 3], threads: cells },
   conduct_x0: { uses: [0, 1, 2, 3], threads: cells },
   conduct_x1: { uses: [0, 1, 2, 3], threads: cells },
   conduct_y0: { uses: [0, 1, 2, 3], threads: cells },
@@ -364,10 +384,10 @@ export const KERNELS = {
   densityBoundaries: { uses: [0, 1, 2, 3], threads: cells },
   topology: { uses: [0, 3], threads: cells },
   projectZero: { uses: [0, 3, 4], threads: faces },
-  divergence: { uses: [0, 1, 3, 4, 10], threads: cells },
+  divergence: { uses: [0, 1, 3, 4, 5, 10], threads: cells },
   gsRed: { uses: [0, 1, 3, 6, 12], threads: half },
   gsBlack: { uses: [0, 1, 3, 6, 12], threads: half },
-  projectUpdate: { uses: [0, 1, 3, 4], threads: faces },
+  projectUpdate: { uses: [0, 1, 3, 4, 5], threads: faces },
   compact: { uses: [0, 7, 8, 9], threads: particles },
   compactFinish: { uses: [0, 9], threads: one, wg: 1 },
   gather: { uses: [0, 1, 2, 4, 11], threads: (d) => d.nNodes },
@@ -843,6 +863,20 @@ fn changeGas(c: u32, d0: array<f32, 6>) {
   }
   total += max(0.0, n2);
   if (!(total > 0.0)) { return; }
+  // Item 16 (the CPU's moleChange, plan 16.19 points 2, 3 and 9): before the
+  // writes, the cell's moles and those the change adds (d clamped as above),
+  // and ln(1 + dn/n) into its own D, which the step cleared and expandEnd
+  // reads. One thread owns the cell, so no atomic is needed.
+  if (U.sourceExpansion != 0u) {
+    var n = max(0.0, n2) / 0.028;
+    var dn = 0.0;
+    for (var q = 0u; q < NS; q++) {
+      let m = Y[o + q] * mass;
+      n += m / molar(q);
+      dn += select(d[q], -m, m + d[q] < 0.0) / molar(q);
+    }
+    if (dn != 0.0 && n > 0.0 && dn > -n) { cf[ix(fD, c)] += lnOnePlus(dn / n); }
+  }
   for (var q = 0u; q < NS; q++) { Y[o + q] = s[q] / total; }
   cf[ix(fRho, c)] = total / U.V;
   // A pressure zone's gas gains or loses only what its cells' species do (the CPU's per-zone source).
@@ -1060,6 +1094,18 @@ fn ducts() {
 
 // ------------------------------------------------------------------ particles (Alg. 1 lines 8 to 14)
 
+/**
+ * Item 18 (plan 16.33, point 6): the solid temperature a particle spawned from c takes. With burnoutHeat, T_s
+ * only where the cell is not gas and its solid holds heat, else the ambient temperature every gas cell holds;
+ * without it, T_s (flamescapes.js spawnSolidT).
+ */
+fn spawnSolidT(c: u32) -> f32 {
+  let Ts = cf[ix(fTs, c)];
+  if (U.burnoutHeat == 0u) { return Ts; }
+  if (kindOf(c) != GAS && solidCap(c) > 0.0) { return Ts; }
+  return U.ambient;
+}
+
 ${perCell("countBurning", `
   if (ci[ix(iBurning, c)] != 0u) { atomicAdd(&ctr[6], 1u); }`)}
 
@@ -1076,7 +1122,7 @@ ${perCell("spawnFlame", `
     if (rnd(&rs) >= f32(room) / f32(6u * burningCells)) { return; }
   }
   let p = vec3<f32>(coords(c)) + 0.5;
-  let temp = max(cf[ix(fT, c)], cf[ix(fTs, c)]);
+  let temp = max(cf[ix(fT, c)], spawnSolidT(c));
   let base = atomicAdd(&ctr[0], 6u);
   for (var d = 0u; d < 6u; d++) {
     let q = base + d;
@@ -1106,7 +1152,7 @@ ${perCell("spawnEmbers", `
   var count = u32(min(floor(expected), 64.0));
   if (rnd(&rs) < expected - floor(expected)) { count += 1u; }
   let g = vec3<f32>(coords(c));
-  let Ts = cf[ix(fTs, c)];
+  let Ts = spawnSolidT(c);
   for (var e = 0u; e < count; e++) {
     let x = vec3<f32>(g.x + rnd(&rs), g.y + 1.0 + rnd(&rs) * 0.5, g.z + rnd(&rs));
     let v = velocityVel(x);
@@ -1659,6 +1705,8 @@ ${perCell("transportEnd", `
  */
 ${perCell("expandBefore", `
   if (kindOf(c) == SOLID) { cf[ix(fD, c)] = 0.0; return; }
+  // Item 16 (plan 16.19 point 9): the burner's source moles are in D already, so it gains the heat's term.
+  if (U.sourceExpansion != 0u) { cf[ix(fD, c)] += log(cf[ix(fT, c)] / snap[U.expandAt + c]); return; }
   cf[ix(fD, c)] = log(cf[ix(fT, c)] / snap[U.expandAt + c]);`)}
 ${perCell("expandEnd", `
   if (kindOf(c) == SOLID) { return; }
@@ -2148,6 +2196,9 @@ fn chemCell(c: u32) -> vec2<f32> {
     var fuel = cf[ix(fFuel, c)];
     var moist = cf[ix(fMoist, c)];
     var Ts = cf[ix(fTs, c)];
+    // Item 18 (plan 16.33): whether this call burns the cell out, and the heat its reactions then give its gas.
+    var burnout = false;
+    var Qb = 0.0;
     let C = capOf(inertC, fuel, area, moist, st.cp);
     let gasMass = cf[ix(fRho, c)] * U.V;
     let o2 = Y[c * NS + 1u] * gasMass;
@@ -2185,7 +2236,11 @@ fn chemCell(c: u32) -> vec2<f32> {
           cf[ix(fLoss, c)] = dv;
           if (fuel <= 1e-7) {
             fuel = 0.0;
-            if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+            if (inertC == 0.0) {
+              ci[ix(iKind, c)] = GAS;
+              // Item 18 (point 5): a cell that turns gas holds the T_s every gas cell holds.
+              if (U.burnoutHeat != 0u) { Ts = U.ambient; }
+            }
           }
         }
       }
@@ -2208,6 +2263,13 @@ fn chemCell(c: u32) -> vec2<f32> {
     if (waterBit(st, 2u)) { f = evans(c, dOx + dPy); }
     dOx *= f;
     dPy *= f;
+    // Item 18 (points 2 and 3): the test of the burn-out below, made before the writes, with the fuel as it is stored.
+    if (U.burnoutHeat != 0u && inertC == 0.0 && !(st.ash > 0.0 && dOx > 0.0)) {
+      var left = fuel;
+      if (dOx > 0.0) { left = left - dOx; }
+      if (dPy > 0.0) { left = left - dPy; }
+      burnout = left <= 1e-7;
+    }
     if (dOx > 0.0) {
       fuel -= dOx;
       // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
@@ -2216,7 +2278,7 @@ fn chemCell(c: u32) -> vec2<f32> {
         cf[ix(fInertC, c)] = inertC;
       }
       let heat = dOx * st.heat;
-      Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      if (burnout) { Qb += heat; } else { Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addProducts(c, st, dOx, false);
       released += heat;
       burnt += dOx;
@@ -2225,7 +2287,7 @@ fn chemCell(c: u32) -> vec2<f32> {
     }
     if (dPy > 0.0) {
       fuel -= dPy;
-      Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      if (burnout) { Qb -= dPy * U.pyHeat; } else { Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addGas(c, 0u, dPy * U.pyFuel);
       addGas(c, 4u, dPy * (1.0 - U.pyFuel));
       ci[ix(iVapour, c)] = fk;
@@ -2242,12 +2304,18 @@ fn chemCell(c: u32) -> vec2<f32> {
     }
     if (fuel <= 1e-7) {
       fuel = 0.0;
-      if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+      if (inertC == 0.0) {
+        ci[ix(iKind, c)] = GAS;
+        // Item 18 (point 5): the cell holds the T_s every gas cell holds.
+        if (U.burnoutHeat != 0u) { Ts = U.ambient; }
+      }
     }
     }
     cf[ix(fFuel, c)] = fuel;
     cf[ix(fMoist, c)] = moist;
     cf[ix(fTs, c)] = Ts;
+    // Item 18 (point 4): the gas takes Q_b once, after the block's last change to it, as gas combustion puts its heat in.
+    if (burnout && Qb != 0.0) { cf[ix(fT, c)] += Qb / (cf[ix(fRho, c)] * U.V * mixtureCp(c)); }
   }
   if (kc != SOLID) {
     let yF = Y[c * NS];
@@ -2349,6 +2417,8 @@ fn conductGas(s: u32, g: u32, Cs: f32) {
 /** Solid c's +axis face to n: solid-solid conduction (Eq. 18) or the interface with gas (Eq. 19). */
 fn conductForward(c: u32, n: u32) {
   if (kindOf(c) == GAS) { return; }
+  // Item 17 (porousExchange): a porous cell's exchanges were solved together (conductTogether).
+  if (U.porousExchange != 0u && (kindOf(c) == POROUS || kindOf(n) == POROUS)) { return; }
   // A one-dimensional wall exchanges through its own profile (walls), with no solid beside it.
   if (wallOf(c) != NO_CELL || wallOf(n) != NO_CELL) { return; }
   let Cs = solidCap(c);
@@ -2370,10 +2440,137 @@ fn conductForward(c: u32, n: u32) {
 /** Solid c's -axis face to n, when n is gas (a solid there met c across its own +axis face). */
 fn conductBackward(c: u32, n: u32) {
   if (kindOf(c) == GAS || kindOf(n) != GAS || wallOf(c) != NO_CELL) { return; }
+  // Item 17 (porousExchange): a porous cell's gas faces were solved together (conductTogether).
+  if (U.porousExchange != 0u && kindOf(c) == POROUS) { return; }
   let Cs = solidCap(c);
   if (!(Cs > 0.0)) { return; }
   conductGas(c, n, Cs);
 }
+
+// ------------------------------------------------------------------ item 17: a porous cell's exchanges solved together
+
+/**
+ * Calibration plan 16.26, item 17 (flamescapes.js porousTogether): the
+ * exchanges that touch a porous cell whose solid holds heat, solved together
+ * from the stage's starting temperatures. A body is a cell's solid or its gas;
+ * S sums its conductances over these exchanges, and in each exchange it takes
+ * the share G / S of its capacity. conductShares keeps each cell's starting T
+ * and Ts and its two sums in the cf buffer's vorticity scratch (wx, wy, wz,
+ * mag: vortCurl rewrites all four for every cell before any read, so they are
+ * free from the chemistry pass to the next step's vortCurl); conductTogether
+ * then solves every exchange a cell takes part in, its own body first in
+ * exchange's arguments, so the two cells of an exchange compute the same
+ * heat with opposite signs, and writes only its own cell.
+ */
+fn pairG(c: u32, n: u32) -> f32 {
+  let kk = 0.5 * (max(cf[ix(fInertK, c)], 0.1) + max(cf[ix(fInertK, n)], 0.1));
+  return (kk * U.h * U.h) / U.h;
+}
+fn holdsHeat(n: u32) -> bool { return kindOf(n) == POROUS && solidCap(n) > 0.0; }
+
+${perCell("conductShares", `
+  let k = kindOf(c);
+  let A = U.h * U.h;
+  var Ss = 0.0;
+  var Sg = 0.0;
+  let p = vec3<i32>(coords(c));
+  if (k == POROUS) {
+    if (solidCap(c) > 0.0) {
+      let Gown = U.convection * max(cf[ix(fArea, c)], A);
+      Ss = Gown;
+      Sg = Gown;
+      for (var d = 0u; d < 6u; d++) {
+        let r = p + dirv(d);
+        if (!inside(r)) { continue; }
+        let n = atI(r);
+        if (wallOf(n) != NO_CELL) { continue; }
+        if (kindOf(n) == GAS) {
+          Ss += U.convection * A;
+        } else if (solidCap(n) > 0.0) {
+          Ss += pairG(c, n);
+        }
+      }
+    }
+  } else if (k == GAS) {
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      if (holdsHeat(atI(r))) { Sg += U.convection * A; }
+    }
+  } else if (wallOf(c) == NO_CELL && solidCap(c) > 0.0) {
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (holdsHeat(n)) { Ss += pairG(c, n); }
+    }
+  }
+  cf[ix(fWx, c)] = cf[ix(fT, c)];
+  cf[ix(fWy, c)] = cf[ix(fTs, c)];
+  cf[ix(fWz, c)] = Ss;
+  cf[ix(fMag, c)] = Sg;`)}
+
+${perCell("conductTogether", `
+  let Ss = cf[ix(fWz, c)];
+  let Sg = cf[ix(fMag, c)];
+  if (!(Ss > 0.0) && !(Sg > 0.0)) { return; }
+  let k = kindOf(c);
+  let A = U.h * U.h;
+  let p = vec3<i32>(coords(c));
+  let Ts0 = cf[ix(fWy, c)];
+  let T0 = cf[ix(fWx, c)];
+  var dS = 0.0;
+  var dG = 0.0;
+  if (k == POROUS) {
+    let Cs = solidCap(c);
+    let Cg = gasCap(c);
+    let Gown = U.convection * max(cf[ix(fArea, c)], A);
+    let q = exchange(Ts0, T0, Cs * (Gown / Ss), Cg * (Gown / Sg), Gown, U.dt);
+    dS -= q / Cs;
+    dG += q / Cg;
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (wallOf(n) != NO_CELL) { continue; }
+      if (kindOf(n) == GAS) {
+        let G = U.convection * A;
+        let qn = exchange(Ts0, cf[ix(fWx, n)], Cs * (G / Ss), gasCap(n) * (G / cf[ix(fMag, n)]), G, U.dt);
+        dS -= qn / Cs;
+      } else {
+        let Cn = solidCap(n);
+        if (Cn > 0.0) {
+          let G = pairG(c, n);
+          let qn = exchange(Ts0, cf[ix(fWy, n)], Cs * (G / Ss), Cn * (G / cf[ix(fWz, n)]), G, U.dt);
+          dS -= qn / Cs;
+        }
+      }
+    }
+  } else if (k == GAS) {
+    let Cg = gasCap(c);
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (!holdsHeat(n)) { continue; }
+      let G = U.convection * A;
+      let qn = exchange(T0, cf[ix(fWy, n)], Cg * (G / Sg), solidCap(n) * (G / cf[ix(fWz, n)]), G, U.dt);
+      dG -= qn / Cg;
+    }
+  } else {
+    let Cs = solidCap(c);
+    for (var d = 0u; d < 6u; d++) {
+      let r = p + dirv(d);
+      if (!inside(r)) { continue; }
+      let n = atI(r);
+      if (!holdsHeat(n)) { continue; }
+      let G = pairG(c, n);
+      let qn = exchange(Ts0, cf[ix(fWy, n)], Cs * (G / Ss), solidCap(n) * (G / cf[ix(fWz, n)]), G, U.dt);
+      dS -= qn / Cs;
+    }
+  }
+  if (Ss > 0.0) { cf[ix(fTs, c)] = Ts0 + dS; }
+  if (Sg > 0.0) { cf[ix(fT, c)] = T0 + dG; }`)}
 ${conductPass(0, 0)}
 ${conductPass(0, 1)}
 ${conductPass(1, 0)}
@@ -2574,6 +2771,41 @@ fn porousOf(q: vec3<i32>) -> f32 {
 }
 
 /**
+ * Item 19 (the CPU's project with porousRate, plan 16.31): 1 for a porous
+ * cell (with porousVelocity below 1), 0 elsewhere and outside the domain; a
+ * face's n is its two cells' sum. Its factors e and phi for this step; a
+ * face beside none has e = phi = 1.
+ */
+fn porousN(q: vec3<i32>) -> u32 {
+  if (U.porousVel < 1.0 && porousAt(q)) { return 1u; }
+  return 0u;
+}
+fn porousE(n: u32) -> f32 {
+  if (n == 1u) { return U.porousE1; }
+  if (n == 2u) { return U.porousE2; }
+  return 1.0;
+}
+fn porousPhi(n: u32) -> f32 {
+  if (n == 1u) { return U.porousPhi1; }
+  if (n == 2u) { return U.porousPhi2; }
+  return 1.0;
+}
+/** A face's predicted velocity, e u0 + phi (u* - u0), from its starting u0 and the u* the projection receives; u* where n is 0. */
+fn porousTilde(n: u32, u0: f32, us: f32) -> f32 {
+  if (n == 0u) { return us; }
+  return porousE(n) * u0 + porousPhi(n) * (us - u0);
+}
+/**
+ * The predicted velocity of face t (an index into vel) between cells qm and
+ * q: 0 on a face of a solid (projectZero's), else porousTilde with u0 from the
+ * snapshot of the step's starting velocity the advection reads (snap from 0).
+ */
+fn porousFaceTilde(t: u32, qm: vec3<i32>, q: vec3<i32>) -> f32 {
+  if (solidAt(qm) || solidAt(q)) { return 0.0; }
+  return porousTilde(porousN(qm) + porousN(q), snap[t], vel[t]);
+}
+
+/**
  * Open neighbours (bit d for DIRS[d]) and pressure links per open cell; the
  * ground is closed. Bit 6: the cell or an open neighbour is porous, so its
  * links are weighted (where none is, every weight is 1 and the weighted
@@ -2619,7 +2851,15 @@ ${perCell("divergence", `
   let p = coords(c);
   let i = p.x; let j = p.y; let k = p.z;
   var div = 0.0;
-  if ((ci[ix(iMask, c)] & 64u) != 0u) {
+  if ((ci[ix(iMask, c)] & 64u) != 0u && U.porousRate != 0u) {
+    // Item 19: the divergence of the faces' predicted velocity (the CPU's project with porousRate); the ground carries nothing.
+    let q = vec3<i32>(p);
+    var down = 0.0;
+    if (j > 0u) { down = porousFaceTilde(vAt(i, j, k), q - vec3<i32>(0, 1, 0), q); }
+    div = (porousFaceTilde(uAt(i + 1u, j, k), q, q + vec3<i32>(1, 0, 0)) - porousFaceTilde(uAt(i, j, k), q - vec3<i32>(1, 0, 0), q) +
+      porousFaceTilde(vAt(i, j + 1u, k), q, q + vec3<i32>(0, 1, 0)) - down +
+      porousFaceTilde(wAt(i, j, k + 1u), q, q + vec3<i32>(0, 0, 1)) - porousFaceTilde(wAt(i, j, k), q - vec3<i32>(0, 0, 1), q)) / U.h;
+  } else if ((ci[ix(iMask, c)] & 64u) != 0u) {
     // Porous links: the divergence of the weighted flow (the CPU's project).
     let q = vec3<i32>(p);
     let me = porousOf(q);
@@ -2661,9 +2901,13 @@ fn gsCell(t: u32, colour: u32) -> f32 {
     for (var d = 0u; d < 6u; d++) {
       let r = q + dirv(d);
       if (r.y < 0) { continue; }
-      if (!inside(r)) { links += me; continue; }
+      if (!inside(r)) {
+        if (U.porousRate != 0u) { links += porousPhi(porousN(q)); } else { links += me; }
+        continue;
+      }
       if ((mask & (1u << d)) == 0u) { continue; }
-      let w = me * porousOf(r);
+      var w = me * porousOf(r);
+      if (U.porousRate != 0u) { w = porousPhi(porousN(q) + porousN(r)); }
       sum += w * cf[ix(fP, u32(i32(c) + noff(d)))];
       links += w;
     }
@@ -2724,6 +2968,12 @@ ${perThread("projectUpdate", "U.nu + U.nv + U.nw", `
     e = vec3<i32>(0, 0, 1);
   }
   if (solidAt(q - e) || solidAt(q)) { return; }
+  let n = porousN(q - e) + porousN(q);
+  if (U.porousRate != 0u && n > 0u) {
+    // Item 19 (the CPU's project with porousRate): the predicted velocity less phi times the pressure's correction.
+    vel[t] = porousTilde(n, snap[t], vel[t]) - porousPhi(n) * (k2 * (pressureAt(q) - pressureAt(q - e)));
+    return;
+  }
   vel[t] = porousOf(q - e) * porousOf(q) * (vel[t] - k2 * (pressureAt(q) - pressureAt(q - e)));`)}
 
 // ------------------------------------------------------------------ readings
