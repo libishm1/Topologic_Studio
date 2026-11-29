@@ -30,13 +30,18 @@
  *           item 2). Every burner case also reports its soot's budget: the
  *           soot in the gas, on the surfaces and gone out of the domain, over
  *           the soot released.
+ *   timber: the layered case with its ceiling board replaced by 18 mm of item
+ *           13's reference timber (TIMBER_SOUTHERN_PINE, in MATERIAL.WOOD's
+ *           slot) and timberLinings on (calibration plan 16.11, check (i),
+ *           reported, not judged): its closure, the same with the timber's
+ *           endotherm counted, and whether any timber face reached onset.
  *
- *   node tools/calibration/heat-closure.mjs [--cases mix,burner,porous,lumped,layered,soot] [--cells 0.20,0.27,0.34]
+ *   node tools/calibration/heat-closure.mjs [--cases mix,burner,porous,lumped,layered,soot,timber] [--cells 0.20,0.27,0.34]
  *        [--horizon 60] [--solver conservative=0,expansion=0] [--json out.json]
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULTS, NS, SOLID, SPECIES, createSolver, gasDensity, mixtureCp, step, substepsFor } from "../../topologicpy-web-frontend/src/core/flamescapes.js";
+import { DEFAULTS, NS, SOLID, SPECIES, TIMBER_SOUTHERN_PINE, createSolver, gasDensity, mixtureCp, step, substepsFor, timberLayer } from "../../topologicpy-web-frontend/src/core/flamescapes.js";
 import { fuelsFor } from "../../topologicpy-web-frontend/src/core/fireClasses.js";
 import * as V from "../../topologicpy-web-frontend/src/core/voxelize.js";
 
@@ -140,6 +145,12 @@ const board = (h) => {
   return { name: "gypsum", rho: (layer.rho * layer.thickness) / h, c: layer.c, k: layer.k, eps: 0.9, layers: [layer] };
 };
 
+/** 18 mm of item 13's reference timber, lumped as the board is, with its layer (plan 16.11, check (i)). */
+const timberBoard = (h) => {
+  const layer = timberLayer(0.018);
+  return { name: "timber", rho: (layer.rho * layer.thickness) / h, c: layer.c, k: layer.k, eps: TIMBER_SOUTHERN_PINE.eps, layers: [layer] };
+};
+
 /**
  * The burner room; with `porous`, its burner's cells porous (contents of no
  * mass); with `walls` ("lumped" or "layered"), its walls gypsum boards that
@@ -149,6 +160,8 @@ const board = (h) => {
 function burner(h, porous = false, walls = null) {
   const W = 5, D = 4, H = 2.7, t = 0.2, door = [1.5, 2.4], doorH = 2.0, Q = 150e3, RAMP = 30;
   const boxes = [box(-t, -t, -t, W + t, 0, D + t), box(-t, H, -t, W + t, H + t, D + t), box(-t, 0, -t, W + t, H, 0), box(-t, 0, D, W + t, H, D + t), box(-t, 0, 0, 0, H, D), box(W, 0, 0, W + t, H, door[0]), box(W, 0, door[1], W + t, H, D), box(W, doorH, door[0], W + t, H, door[1])];
+  // The timber case: the ceiling in MATERIAL.WOOD's slot (plan 16.12, decision 9).
+  if (walls === "timber") boxes[1].material = V.MATERIAL.WOOD;
   const lo = [-t, -t, -t], hi = [W + t + 1.0, H + t + 0.2, D + t];
   const grid = gridOf(lo, hi, h);
   const fraction = V.volumeFractions(grid, boxes, { rays: V.raysFor(grid) });
@@ -170,7 +183,9 @@ function burner(h, porous = false, walls = null) {
     burner: { cells: cellsOf, hrr: [[0, 0], [RAMP, Q], [1e6, Q]], radiantFraction: 0, fuel: fuelsFor("A").ignitionFuel },
     fuels: { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL },
   };
-  const exchange = walls ? { emitAbove: 1e9, inert: [board(h), board(h), board(h)], wallLayers: walls === "lumped" ? 0 : 1, sootDeposition: walls === "soot" ? 1 : 0 } : ADIABATIC;
+  const exchange = walls === "timber"
+    ? { emitAbove: 1e9, inert: [board(h), board(h), board(h), timberBoard(h)], wallLayers: 1, sootDeposition: 0, timberLinings: 1 }
+    : walls ? { emitAbove: 1e9, inert: [board(h), board(h), board(h)], wallLayers: walls === "lumped" ? 0 : 1, sootDeposition: walls === "soot" ? 1 : 0 } : ADIABATIC;
   const sim = createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ...exchange, ...SOLVER });
   const wallHeat = () => {
     let e = 0;
@@ -211,15 +226,34 @@ function burner(h, porous = false, walls = null) {
     }
   });
   const porousCells = porous ? cellsOf.filter((c) => sim.kind[c] !== SOLID).length : 0;
+  // The timber case: its faces, onsets and tallies, and the closure with the endotherm counted.
+  let timber = null;
+  if (walls === "timber") {
+    const TB = sim.wall?.timber;
+    const st = sim.stats;
+    const onsets = TB ? Array.from(TB.charAt).filter((x) => x < Infinity) : [];
+    const now = inventory(sim);
+    const put = st.released + st.pilotHeat;
+    timber = {
+      faces: TB ? TB.faces : 0,
+      refused: sim.wall?.timberRefused ?? [],
+      onset: onsets.length,
+      firstOnset: onsets.length ? +Math.min(...onsets).toFixed(2) : null,
+      pyrolysedKg: +(st.timberPyrolysed ?? 0).toFixed(6),
+      endothermMJ: +((st.timberEndotherm ?? 0) / 1e6).toFixed(6),
+      releasedMJ: +((st.timberReleased ?? 0) / 1e6).toFixed(6),
+      closureWithEndotherm: +((now.heat - start.heat + wallHeat() + st.shellHeat + (st.timberEndotherm ?? 0)) / put).toFixed(3),
+    };
+  }
   // The hottest gas over the run, read each second.
-  return { case: walls || (porous ? "porous" : "burner"), cell: h, ...(porous ? { porousCells } : {}), ...(walls ? { wallCells: sim.wall?.cells.length ?? 0 } : {}), peakT: Math.round(peakT), rows };
+  return { case: walls || (porous ? "porous" : "burner"), cell: h, ...(porous ? { porousCells } : {}), ...(walls ? { wallCells: sim.wall?.cells.length ?? 0 } : {}), ...(timber ? { timber } : {}), peakT: Math.round(peakT), rows };
 }
 
 const results = [];
 for (const h of cells) {
   for (const name of cases) {
     const t0 = performance.now();
-    const r = name === "mix" ? mix(h) : burner(h, name === "porous", ["lumped", "layered", "soot"].includes(name) ? name : null);
+    const r = name === "mix" ? mix(h) : burner(h, name === "porous", ["lumped", "layered", "soot", "timber"].includes(name) ? name : null);
     r.wallSeconds = +((performance.now() - t0) / 1000).toFixed(1);
     results.push(r);
     console.log(JSON.stringify(r));
@@ -248,6 +282,12 @@ for (const h of cells) {
     const ok = last.closure >= 0.9 && last.closure <= 1.0;
     results.push({ case: `${name} verdict`, cell: h, closure: last.closure, walls: last.walls, pass: ok });
     console.log(`${name} walls, cell ${h} m: closure ${last.closure} (0.9 to 1.0; the walls hold ${last.walls} of the heat, ${r.wallCells} one-dimensional walls): ${ok ? "passes" : "fails"}; soot closure ${last.soot.closure} (deposited ${last.soot.deposited}, gone ${last.soot.left})`);
+  }
+  // The timber case is reported, not judged (plan 16.11, check (i)).
+  const r = results.find((x) => x.case === "timber" && x.cell === h);
+  if (r) {
+    const last = r.rows[Math.max(...Object.keys(r.rows).map(Number))];
+    console.log(`timber ceiling, cell ${h} m (reported): closure ${last.closure}, ${r.timber.closureWithEndotherm} with the endotherm counted; ${r.timber.faces} timber faces, ${r.timber.onset} past onset${r.timber.firstOnset != null ? ` (the first at ${r.timber.firstOnset} s)` : ""}; pyrolysed ${r.timber.pyrolysedKg} kg, endotherm ${r.timber.endothermMJ} MJ, its vapour's heat ${r.timber.releasedMJ} MJ`);
   }
 }
 if (jsonOut) {

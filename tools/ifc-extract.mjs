@@ -101,7 +101,102 @@ function aggregatedParts(api, model, ids) {
   return parts;
 }
 
-export async function extract(ifcPath, { withDoorFlags = false } = {}) {
+/** IFC classes that are furniture by type (identify.js CLASS_LABELS). */
+const FURNITURE_CLASSES = ["IFCFURNITURE", "IFCFURNISHINGELEMENT", "IFCSYSTEMFURNITUREELEMENT"];
+
+/**
+ * An element's material for the materials study (tools/studies): what its
+ * IfcRelAssociatesMaterial names, or its type's when it has none of its own.
+ * Returns Map(element id -> {kind, name, layers: [{name, thickness (m)}] | null,
+ * materials: [names], from: "element" | "type"}). A layer set (or its usage)
+ * lists its layers in the file's order; a constituent set, a profile set and
+ * a list give their materials' names, and no thicknesses. Lengths are in the
+ * file's units, scaled to metres by `scale`.
+ */
+function materialsOf(api, model, scale = 1) {
+  const typeName = (id) => String(api.GetNameFromTypeCode(api.GetLineType(model, id)) || "").toUpperCase();
+  const nameOf = (id) => {
+    if (!id) return null;
+    const line = api.GetLine(model, id);
+    return value(line?.Name) ?? null;
+  };
+  const describe = (id, depth = 0) => {
+    if (!id || depth > 3) return null;
+    const type = typeName(id);
+    const line = api.GetLine(model, id);
+    if (type === "IFCMATERIAL") return { kind: "material", name: value(line.Name) ?? null, layers: null, materials: [value(line.Name) ?? null] };
+    if (type === "IFCMATERIALLAYERSETUSAGE") return describe(value(line.ForLayerSet), depth + 1);
+    if (type === "IFCMATERIALLAYERSET") {
+      const layers = (line.MaterialLayers || []).map((ref) => {
+        const layer = api.GetLine(model, value(ref));
+        return { name: nameOf(value(layer.Material)) ?? value(layer.Name) ?? null, thickness: Number(value(layer.LayerThickness)) * scale };
+      });
+      return { kind: "layerSet", name: value(line.LayerSetName) ?? null, layers, materials: layers.map((l) => l.name) };
+    }
+    if (type === "IFCMATERIALLIST") {
+      const materials = (line.Materials || []).map((ref) => nameOf(value(ref)));
+      return { kind: "list", name: materials.filter(Boolean).join(", ") || null, layers: null, materials };
+    }
+    if (type === "IFCMATERIALCONSTITUENTSET") {
+      const materials = (line.MaterialConstituents || []).map((ref) => nameOf(value(api.GetLine(model, value(ref))?.Material)));
+      return { kind: "constituents", name: value(line.Name) ?? null, layers: null, materials };
+    }
+    if (type === "IFCMATERIALPROFILESETUSAGE") return describe(value(line.ForProfileSet), depth + 1);
+    if (type === "IFCMATERIALPROFILESET") {
+      const materials = (line.MaterialProfiles || []).map((ref) => nameOf(value(api.GetLine(model, value(ref))?.Material)));
+      return { kind: "profiles", name: value(line.Name) ?? null, layers: null, materials };
+    }
+    return null;
+  };
+  const own = new Map();
+  for (const r of idsOf(api, model, ["IFCRELASSOCIATESMATERIAL"])) {
+    const rel = api.GetLine(model, r);
+    let material = null;
+    try {
+      material = describe(value(rel.RelatingMaterial));
+    } catch {
+      // An unreadable material leaves its elements without one.
+    }
+    if (!material) continue;
+    for (const obj of rel.RelatedObjects || []) own.set(value(obj), material);
+  }
+  const out = new Map();
+  for (const [id, m] of own) out.set(id, { ...m, from: "element" });
+  // An element without its own material takes its type's.
+  for (const r of idsOf(api, model, ["IFCRELDEFINESBYTYPE"])) {
+    const rel = api.GetLine(model, r);
+    const m = own.get(value(rel.RelatingType));
+    if (!m) continue;
+    for (const obj of rel.RelatedObjects || []) if (!out.has(value(obj))) out.set(value(obj), { ...m, from: "type" });
+  }
+  return out;
+}
+
+/** The file's length unit in metres (IfcSIUnit LENGTHUNIT with its prefix; 1 when none is stated). */
+function lengthScale(api, model) {
+  const prefixes = { MILLI: 1e-3, CENTI: 1e-2, DECI: 1e-1, KILO: 1e3 };
+  for (const id of idsOf(api, model, ["IFCSIUNIT"])) {
+    const line = api.GetLine(model, id);
+    if (value(line.UnitType) !== "LENGTHUNIT") continue;
+    return prefixes[value(line.Prefix)] ?? 1;
+  }
+  return 1;
+}
+
+/**
+ * extract(ifcPath, options). Options:
+ *   withDoorFlags  exit flags per door and the site's semantics (spaces, doors);
+ *   withMaterials  (tools/studies, 2026-11-15) out.materials, Map(element id ->
+ *                  material, materialsOf), and each element's class and names
+ *                  in out.elements, Map(id -> {type, name, objectType, predefined});
+ *   withFurniture  (tools/studies, 2026-11-15) out.furniture: the meshes of
+ *                  IfcFurniture, IfcFurnishingElement, IfcSystemFurnitureElement
+ *                  and of the proxies `isFurniture` (a record {type, name,
+ *                  objectType, predefined} -> boolean) accepts, each with its
+ *                  itemId, type, name, objectType and predefined.
+ * Without the last two the output is as before, field for field.
+ */
+export async function extract(ifcPath, { withDoorFlags = false, withMaterials = false, withFurniture = false, isFurniture = null } = {}) {
   const api = new WebIFC.IfcAPI();
   api.SetWasmPath(path.join(HERE, "../topologicpy-web-frontend/node_modules/web-ifc/"), true);
   await api.Init();
@@ -208,6 +303,32 @@ export async function extract(ifcPath, { withDoorFlags = false } = {}) {
     out.doorFlags = await doorFlags(api, model);
     // Exit doors as the site reads them, space boundaries included.
     out.semantics = ifcSemantics(api, model, WebIFC);
+  }
+  // The materials study's extras (tools/studies): only when asked.
+  if (withMaterials || withFurniture) {
+    const recordOf = (id) => {
+      const line = api.GetLine(model, id);
+      return { type: api.GetNameFromTypeCode(api.GetLineType(model, id)), name: value(line?.Name) ?? "", objectType: value(line?.ObjectType) ?? "", predefined: value(line?.PredefinedType) ?? "" };
+    };
+    if (withMaterials) {
+      out.materials = materialsOf(api, model, lengthScale(api, model));
+      out.elements = new Map();
+      for (const list of Object.values(out)) {
+        if (!Array.isArray(list)) continue;
+        for (const m of list) if (m?.itemId != null && !out.elements.has(m.itemId)) out.elements.set(m.itemId, recordOf(m.itemId));
+      }
+    }
+    if (withFurniture) {
+      const typed = idsOf(api, model, FURNITURE_CLASSES);
+      const proxies = isFurniture ? idsOf(api, model, ["IFCBUILDINGELEMENTPROXY"]).filter((id) => isFurniture(recordOf(id))) : [];
+      const ids = [...new Set([...typed, ...proxies])];
+      out.furniture = [];
+      if (ids.length) {
+        api.StreamMeshes(model, ids, (mesh) => meshesOf(mesh, out.furniture));
+        for (const m of out.furniture) Object.assign(m, recordOf(m.itemId));
+        if (out.elements) for (const id of ids) if (!out.elements.has(id)) out.elements.set(id, recordOf(id));
+      }
+    }
   }
   api.CloseModel(model);
   return out;
