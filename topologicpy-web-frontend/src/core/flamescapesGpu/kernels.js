@@ -209,6 +209,8 @@ export const PARAMS = [
   // porousExchange, plan 16.26 item 17): conductShares and conductTogether
   // run in place of conductPorous, and the nine face passes skip them.
   ["porousExchange", "u32"],
+  // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18): on.
+  ["burnoutHeat", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -1087,6 +1089,18 @@ fn ducts() {
 
 // ------------------------------------------------------------------ particles (Alg. 1 lines 8 to 14)
 
+/**
+ * Item 18 (plan 16.33, point 6): the solid temperature a particle spawned from c takes. With burnoutHeat, T_s
+ * only where the cell is not gas and its solid holds heat, else the ambient temperature every gas cell holds;
+ * without it, T_s (flamescapes.js spawnSolidT).
+ */
+fn spawnSolidT(c: u32) -> f32 {
+  let Ts = cf[ix(fTs, c)];
+  if (U.burnoutHeat == 0u) { return Ts; }
+  if (kindOf(c) != GAS && solidCap(c) > 0.0) { return Ts; }
+  return U.ambient;
+}
+
 ${perCell("countBurning", `
   if (ci[ix(iBurning, c)] != 0u) { atomicAdd(&ctr[6], 1u); }`)}
 
@@ -1103,7 +1117,7 @@ ${perCell("spawnFlame", `
     if (rnd(&rs) >= f32(room) / f32(6u * burningCells)) { return; }
   }
   let p = vec3<f32>(coords(c)) + 0.5;
-  let temp = max(cf[ix(fT, c)], cf[ix(fTs, c)]);
+  let temp = max(cf[ix(fT, c)], spawnSolidT(c));
   let base = atomicAdd(&ctr[0], 6u);
   for (var d = 0u; d < 6u; d++) {
     let q = base + d;
@@ -1133,7 +1147,7 @@ ${perCell("spawnEmbers", `
   var count = u32(min(floor(expected), 64.0));
   if (rnd(&rs) < expected - floor(expected)) { count += 1u; }
   let g = vec3<f32>(coords(c));
-  let Ts = cf[ix(fTs, c)];
+  let Ts = spawnSolidT(c);
   for (var e = 0u; e < count; e++) {
     let x = vec3<f32>(g.x + rnd(&rs), g.y + 1.0 + rnd(&rs) * 0.5, g.z + rnd(&rs));
     let v = velocityVel(x);
@@ -2177,6 +2191,9 @@ fn chemCell(c: u32) -> vec2<f32> {
     var fuel = cf[ix(fFuel, c)];
     var moist = cf[ix(fMoist, c)];
     var Ts = cf[ix(fTs, c)];
+    // Item 18 (plan 16.33): whether this call burns the cell out, and the heat its reactions then give its gas.
+    var burnout = false;
+    var Qb = 0.0;
     let C = capOf(inertC, fuel, area, moist, st.cp);
     let gasMass = cf[ix(fRho, c)] * U.V;
     let o2 = Y[c * NS + 1u] * gasMass;
@@ -2214,7 +2231,11 @@ fn chemCell(c: u32) -> vec2<f32> {
           cf[ix(fLoss, c)] = dv;
           if (fuel <= 1e-7) {
             fuel = 0.0;
-            if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+            if (inertC == 0.0) {
+              ci[ix(iKind, c)] = GAS;
+              // Item 18 (point 5): a cell that turns gas holds the T_s every gas cell holds.
+              if (U.burnoutHeat != 0u) { Ts = U.ambient; }
+            }
           }
         }
       }
@@ -2237,6 +2258,13 @@ fn chemCell(c: u32) -> vec2<f32> {
     if (waterBit(st, 2u)) { f = evans(c, dOx + dPy); }
     dOx *= f;
     dPy *= f;
+    // Item 18 (points 2 and 3): the test of the burn-out below, made before the writes, with the fuel as it is stored.
+    if (U.burnoutHeat != 0u && inertC == 0.0 && !(st.ash > 0.0 && dOx > 0.0)) {
+      var left = fuel;
+      if (dOx > 0.0) { left = left - dOx; }
+      if (dPy > 0.0) { left = left - dPy; }
+      burnout = left <= 1e-7;
+    }
     if (dOx > 0.0) {
       fuel -= dOx;
       // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
@@ -2245,7 +2273,7 @@ fn chemCell(c: u32) -> vec2<f32> {
         cf[ix(fInertC, c)] = inertC;
       }
       let heat = dOx * st.heat;
-      Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      if (burnout) { Qb += heat; } else { Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addProducts(c, st, dOx, false);
       released += heat;
       burnt += dOx;
@@ -2254,7 +2282,7 @@ fn chemCell(c: u32) -> vec2<f32> {
     }
     if (dPy > 0.0) {
       fuel -= dPy;
-      Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6);
+      if (burnout) { Qb -= dPy * U.pyHeat; } else { Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addGas(c, 0u, dPy * U.pyFuel);
       addGas(c, 4u, dPy * (1.0 - U.pyFuel));
       ci[ix(iVapour, c)] = fk;
@@ -2271,12 +2299,18 @@ fn chemCell(c: u32) -> vec2<f32> {
     }
     if (fuel <= 1e-7) {
       fuel = 0.0;
-      if (inertC == 0.0) { ci[ix(iKind, c)] = GAS; }
+      if (inertC == 0.0) {
+        ci[ix(iKind, c)] = GAS;
+        // Item 18 (point 5): the cell holds the T_s every gas cell holds.
+        if (U.burnoutHeat != 0u) { Ts = U.ambient; }
+      }
     }
     }
     cf[ix(fFuel, c)] = fuel;
     cf[ix(fMoist, c)] = moist;
     cf[ix(fTs, c)] = Ts;
+    // Item 18 (point 4): the gas takes Q_b once, after the block's last change to it, as gas combustion puts its heat in.
+    if (burnout && Qb != 0.0) { cf[ix(fT, c)] += Qb / (cf[ix(fRho, c)] * U.V * mixtureCp(c)); }
   }
   if (kc != SOLID) {
     let yF = Y[c * NS];

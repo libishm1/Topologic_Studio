@@ -91,6 +91,11 @@
  *     term in its divergence. Before, the gas law's reset of the density
  *     deleted the moles a source added in an open region, with their heat,
  *     and filled what a sink took from nowhere.
+ *   - With burnoutHeat (plan 16.33 item 18; off by default), the reactions of
+ *     a call that burns a porous cell out give their heat to the cell's own
+ *     gas, not to a solid that vanishes in the same call (chemistry); a cell
+ *     that turns gas keeps no solid temperature; and the flame front reads a
+ *     solid's temperature only from a solid that holds heat (particleStep).
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
@@ -323,6 +328,18 @@ export const DEFAULTS = Object.freeze({
   // body it meets and the GPU meets them in another order (plan 16.18, 16.26).
   // Off until its checks pass and the user agrees (plan 16.27, decision 2).
   porousExchange: 0,
+  // Burn-out's last heat (calibration plan 16.33, item 18; chemistry,
+  // particleStep). With 1: a call whose reactions leave a porous cell with no
+  // inert mass at most 1e-7 kg of fuel (the cell then turns gas) writes their
+  // heat, dOx dH_c - dPy L_p, into the cell's own gas, not into T_s divided
+  // by a capacity floored at 1e-6 J/K; a cell that turns gas takes T_s =
+  // ambient, as every gas cell holds; and a flame-front particle or an ember
+  // takes a cell's T_s only where the cell is not gas and its solid holds
+  // heat, the ambient temperature elsewhere. 0, as before: the last heat set
+  // T_s to 1e8 to 5e9 K in a cell that then turned gas, and burnt-out cells
+  // and contents of no mass spawned flame particles at it. Off until its
+  // checks pass and the user agrees (plan 16.34, decision 3).
+  burnoutHeat: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -587,7 +604,8 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With sourceExpansion and expansion (plan 16.19 point 7): the moles the sources' changes added (mol), and the volume
     // their moles asked the flow to carry out of open regions (m^3); and (plan 16.24 point 14) the volume of those moles
     // that the logarithm leaves to the density reset, sourceShortfall (m^3).
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}) },
+    // With burnoutHeat (chemistry, plan 16.33): the heat the calls that burnt cells out gave their gas (J), and the cells that turned gas.
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}) },
   };
 }
 
@@ -715,6 +733,18 @@ const DIRS = [
   [0, 0, -1],
 ];
 
+/**
+ * The solid temperature a particle spawned from cell c takes. With burnoutHeat
+ * (plan 16.33, point 6), T_s only where the cell is not gas and its solid holds
+ * heat, else the ambient temperature every gas cell holds (float32, as
+ * createSolver fills T_s): a solid of no capacity has no temperature to give.
+ * Without it, T_s, as before.
+ */
+function spawnSolidT(sim, c) {
+  if (!(sim.P.burnoutHeat > 0)) return sim.Ts[c];
+  return sim.kind[c] !== GAS && solidCapacity(sim, c) > 0 ? sim.Ts[c] : Math.fround(sim.P.ambient);
+}
+
 /** Algorithm 1 lines 8 to 14: spawn and move embers and flame-front particles. */
 export function particleStep(sim, dt) {
   const { P, grid: g, parts: pr } = sim;
@@ -737,7 +767,7 @@ export function particleStep(sim, dt) {
     if (!sim.burning[c]) continue;
     if (share < 1 && hashUnit(c, sim.steps, 5, P.seed) >= share) continue;
     const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
-    const temp = Math.max(sim.T[c], sim.Ts[c]);
+    const temp = Math.max(sim.T[c], spawnSolidT(sim, c));
     for (let d = 0; d < 6; d += 1) {
       const [a, b, e] = DIRS[d];
       spawn(sim, 0, i + 0.5, j + 0.5, k + 0.5, a * P.flameSpeed, b * P.flameSpeed, e * P.flameSpeed, temp, d, P.flameLifetime);
@@ -758,7 +788,7 @@ export function particleStep(sim, dt) {
         const x = i + sim.random(), y = j + 1 + sim.random() * 0.5, z = k + sim.random();
         velocityAt(sim, x, y, z, vel);
         const m = P.emberMass[0] + (P.emberMass[1] - P.emberMass[0]) * sim.random();
-        if (spawn(sim, 1, x, y, z, vel[0], vel[1], vel[2], Math.max(sim.Ts[c], 900), m, P.emberLifetime)) sim.stats.embersSpawned += 1;
+        if (spawn(sim, 1, x, y, z, vel[0], vel[1], vel[2], Math.max(spawnSolidT(sim, c), 900), m, P.emberLifetime)) sim.stats.embersSpawned += 1;
       }
     }
   }
@@ -1814,6 +1844,11 @@ function chemistry(sim, dt) {
               if (kc === POROUS && sim.inertC[c] === 0) {
                 sim.kind[c] = GAS;
                 sim.kindVersion += 1;
+                // Item 18 (plan 16.33, point 5): a cell that turns gas holds the T_s every gas cell holds.
+                if (P.burnoutHeat > 0) {
+                  sim.Ts[c] = P.ambient;
+                  sim.stats.burnouts += 1;
+                }
               }
             }
           }
@@ -1845,12 +1880,25 @@ function chemistry(sim, dt) {
         dOx *= f;
         dPy *= f;
       }
+      // Item 18 (plan 16.33, points 2 and 3): a call whose two reactions leave a porous cell with no inert mass
+      // at most 1e-7 kg of fuel (the test of the burn-out below, made before the writes, with the fuel rounded
+      // as it is stored) turns the cell gas; its reactions then write their heat, Q_b, into the cell's own
+      // gas below, not into a solid that vanishes in the same call.
+      let burnout = false;
+      let Qb = 0;
+      if (P.burnoutHeat > 0 && kc === POROUS && sim.inertC[c] === 0 && !(st.ash > 0 && dOx > 0)) {
+        let left = sim.fuelMass[c];
+        if (dOx > 0) left = Math.fround(left - dOx);
+        if (dPy > 0) left = Math.fround(left - dPy);
+        burnout = left <= 1e-7;
+      }
       if (dOx > 0) {
         sim.fuelMass[c] -= dOx;
         // A metal's oxide stays as ash (MgO, about 900 J/(kg K)).
         if (st.ash > 0) sim.inertC[c] += st.ash * dOx * 900;
         const heat = dOx * st.heat;
-        sim.Ts[c] += heat / Math.max(solidCapacity(sim, c), 1e-6);
+        if (burnout) Qb += heat;
+        else sim.Ts[c] += heat / Math.max(solidCapacity(sim, c), 1e-6);
         addProducts(sim, gcell, st, dOx);
         released += heat;
         burnt += dOx;
@@ -1858,7 +1906,8 @@ function chemistry(sim, dt) {
       }
       if (dPy > 0) {
         sim.fuelMass[c] -= dPy;
-        sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
+        if (burnout) Qb -= dPy * P.pyrolysisHeat;
+        else sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
         addGas(sim, gcell, SPECIES.FUEL, dPy * P.pyrolysisFuel);
         addGas(sim, gcell, SPECIES.SOOT, dPy * (1 - P.pyrolysisFuel));
         if (dPy > 0) sim.stats.sootReleased += dPy * (1 - P.pyrolysisFuel);
@@ -1882,7 +1931,18 @@ function chemistry(sim, dt) {
         if (kc === POROUS && sim.inertC[c] === 0) {
           sim.kind[c] = GAS; // burnt out
           sim.kindVersion += 1;
+          // Item 18 (point 5): the cell holds the T_s every gas cell holds.
+          if (P.burnoutHeat > 0) {
+            sim.Ts[c] = P.ambient;
+            sim.stats.burnouts += 1;
+          }
         }
+      }
+      // Item 18 (point 4): the gas takes Q_b once, after the block's last change to it, as gas combustion
+      // puts its heat into the gas.
+      if (burnout && Qb !== 0) {
+        sim.T[gcell] += Qb / (sim.rho[gcell] * sim.V * mixtureCp(sim.Y, gcell * NS));
+        sim.stats.burnoutHeat += Qb;
       }
       }
     }
@@ -4324,3 +4384,8 @@ export function step(sim, dt = sim.P.dt) {
   sim.steps += 1;
   return sim;
 }
+
+// For tools/burnout-heat-check.mjs (plan 16.33): a solid's heat capacity. The one chemistry stage it runs is chemistryStage,
+// exported above for item 16, and the stage list it reads (for the report of conduct's two orders beside (c)2, 16.38) is
+// STAGES, exported above for item 17. No run calls them.
+export { solidCapacity };

@@ -436,6 +436,8 @@ class GpuSim {
       // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16).
       sourceExpansion: this.sourceExpansionOn ? 1 : 0,
       porousExchange: P.porousExchange > 0 ? 1 : 0,
+      // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18).
+      burnoutHeat: P.burnoutHeat > 0 ? 1 : 0,
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -1085,6 +1087,24 @@ class GpuSim {
       radiatedOut: this.surfaceRaysOn ? sum(2 * N + 2 * W + 2 + this.nPart) : null,
       ...(apply ? { T: f.slice(at, at + N), Ts: f.slice(at + N, at + 2 * N), wallT: nodes ? f.slice(at + 2 * N, at + 2 * N + nodes) : null } : {}),
     };
+  }
+
+  /**
+   * The chemistry stage alone (kernels.js chemistry and its reduction) from the
+   * state as uploaded, then the fields read back (readFields), for
+   * tools/burnout-heat-check.mjs (plan 16.33 (a) and (c)1). No run calls it.
+   */
+  async chemistryPass({ dt = this.sim.P.dt } = {}) {
+    const slot = Math.min(this.slot, this.slots - 1);
+    this.setParams({ dt, stepNo: this.stepBase + this.stepCount, slot, time: this.time });
+    this.writeParams();
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    this.dispatch(pass, "chemistry");
+    this.dispatch(pass, "reduceFinish");
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return this.readFields();
   }
 
   /**
