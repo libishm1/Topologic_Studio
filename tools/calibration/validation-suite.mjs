@@ -172,6 +172,18 @@
  * example --solver projection=500,projectionTolerance=1e-5. A grid with
  * porous cells, whose projection weights its faces, is given no divergence
  * (null).
+ *
+ * --store-species (added 2026-11-24, plan 16.54, the scope the user set that
+ * evening) keeps in each run, under series.species, the model's gas
+ * temperature (K), soot density (kg/m3), and CO, CO2, O2 and water vapour
+ * (mass fractions, with the gas's moles per kg beside them for a wet or a
+ * dry volume fraction), each
+ * second, at each tree's head-height cells (the cells series.head keeps and
+ * the cell the app reads at 1.8 m over the tree's floor) and at each gas
+ * analyser's and smoke meter's own cells (a meter's path: the cells along
+ * it), with the analysers a data file lists under `species` for storing only
+ * (lib/species.mjs). It stores and judges nothing: no pair, statistic or
+ * verdict comes of it, and without it the suite's output is as before.
  */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
@@ -403,6 +415,8 @@ async function runCase(c) {
   // The door's faces (13.2 item 5): the x faces nearest its plane whose cells' centres lie in the opening.
   let doorFlow = null;
   let region = null;
+  // The connected open cells test of connect(), kept for --store-species (plan 16.54).
+  let connected = null;
   // --store-bead (plan 16.61, item 3): the temperature devices' cells, each with its nearest wall surface.
   // A wall surface is a solid cell's face onto a connected open cell; its distance from a device is from the
   // device's cell centre to the face's centre; the nearest faces (those within 1 mm of the least distance)
@@ -481,6 +495,7 @@ async function runCase(c) {
       inHome = (cc) => seen[cc] === 1;
     }
     const ok = (cc) => sim.kind[cc] !== F.SOLID && inHome(cc);
+    connected = ok;
     trees = trees.map((tr) => {
       const kept = tr.all.filter((q) => ok(q.c));
       const floor = kept.length ? kept[0].z - h / 2 : 0;
@@ -551,6 +566,9 @@ async function runCase(c) {
     return y / 0.032 / (y / 0.032 + (1 - y) / MN2);
   })();
 
+  // --store-species (plan 16.54): lib/species.mjs, loaded only then; `species` stays null without the switch.
+  const SPC = c.storeSpecies ? await import("./lib/species.mjs") : null;
+  let species = null;
   // Each second's readings, from the end of the first second (when the devices are connected).
   const seconds = [];
   let treeT = [], pointV = [], probeV = [];
@@ -621,7 +639,15 @@ async function runCase(c) {
       treeT = trees.map(() => []);
       pointV = points.map(() => []);
       probeV = probes.map(() => []);
+      // --store-species (plan 16.54): the sites and their recorder, once the devices are connected. The analysers
+      // a data file lists for storing only (T.species) take their cells here, as a point takes its own.
+      if (c.storeSpecies) {
+        const extra = (T.species || []).map((p) => ({ ...p, stored: "for storing only: the suite compares nothing here", cell: L.deviceCell(G, p.x, p.y, p.z, connected) }));
+        const placed = SPC.speciesSites(trees, [...points, ...extra], h);
+        species = { ...placed, rec: SPC.recorder(sim, placed.cells, { NS, SP, MOLAR, MN2 }) };
+      }
     }
+    if (species) species.rec.read();
     seconds.push(end);
     trees.forEach((tr, q) => treeT[q].push(Float32Array.from(tr.cells, (cc) => sim.T[cc])));
     if (bead) beadRead();
@@ -777,7 +803,7 @@ async function runCase(c) {
     walls: inert ? { slots: T.materials.slots.map((m) => m.surface), rhoModel: inert.map((m) => +m.rho.toFixed(2)), solidCells: wallCells, check: wallCheck } : "the solver's stone",
     health,
     ledger,
-    series: { from: 1, step: 1, head: headSeries, ...(probes.length ? { probes: probeSeries } : {}), ...(flowSeries ? { doorFlow: flowSeries } : {}), ...(bead ? { bead: beadSeries(bead) } : {}) },
+    series: { from: 1, step: 1, head: headSeries, ...(probes.length ? { probes: probeSeries } : {}), ...(flowSeries ? { doorFlow: flowSeries } : {}), ...(bead ? { bead: beadSeries(bead) } : {}), ...(species ? { species: SPC.speciesSeries(species.rec, species.cells, species.sites) } : {}) },
     head: { excluded: head.excluded, missing: head.missing },
     ...(probes.length ? { probes: { cells: probes.map((p) => ({ id: p.id, moved: p.cell ? p.cell.moved : null })), notes: probed.notes } } : {}),
     ...(doorFlow ? { doorFlow: { faces: doorFlow.faces.length, area: +doorFlow.area.toFixed(3), plane: +doorFlow.plane.toFixed(3), measuredArea: T.doorFlow.area ?? null } } : {}),
@@ -1133,6 +1159,8 @@ async function main() {
   const burnoutHeatOn = args.includes("--burnout-heat");
   // --pressure-stats (plan 16.61, item 1): the pressure step's sweeps and the divergence error it leaves, per run.
   const pressureStatsOn = args.includes("--pressure-stats");
+  // --store-species (plan 16.54): the head-height and analyser series of soot, CO, CO2, O2 and temperature.
+  const storeSpeciesOn = args.includes("--store-species");
   const F = await import(pathToFileURL(path.join(snapshot.core, "flamescapes.js")).href);
   if (burnerFlameRaysOn && typeof F.burnerFlameCell !== "function") {
     rmSync(snapshot.dir, { recursive: true, force: true });
@@ -1182,7 +1210,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}) });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}) });
       }
     }
   }
@@ -1232,7 +1260,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);
