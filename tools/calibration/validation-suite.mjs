@@ -159,6 +159,19 @@
  * beadStore below). It reads the state after each second and changes none:
  * every pair and every other entry is as without it, and without it the
  * output has no trace of it.
+ *
+ * --pressure-stats (added 2026-11-25, plan 16.61, item 1) records, per run,
+ * what the pressure step did (run.pressure; lib/pressure.mjs): its two
+ * settings as the solver holds them, the sweeps it used each step (mean,
+ * largest, and the steps that used all it is allowed), and the largest
+ * divergence error it left, max |div u - D| over the open cells in 1/s, D
+ * being the expansion the step asked of the flow (the solver's expandUsed),
+ * read from the solver's state after each step. It reads and changes
+ * nothing, and enters no statistic; without the flag nothing is computed and
+ * the output is as before. The settings themselves go through --solver, for
+ * example --solver projection=500,projectionTolerance=1e-5. A grid with
+ * porous cells, whose projection weights its faces, is given no divergence
+ * (null).
  */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
@@ -568,12 +581,18 @@ async function runCase(c) {
   const MJ = (x) => (Number.isFinite(x) ? +(x / 1e6).toFixed(4) : null);
   const MJs = (x) => (Number.isFinite(x) ? +(x / 1e6).toPrecision(6) : null);
   const dt = sim.P.dt;
+  // --pressure-stats (plan 16.61, item 1): the pressure step's sweeps and the divergence error it leaves, read
+  // after each step (the projection is the step's last stage, so the flow and expandUsed are as it left them).
+  const pstat = c.pressureStats ? (await import("./lib/pressure.mjs")).pressureRecorder(sim, grid, h, F) : null;
   const built = performance.now();
   for (let k = 0; k < horizon; k += 1) {
     const end = k + 1;
     const substeps = F.substepsFor(sim.P, h, speed, dt);
     mostSubsteps = Math.max(mostSubsteps, substeps);
-    while (sim.time < end - 1e-9) F.step(sim, Math.min(dt / substeps, end - sim.time));
+    while (sim.time < end - 1e-9) {
+      F.step(sim, Math.min(dt / substeps, end - sim.time));
+      if (pstat) pstat.read();
+    }
     const reading = F.healthReadings(sim, grid, sim.P, sim.V);
     speed = reading.maxSpeed;
     peakSpeed = Math.max(peakSpeed, speed);
@@ -762,6 +781,7 @@ async function runCase(c) {
     head: { excluded: head.excluded, missing: head.missing },
     ...(probes.length ? { probes: { cells: probes.map((p) => ({ id: p.id, moved: p.cell ? p.cell.moved : null })), notes: probed.notes } } : {}),
     ...(doorFlow ? { doorFlow: { faces: doorFlow.faces.length, area: +doorFlow.area.toFixed(3), plane: +doorFlow.plane.toFixed(3), measuredArea: T.doorFlow.area ?? null } } : {}),
+    ...(pstat ? { pressure: pstat.result() } : {}),
     wallSeconds: +((ran - built) / 1000).toFixed(1),
     buildSeconds: +((built - t0) / 1000).toFixed(1),
     pairs,
@@ -1111,6 +1131,8 @@ async function main() {
   const flameRadiantOnceOn = args.includes("--flame-radiant-once");
   // --burnout-heat (plan 16.33, item 18).
   const burnoutHeatOn = args.includes("--burnout-heat");
+  // --pressure-stats (plan 16.61, item 1): the pressure step's sweeps and the divergence error it leaves, per run.
+  const pressureStatsOn = args.includes("--pressure-stats");
   const F = await import(pathToFileURL(path.join(snapshot.core, "flamescapes.js")).href);
   if (burnerFlameRaysOn && typeof F.burnerFlameCell !== "function") {
     rmSync(snapshot.dir, { recursive: true, force: true });
@@ -1160,7 +1182,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}) });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}) });
       }
     }
   }
@@ -1196,7 +1218,7 @@ async function main() {
         done += 1;
         const r = runs[q];
         const brief = r.pairs.filter((p) => ["hglTemperature", "doorVelocity", "ceilingJet"].includes(p.quantity)).slice(0, 3).map((p) => `${p.quantity} ${p.device} ${p.model?.toFixed?.(1)}/${p.measured?.toFixed?.(1)}`).join("; ");
-        console.log(`  [${done}/${cases.length}] ${r.id}: ${r.cells} cells, ${r.wallSeconds} s${r.health.ok ? "" : `, STOPPED (${r.health.reason} at ${r.health.time ?? "?"} s)`}; ${brief}`);
+        console.log(`  [${done}/${cases.length}] ${r.id}: ${r.cells} cells, ${r.wallSeconds} s${r.health.ok ? "" : `, STOPPED (${r.health.reason} at ${r.health.time ?? "?"} s)`}; ${brief}${r.pressure ? `; sweeps mean ${r.pressure.sweepsMean}, max ${r.pressure.sweepsMax}, divergence left ${r.pressure.divergenceLeftMax} 1/s` : ""}`);
       }
     }),
   );
@@ -1210,7 +1232,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);
