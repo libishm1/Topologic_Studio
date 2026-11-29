@@ -211,6 +211,11 @@ export const PARAMS = [
   ["porousExchange", "u32"],
   // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18): on.
   ["burnoutHeat", "u32"],
+  // The porous multiplier as a drag rate (flamescapes.js porousRate,
+  // porousRateTable, plan 16.31 item 19): on, and this step's factors for a
+  // face beside one or two porous cells, e = exp(-x) and phi = (1 - exp(-x))/x,
+  // set by the host each step from float64.
+  ["porousRate", "u32"], ["porousE1", "f32"], ["porousE2", "f32"], ["porousPhi1", "f32"], ["porousPhi2", "f32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -379,10 +384,10 @@ export const KERNELS = {
   densityBoundaries: { uses: [0, 1, 2, 3], threads: cells },
   topology: { uses: [0, 3], threads: cells },
   projectZero: { uses: [0, 3, 4], threads: faces },
-  divergence: { uses: [0, 1, 3, 4, 10], threads: cells },
+  divergence: { uses: [0, 1, 3, 4, 5, 10], threads: cells },
   gsRed: { uses: [0, 1, 3, 6, 12], threads: half },
   gsBlack: { uses: [0, 1, 3, 6, 12], threads: half },
-  projectUpdate: { uses: [0, 1, 3, 4], threads: faces },
+  projectUpdate: { uses: [0, 1, 3, 4, 5], threads: faces },
   compact: { uses: [0, 7, 8, 9], threads: particles },
   compactFinish: { uses: [0, 9], threads: one, wg: 1 },
   gather: { uses: [0, 1, 2, 4, 11], threads: (d) => d.nNodes },
@@ -2766,6 +2771,41 @@ fn porousOf(q: vec3<i32>) -> f32 {
 }
 
 /**
+ * Item 19 (the CPU's project with porousRate, plan 16.31): 1 for a porous
+ * cell (with porousVelocity below 1), 0 elsewhere and outside the domain; a
+ * face's n is its two cells' sum. Its factors e and phi for this step; a
+ * face beside none has e = phi = 1.
+ */
+fn porousN(q: vec3<i32>) -> u32 {
+  if (U.porousVel < 1.0 && porousAt(q)) { return 1u; }
+  return 0u;
+}
+fn porousE(n: u32) -> f32 {
+  if (n == 1u) { return U.porousE1; }
+  if (n == 2u) { return U.porousE2; }
+  return 1.0;
+}
+fn porousPhi(n: u32) -> f32 {
+  if (n == 1u) { return U.porousPhi1; }
+  if (n == 2u) { return U.porousPhi2; }
+  return 1.0;
+}
+/** A face's predicted velocity, e u0 + phi (u* - u0), from its starting u0 and the u* the projection receives; u* where n is 0. */
+fn porousTilde(n: u32, u0: f32, us: f32) -> f32 {
+  if (n == 0u) { return us; }
+  return porousE(n) * u0 + porousPhi(n) * (us - u0);
+}
+/**
+ * The predicted velocity of face t (an index into vel) between cells qm and
+ * q: 0 on a face of a solid (projectZero's), else porousTilde with u0 from the
+ * snapshot of the step's starting velocity the advection reads (snap from 0).
+ */
+fn porousFaceTilde(t: u32, qm: vec3<i32>, q: vec3<i32>) -> f32 {
+  if (solidAt(qm) || solidAt(q)) { return 0.0; }
+  return porousTilde(porousN(qm) + porousN(q), snap[t], vel[t]);
+}
+
+/**
  * Open neighbours (bit d for DIRS[d]) and pressure links per open cell; the
  * ground is closed. Bit 6: the cell or an open neighbour is porous, so its
  * links are weighted (where none is, every weight is 1 and the weighted
@@ -2811,7 +2851,15 @@ ${perCell("divergence", `
   let p = coords(c);
   let i = p.x; let j = p.y; let k = p.z;
   var div = 0.0;
-  if ((ci[ix(iMask, c)] & 64u) != 0u) {
+  if ((ci[ix(iMask, c)] & 64u) != 0u && U.porousRate != 0u) {
+    // Item 19: the divergence of the faces' predicted velocity (the CPU's project with porousRate); the ground carries nothing.
+    let q = vec3<i32>(p);
+    var down = 0.0;
+    if (j > 0u) { down = porousFaceTilde(vAt(i, j, k), q - vec3<i32>(0, 1, 0), q); }
+    div = (porousFaceTilde(uAt(i + 1u, j, k), q, q + vec3<i32>(1, 0, 0)) - porousFaceTilde(uAt(i, j, k), q - vec3<i32>(1, 0, 0), q) +
+      porousFaceTilde(vAt(i, j + 1u, k), q, q + vec3<i32>(0, 1, 0)) - down +
+      porousFaceTilde(wAt(i, j, k + 1u), q, q + vec3<i32>(0, 0, 1)) - porousFaceTilde(wAt(i, j, k), q - vec3<i32>(0, 0, 1), q)) / U.h;
+  } else if ((ci[ix(iMask, c)] & 64u) != 0u) {
     // Porous links: the divergence of the weighted flow (the CPU's project).
     let q = vec3<i32>(p);
     let me = porousOf(q);
@@ -2853,9 +2901,13 @@ fn gsCell(t: u32, colour: u32) -> f32 {
     for (var d = 0u; d < 6u; d++) {
       let r = q + dirv(d);
       if (r.y < 0) { continue; }
-      if (!inside(r)) { links += me; continue; }
+      if (!inside(r)) {
+        if (U.porousRate != 0u) { links += porousPhi(porousN(q)); } else { links += me; }
+        continue;
+      }
       if ((mask & (1u << d)) == 0u) { continue; }
-      let w = me * porousOf(r);
+      var w = me * porousOf(r);
+      if (U.porousRate != 0u) { w = porousPhi(porousN(q) + porousN(r)); }
       sum += w * cf[ix(fP, u32(i32(c) + noff(d)))];
       links += w;
     }
@@ -2916,6 +2968,12 @@ ${perThread("projectUpdate", "U.nu + U.nv + U.nw", `
     e = vec3<i32>(0, 0, 1);
   }
   if (solidAt(q - e) || solidAt(q)) { return; }
+  let n = porousN(q - e) + porousN(q);
+  if (U.porousRate != 0u && n > 0u) {
+    // Item 19 (the CPU's project with porousRate): the predicted velocity less phi times the pressure's correction.
+    vel[t] = porousTilde(n, snap[t], vel[t]) - porousPhi(n) * (k2 * (pressureAt(q) - pressureAt(q - e)));
+    return;
+  }
   vel[t] = porousOf(q - e) * porousOf(q) * (vel[t] - k2 * (pressureAt(q) - pressureAt(q - e)));`)}
 
 // ------------------------------------------------------------------ readings

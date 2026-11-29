@@ -258,6 +258,17 @@ export const DEFAULTS = Object.freeze({
   leakageWall: 0.21e-3,
   leakageFloor: 0.52e-4,
   porousVelocity: 0.5, // velocity multiplier in porous cells
+  // The porous multiplier as a drag rate (calibration plan 16.31, item 19;
+  // project, porousFace): m is read as the share of its velocity a porous
+  // cell's gas keeps over POROUS_REFERENCE_STEP (0.1 s, the solver's default
+  // step) with no force acting, a drag beta = ln(1/m)/0.1 s per porous cell,
+  // and each face touching a porous cell integrates du/dt = F - beta u exactly
+  // over the step for the step's forcing (exponential time differencing of
+  // the first order). 0 takes the factor once a step, as before: a drag of
+  // rate ln(1/m)/dt, which grows as the step falls, so a porous cell's air,
+  // and the contents' heat release with it, fell with the step (plan 16.31,
+  // part 1). Off until its checks pass and the user agrees (plan 16.32).
+  porousRate: 0,
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
   diffusivity: 2e-5, // m^2 / s, species at ambient (Eq. 11), scaled by (T/T0)^1.75
@@ -386,6 +397,42 @@ export const DEFAULTS = Object.freeze({
   maxParticles: 20000,
   seed: 1,
 });
+
+/**
+ * The step over which a porous cell's gas keeps the share porousVelocity of
+ * its velocity with porousRate on (plan 16.31, point 6): the solver's default
+ * step, frozen, not a run's own dt.
+ */
+export const POROUS_REFERENCE_STEP = DEFAULTS.dt;
+
+/**
+ * Item 19's factors for a step dt (plan 16.31, point 2), indexed by n, the
+ * porous cells beside a face (0, 1 or 2): e[n] = exp(-x) and phi[n] = (1 -
+ * exp(-x))/x, x = n ln(1/m) dt/POROUS_REFERENCE_STEP; e[0] = phi[0] = 1.
+ */
+export function porousRateTable(m, dt) {
+  const lambda = (Math.log(1 / m) * dt) / POROUS_REFERENCE_STEP;
+  const e = [1, 1, 1], phi = [1, 1, 1];
+  for (let n = 1; n <= 2; n += 1) {
+    const x = n * lambda;
+    if (x > 0) {
+      e[n] = Math.exp(-x);
+      phi[n] = -Math.expm1(-x) / x;
+    }
+  }
+  return { e, phi };
+}
+
+/**
+ * Item 19's face (plan 16.31, points 2 and 3), for the checks: a face beside
+ * n porous cells, its velocity u0 at the step's start and uStar the velocity
+ * the projection receives; returns e, phi and the predicted velocity
+ * uTilde = e u0 + phi (uStar - u0) (uStar itself where n is 0).
+ */
+export function porousFace(u0, uStar, n, m, dt) {
+  const { e, phi } = porousRateTable(m, dt);
+  return { e: e[n], phi: phi[n], uTilde: n === 0 ? uStar : e[n] * u0 + phi[n] * (uStar - u0) };
+}
 
 /** First-order Arrhenius rate k(T) = A exp(-E / (R T)), 1 / s (Eq. 10's form). */
 export function arrhenius(A, E, T) {
@@ -3451,6 +3498,29 @@ function project(sim, dt) {
   let porous = false;
   if (pv < 1) for (let c = 0; c < sim.N && !porous; c += 1) porous = sim.kind[c] === POROUS;
   const pf = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 1 : sim.kind[at(g, i, j, k)] === POROUS ? pv : 1);
+  // Item 19 (plan 16.31, porousRate): each face beside n porous cells (outside
+  // the domain counts as none) integrates du/dt = F - beta_n u over the step,
+  // beta_n = n ln(1/m)/POROUS_REFERENCE_STEP, for the step's forcing (u* - u0
+  // and the pressure's): u = e_n u0 + phi_n (u* - u0) - phi_n k2 dp. So the
+  // divergence is that of the predicted velocity u~ = e_n u0 + phi_n (u* - u0),
+  // the links weigh phi_n, and a face with n = 0 is the weighted projection's
+  // as before, number for number. u0 is the step's starting velocity, the
+  // copy the advection takes (advect).
+  const rate = porous && P.porousRate > 0;
+  let eT = null, phiT = null, u0a = null, v0a = null, w0a = null;
+  if (rate) {
+    ({ e: eT, phi: phiT } = porousRateTable(pv, dt));
+    u0a = sim.work?.u0;
+    v0a = sim.work?.v0;
+    w0a = sim.work?.w0;
+    if (!u0a || !v0a || !w0a) throw new Error("porousRate: the step's starting velocity (the advection's copy) is missing.");
+  }
+  const pn = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 0 : sim.kind[at(g, i, j, k)] === POROUS ? 1 : 0);
+  const tilde = (n, u0, us) => (n === 0 ? us : eT[n] * u0 + phiT[n] * (us - u0));
+  // The predicted velocity of the faces (lower side at i, j or k); faces of solids and the ground carry nothing, as zeroed above.
+  const faceU = (i, j, k) => (solid(i - 1, j, k) || solid(i, j, k) ? 0 : tilde(pn(i - 1, j, k) + pn(i, j, k), u0a[uAt(g, i, j, k)], sim.u[uAt(g, i, j, k)]));
+  const faceV = (i, j, k) => (j === 0 || solid(i, j - 1, k) || solid(i, j, k) ? 0 : tilde(pn(i, j - 1, k) + pn(i, j, k), v0a[vAt(g, i, j, k)], sim.v[vAt(g, i, j, k)]));
+  const faceW = (i, j, k) => (solid(i, j, k - 1) || solid(i, j, k) ? 0 : tilde(pn(i, j, k - 1) + pn(i, j, k), w0a[wAt(g, i, j, k)], sim.w[wAt(g, i, j, k)]));
   const div = workArray(sim, "div", sim.N);
   div.fill(0);
   for (let k = 0; k < nz; k += 1) {
@@ -3458,6 +3528,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID) continue;
+        if (rate) {
+          div[c] = (faceU(i + 1, j, k) - faceU(i, j, k) + faceV(i, j + 1, k) - faceV(i, j, k) + faceW(i, j, k + 1) - faceW(i, j, k)) / h;
+          continue;
+        }
         if (porous) {
           const me = pf(i, j, k);
           div[c] =
@@ -3519,8 +3593,8 @@ function project(sim, dt) {
         const ii = i + a, jj = j + b, kk = k + e;
         let w = 0;
         if (jj < 0) w = 0;
-        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = me;
-        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = me * pf(ii, jj, kk);
+        else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = rate ? phiT[pn(i, j, k)] : me;
+        else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = rate ? phiT[pn(i, j, k) + pn(ii, jj, kk)] : me * pf(ii, jj, kk);
         beta[c * 6 + d] = w;
         ws += w;
       }
@@ -3573,7 +3647,10 @@ function project(sim, dt) {
       for (let i = 0; i <= nx; i += 1) {
         if (solid(i - 1, j, k) || solid(i, j, k)) continue;
         const f = uAt(g, i, j, k);
-        if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
+        if (rate && pn(i - 1, j, k) + pn(i, j, k) > 0) {
+          const n = pn(i - 1, j, k) + pn(i, j, k);
+          sim.u[f] = tilde(n, u0a[f], sim.u[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i - 1, j, k)));
+        } else if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
         else sim.u[f] -= k2 * (pr(i, j, k) - pr(i - 1, j, k));
       }
     }
@@ -3583,7 +3660,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j - 1, k) || solid(i, j, k)) continue;
         const f = vAt(g, i, j, k);
-        if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
+        if (rate && pn(i, j - 1, k) + pn(i, j, k) > 0) {
+          const n = pn(i, j - 1, k) + pn(i, j, k);
+          sim.v[f] = tilde(n, v0a[f], sim.v[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j - 1, k)));
+        } else if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
         else sim.v[f] -= k2 * (pr(i, j, k) - pr(i, j - 1, k));
       }
     }
@@ -3593,7 +3673,10 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) {
         if (solid(i, j, k - 1) || solid(i, j, k)) continue;
         const f = wAt(g, i, j, k);
-        if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
+        if (rate && pn(i, j, k - 1) + pn(i, j, k) > 0) {
+          const n = pn(i, j, k - 1) + pn(i, j, k);
+          sim.w[f] = tilde(n, w0a[f], sim.w[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j, k - 1)));
+        } else if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
         else sim.w[f] -= k2 * (pr(i, j, k) - pr(i, j, k - 1));
       }
     }
@@ -4322,6 +4405,11 @@ function copyOf(sim, name, field) {
  */
 export function conductionStage(sim, dt = sim.P.dt) {
   conduct(sim, dt);
+}
+
+/** The projection alone (item 19's checks, plan 16.31 point 8); no run calls it. */
+export function projectStage(sim, dt) {
+  project(sim, dt);
 }
 
 /**

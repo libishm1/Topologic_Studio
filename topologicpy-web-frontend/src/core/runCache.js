@@ -68,8 +68,9 @@ export const MAX_RUN = 96 * 2 ** 20;
  * Item 16's sourceExpansion (plan 16.19) is keyed the same way.
  * Item 17's porousExchange (plan 16.26) is keyed the same way.
  * Item 18's burnoutHeat (plan 16.33) is keyed the same way.
+ * Item 19's porousRate (plan 16.31) is keyed the same way.
  */
-export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat"]);
+export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate"]);
 export function switchesKey(solverOptions) {
   return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
 }
