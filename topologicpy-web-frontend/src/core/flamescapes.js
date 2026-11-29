@@ -313,6 +313,16 @@ export const DEFAULTS = Object.freeze({
   // radiant fraction 0 (the app's design fire) is unchanged; CPU only. Off
   // until its checks pass and the user agrees (plan 16.14, Default; 16.15).
   flameRadiantOnce: 0,
+  // A porous cell's exchanges in conduction solved together (calibration plan
+  // 16.26, item 17; conduct, porousTogether): every exchange that touches a
+  // porous cell whose solid holds heat is solved from the stage's starting
+  // temperatures, each body taking the share of its capacity that the
+  // exchange's conductance is of its conductances in those exchanges, so no
+  // order of cells decides a nearly burnt-out cell. 0 keeps the sequence of
+  // two-body exchanges, as before, in which such a cell ends near the last
+  // body it meets and the GPU meets them in another order (plan 16.18, 16.26).
+  // Off until its checks pass and the user agrees (plan 16.27, decision 2).
+  porousExchange: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -2184,14 +2194,84 @@ function addProducts(sim, c, st, dm, vapour = false) {
 // ---------------------------------------------------------- heat transfer
 
 /**
+ * Item 17 (calibration plan 16.26, points 1 to 3; porousExchange): the
+ * exchanges of the stage that touch a porous cell whose solid holds heat (its
+ * solid with its own gas, with a gas neighbour, with a porous or lumped solid
+ * neighbour of capacity > 0; no one-dimensional wall), solved together from
+ * the stage's starting temperatures. A body is a cell's solid (2c, Ts) or its
+ * gas (2c + 1, T). S sums each body's conductances over these exchanges; in
+ * each exchange a body takes the share G / S of its capacity, and the
+ * exchange is the exact two-body relaxation between the two shares. What each
+ * body gains is summed in float64 and added once, after every exchange is
+ * solved, so no order of cells enters. A body with one such exchange takes its
+ * whole capacity into it (G / G = 1), the present arithmetic bit for bit.
+ */
+function porousTogether(sim, dt) {
+  const { P, grid: g } = sim;
+  const { nx, ny, nz, h } = g;
+  const A = h * h;
+  const wall = sim.wall ? sim.wall.index : null;
+  const S = workArray(sim, "porousShares", 2 * sim.N, Float64Array);
+  const d = workArray(sim, "porousChange", 2 * sim.N, Float64Array);
+  S.fill(0);
+  d.fill(0);
+  const gasCap = (c) => sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V;
+  // Each porous exchange once: (body a, body b, G), a the porous cell's solid.
+  const each = (fn) => {
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] !== POROUS || (wall && wall[c] >= 0)) continue;
+      const Cs = solidCapacity(sim, c);
+      if (!(Cs > 0)) continue;
+      fn(2 * c, 2 * c + 1, P.convection * Math.max(sim.area[c], A), Cs, gasCap(c));
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      for (const [a, b, e] of DIRS) {
+        const ii = i + a, jj = j + b, kk = k + e;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+        const n = at(g, ii, jj, kk);
+        if (wall && wall[n] >= 0) continue;
+        const kn = sim.kind[n];
+        if (kn === GAS) {
+          fn(2 * c, 2 * n + 1, P.convection * A, Cs, gasCap(n));
+          continue;
+        }
+        const Cn = solidCapacity(sim, n);
+        if (!(Cn > 0)) continue; // contents drawn with no mass: nothing to exchange (0 / 0)
+        // Two porous cells holding heat: the pair is taken once, from the lower of them.
+        if (kn === POROUS && n < c) continue;
+        const kk2 = 0.5 * (Math.max(sim.inertK[c], 0.1) + Math.max(sim.inertK[n], 0.1));
+        fn(2 * c, 2 * n, (kk2 * A) / h, Cs, Cn);
+      }
+    }
+  };
+  each((a, b, G) => {
+    S[a] += G;
+    S[b] += G;
+  });
+  const T0 = (q) => ((q & 1) === 0 ? sim.Ts[q >> 1] : sim.T[q >> 1]);
+  each((a, b, G, Ca, Cb) => {
+    const q = exchange(T0(a), T0(b), Ca * (G / S[a]), Cb * (G / S[b]), G, dt);
+    d[a] -= q / Ca;
+    d[b] += q / Cb;
+  });
+  for (let c = 0; c < sim.N; c += 1) {
+    if (S[2 * c] > 0) sim.Ts[c] += d[2 * c];
+    if (S[2 * c + 1] > 0) sim.T[c] += d[2 * c + 1];
+  }
+}
+
+/**
  * Line 30: conduction in solids (Eq. 18) and the interface exchange of Eq. 19
  * between each solid or porous cell and the gas beside or inside it, each as
- * an exact two-body relaxation.
+ * an exact two-body relaxation. With porousExchange (item 17) the exchanges
+ * that touch a porous cell holding heat are solved together first
+ * (porousTogether), and this loop skips them.
  */
 function conduct(sim, dt) {
   const { P, grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const A = h * h;
+  const together = P.porousExchange > 0;
+  if (together) porousTogether(sim, dt);
   // A one-dimensional wall exchanges through its own profile (walls), and
   // with no solid beside it, as FDS's walls conduct normal to their faces only.
   const wall = sim.wall ? sim.wall.index : null;
@@ -2203,7 +2283,7 @@ function conduct(sim, dt) {
         if (kc === GAS || (wall && wall[c] >= 0)) continue;
         const Cs = solidCapacity(sim, c);
         if (!(Cs > 0)) continue;
-        if (kc === POROUS) {
+        if (kc === POROUS && !together) {
           // Gas flows through: exchange with the cell's own gas over the
           // fuel's exposed surface.
           const Cg = sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V;
@@ -2220,6 +2300,8 @@ function conduct(sim, dt) {
           const n = at(g, ii, jj, kk);
           if (wall && wall[n] >= 0) continue;
           const kn = sim.kind[n];
+          // Item 17: a porous cell's exchanges were solved together above.
+          if (together && (kc === POROUS || kn === POROUS)) continue;
           if (kn === GAS) {
             const Cg = sim.rho[n] * mixtureCp(sim.Y, n * NS) * sim.V;
             const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hc * A, dt);
@@ -4173,8 +4255,21 @@ function copyOf(sim, name, field) {
   return a;
 }
 
-/** Algorithm 1's stages in order, as [name, function(sim, dt)]. */
-const STAGES = [
+/**
+ * The conduction stage alone, for the item 17 check tool
+ * (tools/porous-exchange-check.mjs; calibration plan 16.26, point 7). No run
+ * calls it.
+ */
+export function conductionStage(sim, dt = sim.P.dt) {
+  conduct(sim, dt);
+}
+
+/**
+ * Algorithm 1's stages in order, as [name, function(sim, dt)]. Exported read
+ * only, for the item 17 check tool (plan 16.26, point 7): it runs the stages
+ * before conduction to take a state. No run changes it.
+ */
+export const STAGES = [
   ["expansionStart", expansionStart],
   ["pilot", pilot],
   ["particles", particleStep],

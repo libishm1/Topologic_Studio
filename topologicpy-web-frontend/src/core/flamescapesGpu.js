@@ -64,6 +64,12 @@ const waterFlags = (fuel) => (fuel?.water?.wets === false ? 0 : 1) + (fuel?.wate
 const MAX_WG_PER_DIM = 65535;
 /** Conduction's passes, in the order that gives every solid cell the CPU's order of exchanges. */
 const CONDUCTION = ["conductPorous", "conduct_x0", "conduct_x1", "conduct_y0", "conduct_y1", "conduct_z0", "conduct_z1", "conduct_bx", "conduct_by", "conduct_bz"];
+/**
+ * With porousExchange (calibration plan 16.26, item 17): a porous cell's
+ * exchanges solved together (conductShares, conductTogether) in place of
+ * conductPorous, then the nine face passes, which skip them.
+ */
+const CONDUCTION_TOGETHER = ["conductShares", "conductTogether", ...CONDUCTION.slice(1)];
 /** The conserved transport's passes (proposal F): the CPU's three sweeps, then T from the gas law. */
 const TRANSPORT = ["transport_x_start", "transport_y_scratch", "transport_z_live", "transportEnd"];
 /** On odd steps the sweeps run z, y, x (the CPU's order alternates by sim.steps: a fixed one favoured the first axis). */
@@ -226,6 +232,8 @@ class GpuSim {
     this.radiationOn = Number.isFinite(P.emitAbove) && P.emitAbove < 1e8;
     // A surface's rays start on its emitting face (flamescapes.js surfaceRayStart, plan 13.25): the deposits are joules, the rays leaving the grid counted.
     this.surfaceRaysOn = P.surfaceRayStart > 0;
+    // A porous cell's exchanges in conduction solved together (flamescapes.js porousExchange, plan 16.26 item 17).
+    this.conduction = P.porousExchange > 0 ? CONDUCTION_TOGETHER : CONDUCTION;
     this.embersOn = Boolean(P.embers) && this.particlesOn;
     this.vorticityOn = P.vorticity > 0;
     // Proposal F, as the CPU's flags: the conserved transport and the expansion.
@@ -427,6 +435,7 @@ class GpuSim {
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),
       // Gas a source adds pushes out the gas it displaces (flamescapes.js sourceExpansion, plan 16.19 item 16).
       sourceExpansion: this.sourceExpansionOn ? 1 : 0,
+      porousExchange: P.porousExchange > 0 ? 1 : 0,
     });
     this.writeParams();
     this.upload(nodeCells);
@@ -720,7 +729,7 @@ class GpuSim {
     if (d.sprayCols) this.dispatch(pass, "spray");
     if (d.sysWet) this.dispatch(pass, "systemsWet");
     if (this.particlesOn) this.dispatch(pass, "cullFlameFront");
-    for (const name of CONDUCTION) this.dispatch(pass, name);
+    for (const name of this.conduction) this.dispatch(pass, name);
     // One-dimensional walls after conduction (the CPU's walls stage), then their gas takes what they gave.
     if (d.wallN) {
       this.dispatch(pass, "walls");
@@ -922,6 +931,23 @@ class GpuSim {
   }
 
   /** Whole fields, for tests only: T, Ts, rho, p, fuel, moisture, Y, u, v, w, kind, soot deposited per cell (sootDeposit), one-dimensional walls' nodes (wallT), and pressure zones' pi and mass (zones). */
+  /**
+   * One conduction stage alone (its passes as step dispatches them) on the
+   * state as it stands, then the fields: a hook for the item 17 check tool
+   * (tools/porous-exchange-check.mjs; calibration plan 16.26, point 9). No
+   * run calls it.
+   */
+  async conductionPass({ dt = this.sim.P.dt } = {}) {
+    this.setParams({ dt });
+    this.writeParams();
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    for (const name of this.conduction) this.dispatch(pass, name);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+    return this.readFields();
+  }
+
   async readFields() {
     const { device, buf, dims: d } = this;
     const N = d.N;
