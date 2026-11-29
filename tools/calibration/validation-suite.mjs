@@ -184,11 +184,45 @@
  * it), with the analysers a data file lists under `species` for storing only
  * (lib/species.mjs). It stores and judges nothing: no pair, statistic or
  * verdict comes of it, and without it the suite's output is as before.
+ *
+ * --gas-radiation (added 2026-11-16, plan 16.43, physics item 8, second
+ * attempt) lets the gas's CO2 and H2O radiate (the solver's gasRadiation: 1,
+ * off by default; CPU only). It needs --surface-ray-start and
+ * --flame-radiant-once, and the gas radiation tables' file: the
+ * repository's own (public/gas-radiation/gas-radiation-tables.f32; plan
+ * 16.44, decision 7 as the user changed it), or --gas-tables FILE, or the
+ * environment variable FLAMESCAPES_GAS_TABLES (tools/gas-radiation-tables.mjs
+ * builds it). The suite stops at its start if any is missing or the solver
+ * at --solver-rev has no such item. The ledger then records, beside
+ * `radiated` and radiatedOut, the item's tallies, in MJ to six significant
+ * figures but the counts (plan 16.43, point 19; check (k) 2): radFloor,
+ * radCapped, radNegative, radShareNegative, gasRays, gasCrossings,
+ * gasEmitters, surfaceFloor, surfaceCapped, flameSilenced, burnerRadiatedOut
+ * and radRoundoff (own, deposits, burner). None enters a statistic.
+ *
+ * --oxygen-limit (added 2026-11-25, plan 16.61, item 4) puts an oxygen limit
+ * in gas combustion (the solver's oxygenLimit: 1, off by default; CPU only):
+ * no burning in a cell whose oxygen is under FDS's limit for the fuel at the
+ * cell's temperature. The burner's fuel then carries the test fuel's name
+ * (fdsFuel), so that the solver takes that fuel's constants. The suite stops
+ * at its start if the solver at --solver-rev has no such item. Without the
+ * flag the suite's output is as before.
+ *
+ * --two-step-co (added 2026-11-25, plan 16.61, item 5) burns the burner's
+ * fuel in two steps (the solver's twoStepCO: 1, off by default; CPU only):
+ * first to CO, soot and water, then the CO and soot beyond the fuel's final
+ * yields to CO2 with the oxygen left. The solver's CO and soot fields hold
+ * the intermediate products' CO and soot with the rest, so every reading of
+ * them (the soot points, the smoke meters, a stored CO) includes them. Each
+ * run then records, under burner, the heat step 2 gave (stepTwoMJ) and the
+ * radiant part of it that left with the burner's rays (lateRadiantMJ). The
+ * suite stops at its start if the solver at --solver-rev has no such item.
+ * Without the flag the suite's output is as before.
  */
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -347,7 +381,7 @@ async function runCase(c) {
   // The test fuel's heat of combustion and yields (plan 12.9); --fuel app keeps the class A fuel with its
   // CO2 yield set to the test fuel's CO2 per joule (the rule of the runs before 2026-11-12, 12.3).
   const fuel = c.fuelRule !== "app" && T.fuel
-    ? { heatOfCombustion: T.fuel.heatOfCombustion, yields: { co2: T.fuel.yields.co2, co: T.fuel.yields.co ?? 0, soot: T.fuel.yields.soot ?? 0 }, embers: false, ignitionTemperature: A.ignitionTemperature }
+    ? { heatOfCombustion: T.fuel.heatOfCombustion, yields: { co2: T.fuel.yields.co2, co: T.fuel.yields.co ?? 0, soot: T.fuel.yields.soot ?? 0 }, embers: false, ignitionTemperature: A.ignitionTemperature, ...(c.oxygenLimit && T.fuel.name ? { fdsFuel: T.fuel.name } : {}) }
     : T.co2PerJ ? { ...A, yields: { ...A.yields, co2: T.co2PerJ * A.heatOfCombustion } } : A;
   const spec = R.itemBurner(grid, solid, cell0, { alpha: 0.0117, item: { area: T.burner.area, mass: 1 }, fuel });
   spec.hrr = T.burner.hrrW;
@@ -382,7 +416,14 @@ async function runCase(c) {
   const sourceExpansion = c.sourceExpansion ? { sourceExpansion: 1 } : {};
   // --burnout-heat (plan 16.33, item 18): burn-out's last heat to the cell's gas.
   const burnoutHeat = c.burnoutHeat ? { burnoutHeat: 1 } : {};
-  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...sourceExpansion, ...burnoutHeat, ...c.solver });
+  // --gas-radiation (plan 16.43, item 8, second attempt): the gas's CO2 and H2O radiate; the tables are read only then.
+  const gasRadiation = c.gasRadiation ? { gasRadiation: 1 } : {};
+  // --oxygen-limit (plan 16.61, item 4): no gas fuel burns under its oxygen limit.
+  const oxygenLimit = c.oxygenLimit ? { oxygenLimit: 1 } : {};
+  // --two-step-co (plan 16.61, item 5): the burner's fuel burns to CO first, then to its final yields.
+  const twoStepCO = c.twoStepCO ? { twoStepCO: 1 } : {};
+  const gasTables = c.gasRadiation ? { gasTables: (await import(pathToFileURL(path.join(core, "gasRadiation.js")).href)).gasTablesFrom(readFileSync(c.gasTables)) } : {};
+  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...gasTables, ...sourceExpansion, ...burnoutHeat, ...oxygenLimit, ...twoStepCO, ...c.solver });
   // Whether the solver took the walls' materials (a solver without options.inert keeps its stone).
   let wallCheck = null;
   if (inert) {
@@ -591,7 +632,8 @@ async function runCase(c) {
   // With the gas a source adds pushing out the gas it
   // displaces (plan 16.19, item 16), also beside `released` the moles the sources added (mol), the
   // volume their moles asked of the flow in open regions (m^3) and the volume the logarithm leaves to
-  // the density reset (m^3, plan 16.24 point 14), to six significant figures. It reads
+  // the density reset (m^3, plan 16.24 point 14), to six significant figures. With the gas's
+  // radiation (plan 16.43, item 8, second attempt), also the item's tallies (gasTallies below). It reads
   // the state after a step and changes none;
   // null where the pinned solver keeps no such count.
   const ledger = [];
@@ -629,7 +671,11 @@ async function runCase(c) {
         const onceTallies = c.flameRadiantOnce ? { flameSilenced: MJs(st.flameSilenced), flameCleared: MJs(st.flameCleared), burnerRadiatedOut: MJ(st.burnerRadiatedOut) } : {};
         const sourceTallies = c.sourceExpansion ? { sourceMoles: Number.isFinite(st.sourceMoles) ? +st.sourceMoles.toPrecision(6) : null, sourceVolume: Number.isFinite(st.sourceVolume) ? +st.sourceVolume.toPrecision(6) : null, sourceShortfall: Number.isFinite(st.sourceShortfall) ? +st.sourceShortfall.toPrecision(6) : null } : {};
         const burnoutTallies = c.burnoutHeat ? { burnoutHeat: MJs(st.burnoutHeat), burnouts: Number.isFinite(st.burnouts) ? st.burnouts : null } : {};
-        ledger.push({ t: end, released: MJ(st.released), ...sourceTallies, radiated: MJ(st.radiated), ...onceTallies, ...floorTallies, ...burnoutTallies, gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leakKg: Number.isFinite(st.leakMass) ? +st.leakMass.toFixed(4) : null, leak: MJ(st.leakEnthalpy), radiatedOut: MJ(st.radiatedOut), surfaceRays: Number.isFinite(st.surfaceRays) ? st.surfaceRays : null, surfaceCrossings: Number.isFinite(st.surfaceCrossings) ? st.surfaceCrossings : null, ...burnerTallies });
+        const count = (x) => (Number.isFinite(x) ? x : null);
+        const gasTallies = c.gasRadiation
+          ? { flameSilenced: MJs(st.flameSilenced), burnerRadiatedOut: MJ(st.burnerRadiatedOut), radFloor: MJs(st.radFloor), radCapped: MJs(st.radCapped), radNegative: MJs(st.radNegative), radShareNegative: MJs(st.radShareNegative), gasRays: count(st.gasRays), gasCrossings: count(st.gasCrossings), gasEmitters: count(st.gasEmitters), surfaceFloor: MJs(st.surfaceFloor), surfaceCapped: MJs(st.surfaceCapped), radRoundoff: st.radRoundoff ? { own: MJs(st.radRoundoff.own), deposits: MJs(st.radRoundoff.deposits), burner: MJs(st.radRoundoff.burner) } : null }
+          : {};
+        ledger.push({ t: end, released: MJ(st.released), ...sourceTallies, radiated: MJ(st.radiated), ...onceTallies, ...floorTallies, ...gasTallies, ...burnoutTallies, gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leakKg: Number.isFinite(st.leakMass) ? +st.leakMass.toFixed(4) : null, leak: MJ(st.leakEnthalpy), radiatedOut: MJ(st.radiatedOut), surfaceRays: Number.isFinite(st.surfaceRays) ? st.surfaceRays : null, surfaceCrossings: Number.isFinite(st.surfaceCrossings) ? st.surfaceCrossings : null, ...burnerTallies });
       } catch {
         // A diagnosis only: a run is never lost to it.
       }
@@ -793,11 +839,11 @@ async function runCase(c) {
     openCells: solid.reduce((a, s) => a + (s ? 0 : 1), 0),
     plumeIndex: +S.plumeIndex(Qpeak, h).toFixed(2),
     peakKW: Math.round(Qpeak / 1000),
-    burner: { baseMoved: base.moved, cells: spec.layers.reduce((a, l) => a + l.length, 0), columns: spec.layers[0]?.length ?? 0, layers: spec.layers.length, radiantFraction: spec.radiantFraction, radiantMJ: +((sim.burner?.radiant ?? 0) / 1e6).toFixed(3), released: +(sim.stats.released / 1e6).toFixed(3), expectedMJ: +(burnerIntegral(T.burner.hrrW, health.ok ? horizon : health.time) / 1e6).toFixed(3) },
+    burner: { baseMoved: base.moved, cells: spec.layers.reduce((a, l) => a + l.length, 0), columns: spec.layers[0]?.length ?? 0, layers: spec.layers.length, radiantFraction: spec.radiantFraction, radiantMJ: +((sim.burner?.radiant ?? 0) / 1e6).toFixed(3), ...(c.twoStepCO ? { stepTwoMJ: +((sim.stats.stepTwoHeat ?? 0) / 1e6).toFixed(3), lateRadiantMJ: +((sim.burner?.lateRadiated ?? 0) / 1e6).toFixed(3) } : {}), released: +(sim.stats.released / 1e6).toFixed(3), expectedMJ: +(burnerIntegral(T.burner.hrrW, health.ok ? horizon : health.time) / 1e6).toFixed(3) },
     trees: trees.map((tr) => ({ id: tr.id, modelCeiling: tr.modelH != null ? +tr.modelH.toFixed(3) : null, nominal: tr.H, cells: tr.cells ? tr.cells.length : null, droppedCells: tr.dropped ?? null, pockets: { dropped: tr.pocket.dropped.map((q) => ({ z: +q.z.toFixed(3), j: q.j, c: q.c, ...(q.pocket ? { pocket: true } : {}) })), midTree: tr.pocket.midTree, endsAt: tr.all.length ? +(tr.all[tr.all.length - 1].z + h / 2).toFixed(3) : null, snappedCeiling: tr.pocket.ceiling != null ? +tr.pocket.ceiling.toFixed(3) : null } })),
     points: points.map((p) => ({ id: p.id, moved: p.cell ? p.cell.moved : null, ...(p.pathCells ? { pathCells: p.pathCells.length } : {}) })),
     fuel: { heatOfCombustion: fuel.heatOfCombustion, yields: fuel.yields, rule: c.fuelRule !== "app" && T.fuel ? "the test fuel's" : T.co2PerJ ? "class A, CO2 per joule matched" : "class A as the app has it" },
-    solverOptions: { ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...sourceExpansion, ...burnoutHeat, ...c.solver },
+    solverOptions: { ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...sourceExpansion, ...burnoutHeat, ...oxygenLimit, ...twoStepCO, ...c.solver },
     door: door && door.z ? { cells: door.z.length, width: +door.width.toFixed(3), sill: door.sill != null ? +door.sill.toFixed(3) : null, soffit: door.soffit != null ? +door.soffit.toFixed(3) : null, measured: { width: T.opening?.[0]?.width ?? null, sill: T.door.sill, soffit: T.door.soffit } } : null,
     region,
     walls: inert ? { slots: T.materials.slots.map((m) => m.surface), rhoModel: inert.map((m) => +m.rho.toFixed(2)), solidCells: wallCells, check: wallCheck } : "the solver's stone",
@@ -1161,7 +1207,19 @@ async function main() {
   const pressureStatsOn = args.includes("--pressure-stats");
   // --store-species (plan 16.54): the head-height and analyser series of soot, CO, CO2, O2 and temperature.
   const storeSpeciesOn = args.includes("--store-species");
+  // --gas-radiation (plan 16.43, item 8, second attempt), and the tables' file (plan 16.44, decision 7).
+  const gasRadiationOn = args.includes("--gas-radiation");
+  const gasTablesFile = gasRadiationOn ? flag("--gas-tables", process.env.FLAMESCAPES_GAS_TABLES || path.join(ROOT, "topologicpy-web-frontend/public/gas-radiation/gas-radiation-tables.f32")) : null;
   const F = await import(pathToFileURL(path.join(snapshot.core, "flamescapes.js")).href);
+  if (gasRadiationOn) {
+    const stop = (why) => {
+      rmSync(snapshot.dir, { recursive: true, force: true });
+      throw new Error(`--gas-radiation: ${why}`);
+    };
+    if (!("gasRadiation" in F.DEFAULTS)) stop(`the solver${rev ? ` at ${rev}` : ""} has no item 8 (plan 16.43)`);
+    if (!surfaceRayStartOn || !flameRadiantOnceOn) stop("it needs --surface-ray-start and --flame-radiant-once (plan 16.43, points 18 and 21)");
+    if (!gasTablesFile || !existsSync(gasTablesFile)) stop(`the gas radiation tables' file is missing: ${gasTablesFile} (--gas-tables FILE or FLAMESCAPES_GAS_TABLES; tools/gas-radiation-tables.mjs builds it)`);
+  }
   if (burnerFlameRaysOn && typeof F.burnerFlameCell !== "function") {
     rmSync(snapshot.dir, { recursive: true, force: true });
     throw new Error(`--burner-flame-rays: the solver${rev ? ` at ${rev}` : ""} has no item 12 (plan 16.10)`);
@@ -1183,6 +1241,18 @@ async function main() {
   if (sourceExpansionOn && typeof F.moleChange !== "function") {
     rmSync(snapshot.dir, { recursive: true, force: true });
     throw new Error(`--source-expansion: the solver${rev ? ` at ${rev}` : ""} has no item 16 (plan 16.19)`);
+  }
+  // --oxygen-limit (plan 16.61, item 4).
+  const oxygenLimitOn = args.includes("--oxygen-limit");
+  if (oxygenLimitOn && !("oxygenLimit" in F.DEFAULTS)) {
+    rmSync(snapshot.dir, { recursive: true, force: true });
+    throw new Error(`--oxygen-limit: the solver${rev ? ` at ${rev}` : ""} has no item 4 (plan 16.61)`);
+  }
+  // --two-step-co (plan 16.61, item 5).
+  const twoStepCOOn = args.includes("--two-step-co");
+  if (twoStepCOOn && !("twoStepCO" in F.DEFAULTS)) {
+    rmSync(snapshot.dir, { recursive: true, force: true });
+    throw new Error(`--two-step-co: the solver${rev ? ` at ${rev}` : ""} has no item 5 (plan 16.61)`);
   }
   const walls = flag("--walls", "test");
   const fuelRule = flag("--fuel", "test");
@@ -1210,7 +1280,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}) });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}), ...(oxygenLimitOn ? { oxygenLimit: true } : {}), ...(twoStepCOOn ? { twoStepCO: true } : {}) });
       }
     }
   }
@@ -1260,7 +1330,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), ...(twoStepCOOn ? { twoStepCO: "on: the burner's fuel burns in two steps, to CO first (--two-step-co; plan 16.61, item 5)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);
