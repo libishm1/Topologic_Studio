@@ -20,7 +20,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The release gate (unit test plan, 26 November): a failing unit test or
+  # lint error stops the deploy. Node 22, since `npm test` passes a glob to
+  # `node --test`, which Node 20 does not expand.
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: topologicpy-web-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: topologicpy-web-frontend/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Lint
+        run: npm run lint
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     defaults:
       run:
