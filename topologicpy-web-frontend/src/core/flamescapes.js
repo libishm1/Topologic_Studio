@@ -69,6 +69,19 @@
  *     lumped solid or a one-dimensional wall emits from 10 K above ambient,
  *     not from 500 K (surfaceFloorOf), and what it omits below that floor,
  *     what the cap holds back and the stage's float32 round-off are counted.
+ *   - With burnerFlameRays (plan 16.10 item 12; off by default), a validation
+ *     burner's radiant part leaves from its flame: each ray from a uniform
+ *     point of a cell where its fuel burnt that step, drawn by the kg burnt
+ *     there, in a uniform direction, clear of the flame's own cells, to the
+ *     first surface or out of the grid (burnerStep, flameRays, burnerMarch).
+ *     Before, it left one point half a cell above the burner's top along 16
+ *     fixed directions, half of them downward (plan 16.9, point 3).
+ *   - With flameRadiantOnce (plan 16.14 item 14; off by default), a burner
+ *     with a radiant fraction radiates it once: the cells where its fuel
+ *     burnt that step emit nothing by Eq. 17 (radiation) and its rays cross
+ *     them without loss (burnerMarch), so the flame's radiant output is
+ *     chi_r Q. Before, a sooty flame also emitted by its soot (plan 16.12,
+ *     finding 1).
  */
 
 import { MATERIALS, occupancy, rng } from "./voxelize.js";
@@ -253,6 +266,33 @@ export const DEFAULTS = Object.freeze({
   // number; null casts `rays`, as before (plan 13.26, "An option that holds
   // the cost down"; the coordinator's decision 9).
   surfaceWarmRays: null,
+  // A validation burner's radiant part leaves from its flame (calibration
+  // plan 16.10, item 12; burnerStep, flameRays, burnerMarch): each of its
+  // rays starts at a uniform point of a cell where its fuel burnt this step,
+  // the cell drawn by the kg burnt there, in a direction uniform on the
+  // sphere; it loses nothing in those cells, is absorbed by soot in the
+  // others, and runs until it meets a surface or leaves the grid (rayReach
+  // does not stop it); its deposits wait in float64 arrays until every ray
+  // is cast, and what leaves the grid is counted (stats.burnerRadiatedOut).
+  // 0 casts them from one point half a cell above the burner's top along 16
+  // fixed directions turned each step, as before. A burner without rays or
+  // radiant part (the app's design fire) is unchanged; CPU only. Off until
+  // its checks pass and the user agrees (plan 16.10, Default; 16.12).
+  burnerFlameRays: 0,
+  // A burner's flame radiates its radiant fraction once (calibration plan
+  // 16.14, item 14; 16.15): in a step, the cells where a burner with a
+  // radiant fraction burnt its fuel (stamped in burnerStep) cast nothing by
+  // Eq. 17 in the radiation stage, what they would have emitted being counted
+  // (stats.flameSilenced), and the burner's rays cross them without loss
+  // (burnerMarch), what their soot would have taken being counted
+  // (stats.flameCleared); what the burner's rays carry beyond the grid is
+  // counted (stats.burnerRadiatedOut). So the flame's radiant output is
+  // chi_r Q. Rays cast by other gas cells and by surfaces are absorbed in the
+  // flame as before. 0 leaves both as before: a sooty flame radiates chi_r Q
+  // and its soot's emission. Alone or with burnerFlameRays; a burner with
+  // radiant fraction 0 (the app's design fire) is unchanged; CPU only. Off
+  // until its checks pass and the user agrees (plan 16.14, Default; 16.15).
+  flameRadiantOnce: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -508,7 +548,10 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
     // stage's float32 round-off (J) in the emitting cells' own temperatures and in its deposits.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}) },
+    // With burnerFlameRays (flameRays): what the burner's rays carried beyond the grid (J), and its rays and the cells they crossed.
+    // With flameRadiantOnce (J): what the flame's cells would have emitted by Eq. 17 (radiation), what their soot would have taken
+    // of the burner's rays (burnerMarch), and what the burner's rays carried beyond the grid.
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}) },
   };
 }
 
@@ -892,6 +935,13 @@ function lumpedFloor(sim, c, dt) {
  * mean less `last`, the J by which their changes round apart). With
  * surfaceWarmRays, a surface whose emitting faces are all at or below
  * emitAbove casts that many rays, each carrying its emission over that number.
+ *
+ * With flameRadiantOnce (calibration plan 16.14, item 14), a gas cell in
+ * which the burner burnt its fuel this step (flameOfStep) casts no rays and
+ * keeps its temperature: the burner has cast its radiant fraction already.
+ * What the cell would have emitted, with its cap, is added to
+ * stats.flameSilenced, not to stats.radiated. Rays from other cells are
+ * absorbed in it as before.
  */
 function radiation(sim, dt) {
   const { P, grid: g } = sim;
@@ -899,6 +949,9 @@ function radiation(sim, dt) {
   const A = h * h;
   const Ta4 = P.ambient ** 4;
   const dir = [0, 0, 0];
+  // Item 14 (plan 16.14): the step's flame, null when off (the one flag a stage).
+  const flame = P.flameRadiantOnce > 0 ? flameOfStep(sim) : null;
+  let silenced = 0;
   // One-dimensional walls emit from, and take rays on, the face concerned
   // (wallEmit, march): their ends' deposits wait in lo and hi with the rest.
   const W = sim.wall;
@@ -973,6 +1026,11 @@ function radiation(sim, dt) {
       emitted = 4 * P.sootAbsorption * ys * SIGMA * (sim.T[c] ** 4 - Ta4) * sim.V * dt;
       emitted = Math.min(emitted, 0.5 * Cg * (sim.T[c] - P.ambient));
       if (emitted <= 0) continue;
+      if (flame && flame.stamp[c] === flame.mark) {
+        // Item 14: the burner burnt here this step and has cast its radiant fraction; this cell casts nothing.
+        silenced += emitted;
+        continue;
+      }
       if (tally) {
         const meant = sim.T[c] - emitted / Cg;
         sim.T[c] = meant;
@@ -1079,6 +1137,7 @@ function radiation(sim, dt) {
     }
   }
   if (fromFaces) sim.stats.radiatedOut += dep.out[0];
+  if (flame) sim.stats.flameSilenced = (sim.stats.flameSilenced || 0) + silenced;
   if (tally) {
     const st = sim.stats;
     st.surfaceFloor = (st.surfaceFloor || 0) + tally.floor;
@@ -3351,7 +3410,8 @@ export const METHANE = Object.freeze({ heatOfCombustion: 50.0e6, yields: Object.
  *   - the radiant part leaves the burner's axis cell along `rays`
  *     directions (a Fibonacci sphere, turned each step), absorbed by soot on
  *     the way and by the first solid it meets (march), as the gas's own
- *     radiation is;
+ *     radiation is; with burnerFlameRays (plan 16.10, item 12) it leaves
+ *     from the cells where the fuel burnt instead (flameRays);
  *   - all of Q dt counts as released heat (sim.stats.released), so the
  *     frame heat release that the sprinklers' Alpert estimate reads
  *     (runScene) includes the burner.
@@ -3596,9 +3656,27 @@ function burnInCell(sim, b, c, fuel) {
  * (b.pending) and is tried again in the next step. Before, the share heated
  * each cell whatever its oxygen, and a cell under a corridor's ceiling with
  * none left passed 3,000 K.
+ *
+ * With burnerFlameRays (calibration plan 16.10, item 12) a burner with rays
+ * and a radiant part records where its fuel burns this step (flameRecord,
+ * burnInFlame), and its rays leave from there (flameRays). Which cells burn,
+ * how much, the heat, products and pending are as without it.
+ *
+ * With flameRadiantOnce (calibration plan 16.14, item 14) a burner with a
+ * radiant part stamps the cells where its fuel burns this step (flameOnce,
+ * burnInStamp, or item 12's record when that is on). The radiation stage
+ * then leaves them silent (flameOfStep), and the burner's rays cross them
+ * without loss: with item 12 its own rays, and without it the rays from the
+ * axis cell as before, marched by burnerMarch in place of march. Tallies:
+ * flameCleared and burnerRadiatedOut, and b.rayFate for the step.
  */
 export function burnerStep(sim, dt) {
   const b = sim.burner;
+  // Item 12: the step's record of the cells that burn, null when off (the one flag a step).
+  const fl = sim.P.burnerFlameRays > 0 ? flameRecord(sim, b) : null;
+  // Item 14: the step's stamp (item 12's record when it has one), null when off (one more flag a step).
+  const once = sim.P.flameRadiantOnce > 0 ? flameOnce(sim, b, fl) : null;
+  const burn = fl ? burnInFlame : once ? burnInStamp : burnInCell;
   const E = burnerHeat(b, sim.time, sim.time + dt) + b.pending;
   b.flameCells = 0;
   if (!(E > 0)) return;
@@ -3607,12 +3685,12 @@ export function burnerStep(sim, dt) {
   const H = b.stoich.heat;
   let left = E / H;
   const each = left / n;
-  for (let q = 0; q < n; q += 1) left -= burnInCell(sim, b, b.cells[q], each);
+  for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
   // The burner's own cells beyond those its flame reached, then the cells round them.
-  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burnInCell(sim, b, b.cells[q], left);
+  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
   if (left > 1e-12) {
     const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
-    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burnInCell(sim, b, b.reach[q], left);
+    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
   }
   left = Math.max(0, left);
   b.pending = left * H;
@@ -3623,22 +3701,340 @@ export function burnerStep(sim, dt) {
   const rays = b.dirs.length / 3;
   const radiant = burnt - convective;
   if (rays && radiant > 0) {
-    // The directions turn about the vertical by the golden angle each step,
-    // so the radiant heat spreads over the surfaces without random numbers.
-    b.turn += Math.PI * (3 - Math.sqrt(5));
-    const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
-    for (let r = 0; r < rays; r += 1) {
-      const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
-      b.dir[0] = cos * x - sin * z;
-      b.dir[1] = b.dirs[r * 3 + 1];
-      b.dir[2] = sin * x + cos * z;
-      march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+    if (fl) flameRays(sim, b, fl, radiant, rays, once ? b.rayFate : null);
+    else if (once) axisRaysClear(sim, b, once, radiant, rays);
+    else {
+      // The directions turn about the vertical by the golden angle each step,
+      // so the radiant heat spreads over the surfaces without random numbers.
+      b.turn += Math.PI * (3 - Math.sqrt(5));
+      const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
+      for (let r = 0; r < rays; r += 1) {
+        const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+        b.dir[0] = cos * x - sin * z;
+        b.dir[1] = b.dirs[r * 3 + 1];
+        b.dir[2] = sin * x + cos * z;
+        march(sim, b.origin[0], b.origin[1], b.origin[2], b.dir, radiant / rays, b.axis, false);
+      }
     }
+    if (once) sim.stats.flameCleared = (sim.stats.flameCleared || 0) + b.rayFate.cleared;
   }
   b.released += burnt;
   b.convective += convective;
   b.radiant += radiant;
   sim.stats.released += burnt;
+}
+
+// ------------------------------------------- burner rays from the flame (item 12)
+
+/**
+ * Item 12's record for one burner step (calibration plan 16.10, points 2, 6
+ * and 8), or null for a burner without rays or radiant part, which is as
+ * before. Made once a run: a stamp per cell (Uint32), the list of the cells
+ * that burn and the running sum of their kg. Each step the mark moves on
+ * (a cell stamped with it burnt this step; 0 is no step), the list empties,
+ * and the deposit arrays (burnerGas, burnerSolid in kelvin, burnerWallLo,
+ * burnerWallHi, and burnerOut in J) start at 0: they keep the step's
+ * deposits until the next step, for the checks to read.
+ */
+function flameRecord(sim, b) {
+  if (!(b.dirs.length > 0 && b.radiantFraction > 0)) return null;
+  const W = sim.wall;
+  let fl = b.flame;
+  if (!fl) {
+    const size = b.cells.length + b.reach.length;
+    fl = b.flame = { stamp: new Uint32Array(sim.N), mark: 0, n: 0, cells: new Int32Array(size), sum: new Float64Array(size), dep: null };
+  }
+  fl.mark += 1;
+  fl.n = 0;
+  fl.dep = {
+    T: workArray(sim, "burnerGas", sim.N, Float64Array).fill(0),
+    Ts: workArray(sim, "burnerSolid", sim.N, Float64Array).fill(0),
+    lo: W ? workArray(sim, "burnerWallLo", W.cells.length, Float64Array).fill(0) : null,
+    hi: W ? workArray(sim, "burnerWallHi", W.cells.length, Float64Array).fill(0) : null,
+    out: workArray(sim, "burnerOut", 1, Float64Array).fill(0),
+  };
+  return fl;
+}
+
+/** burnInCell, and with item 12 the cell, if fuel burnt there, stamped and listed with the running sum of the kg burnt (plan 16.10, point 2). */
+function burnInFlame(sim, b, c, fuel) {
+  const burnt = burnInCell(sim, b, c, fuel);
+  if (burnt > 0) {
+    const fl = b.flame;
+    if (fl.n === fl.cells.length) {
+      // Never reached: a cell burns at most once a step, and the list holds the burner's cells and its reach.
+      const cells = new Int32Array(2 * fl.n + 1), sum = new Float64Array(2 * fl.n + 1);
+      cells.set(fl.cells);
+      sum.set(fl.sum);
+      fl.cells = cells;
+      fl.sum = sum;
+    }
+    fl.stamp[c] = fl.mark;
+    fl.cells[fl.n] = c;
+    fl.sum[fl.n] = (fl.n ? fl.sum[fl.n - 1] : 0) + burnt;
+    fl.n += 1;
+  }
+  return burnt;
+}
+
+/**
+ * Item 12's choice of the cell a ray leaves (plan 16.10, point 4): the first
+ * q whose running sum of the kg burnt, sum[q], exceeds u times their whole,
+ * sum[n - 1]; so cell q is drawn with probability m_q / sum m, its share of
+ * the heat. `sum` is non-decreasing; u in [0, 1).
+ */
+export function burnerFlameCell(sum, n, u) {
+  const target = u * sum[n - 1];
+  let lo = 0, hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sum[mid] > target) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/**
+ * Item 12 (plan 16.10, points 3 to 9): the burner's radiant part over its
+ * `rays` rays, each carrying radiant / rays, as before. One stream a step,
+ * the axis cell's of salt 4; per ray six draws in order: u0 the cell
+ * (burnerFlameCell), u1 and u2 the direction (mu = 2 u1 - 1, phi = 2 pi u2,
+ * y up), u3 to u5 the start's fractions of the cell along i, j and k. Each
+ * ray runs in burnerMarch; once all are cast their float64 deposits are
+ * added to the state as the radiation stage adds its own, a wall's ends
+ * through wallEnd. Tallies: burnerRadiatedOut (J), burnerRays, burnerCrossings.
+ * With item 14, `fate` (b.rayFate) takes where each ray's energy went and
+ * what the flame's soot would have taken of it (burnerMarch).
+ */
+function flameRays(sim, b, fl, radiant, rays, fate = null) {
+  const { P, grid: g } = sim;
+  const W = sim.wall;
+  const dep = fl.dep;
+  const share = radiant / rays;
+  const dir = [0, 0, 0];
+  const frac = [0, 0, 0];
+  let stream = cellStream(b.axis, sim.steps, 4, P.seed);
+  const draw = () => {
+    stream = pcgHash(stream);
+    return (stream >>> 8) / 16777216;
+  };
+  // At most n_x + n_y + n_z crossings: enough to leave the grid from any cell.
+  const reach = g.nx + g.ny + g.nz;
+  // No cell burnt, yet rounding left `burnt` above 0 (E - (E / H) H): the rays carry that residue from the axis cell.
+  const none = fl.n === 0;
+  let crossings = 0;
+  for (let r = 0; r < rays; r += 1) {
+    const u0 = draw();
+    const c = none ? b.axis : fl.cells[burnerFlameCell(fl.sum, fl.n, u0)];
+    const mu = 2 * draw() - 1;
+    const phi = 2 * Math.PI * draw();
+    const s = Math.sqrt(1 - mu * mu);
+    dir[0] = s * Math.cos(phi);
+    dir[1] = mu;
+    dir[2] = s * Math.sin(phi);
+    frac[0] = draw();
+    frac[1] = draw();
+    frac[2] = draw();
+    const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+    crossings += burnerMarch(sim, i, j, k, frac, dir, share, fl, dep, reach, -1, fate);
+  }
+  for (let c = 0; c < sim.N; c += 1) {
+    if (dep.T[c]) sim.T[c] += dep.T[c];
+    if (dep.Ts[c]) sim.Ts[c] += dep.Ts[c];
+  }
+  if (W) {
+    for (let q = 0; q < W.cells.length; q += 1) {
+      if (dep.lo[q]) wallEnd(sim, q, W.cells[q], 0, dep.lo[q]);
+      if (dep.hi[q]) wallEnd(sim, q, W.cells[q], 1, dep.hi[q]);
+    }
+  }
+  const st = sim.stats;
+  st.burnerRadiatedOut = (st.burnerRadiatedOut || 0) + dep.out[0];
+  st.burnerRays = (st.burnerRays || 0) + rays;
+  st.burnerCrossings = (st.burnerCrossings || 0) + crossings;
+}
+
+/**
+ * march for the burner's rays alone (plan 16.10, points 5 to 8; the
+ * coordinator's decision 4 in 16.12 keeps march itself as it was), with item
+ * 12's rays and with item 14's (plan 16.14, point 4). The ray starts in cell
+ * (i, j, k) at the fractions `frac` of it. In a gas cell stamped with the
+ * step's mark (where the burner burnt this step) it loses nothing; in every
+ * other gas cell but `from` soot absorbs it as in march. The first non-gas
+ * cell it enters takes the rest whole, a one-dimensional wall reached along
+ * its normal on the face it crossed. It runs for at most `reach` crossings.
+ * Its deposits go into `dep` (float64, kelvin a cell) and what it carries
+ * beyond the grid into dep.out (J), as item 12 has them; with `dep` null they
+ * are made at once, as march makes them (item 14 without item 12, whose rays
+ * leave the axis cell, `from`, and stop at rayReach as before).
+ *
+ * With item 14, `fate` (b.rayFate, J, float64) takes where the energy went:
+ * stamped (a ray's remainder left in a stamped cell), gas, solid (solids and
+ * walls' ends) and out (beyond the grid); and `cleared`, what the stamped
+ * cells' soot would have taken of the ray under the present rule: a shadow of
+ * the ray, absorbed in every gas cell it crosses but the one it starts in,
+ * whose loss in stamped cells is counted. The shadow changes nothing.
+ * Returns the crossings it made.
+ */
+function burnerMarch(sim, i, j, k, frac, dir, energy, fl, dep, reach, from = -1, fate = null) {
+  const { P, grid: g } = sim;
+  const h = g.h;
+  const stamp = fl.stamp, mark = fl.mark;
+  const step = dir.map((d) => (d > 0 ? 1 : -1));
+  const tDelta = dir.map((d) => (d !== 0 ? Math.abs(1 / d) : Infinity));
+  const tMax = dir.map((d, a) => (d !== 0 ? (d > 0 ? 1 - frac[a] : frac[a]) / Math.abs(d) : Infinity));
+  // Item 14: the shadow skips the cell the ray starts in, as march skips the cell that casts a ray.
+  const own = fate ? at(g, i, j, k) : -1;
+  let shadow = energy;
+  let left = energy;
+  let t = 0;
+  let n = 0;
+  for (; n < reach && left > 1e-9 * energy; n += 1) {
+    const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : tMax[1] < tMax[2] ? 1 : 2;
+    const length = (tMax[a] - t) * h;
+    t = tMax[a];
+    const c = at(g, i, j, k);
+    if (sim.kind[c] === GAS) {
+      const flame = stamp[c] === mark;
+      // Absorbed by soot along the segment (Section 4.6), outside the flame (and outside `from`).
+      const absorbs = !flame && c !== from;
+      const shades = fate !== null && c !== own;
+      if (absorbs || shades) {
+        const tau = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT] * length;
+        if (tau > 0) {
+          const lost = 1 - Math.exp(-tau);
+          if (shades) {
+            const s = shadow * lost;
+            shadow -= s;
+            if (flame) fate.cleared += s;
+          }
+          if (absorbs) {
+            const taken = left * lost;
+            const rise = taken / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
+            if (dep) dep.T[c] += rise;
+            else sim.T[c] += rise;
+            if (fate) fate.gas += taken;
+            left -= taken;
+          }
+        }
+      }
+    }
+    tMax[a] += tDelta[a];
+    if (a === 0) i += step[0];
+    else if (a === 1) j += step[1];
+    else k += step[2];
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) {
+      // Leaves the domain, counted.
+      if (dep) dep.out[0] += left;
+      if (fate) fate.out += left;
+      return n + 1;
+    }
+    const next = at(g, i, j, k);
+    if (sim.kind[next] !== GAS) {
+      const rise = left / Math.max(solidCapacity(sim, next), 1e-6);
+      const w = sim.wall ? sim.wall.index[next] : -1;
+      if (fate) fate.solid += left;
+      if (w >= 0 && a === (sim.wall.meta[w] & 3)) {
+        // A one-dimensional wall reached along its normal takes the ray on the
+        // face it crossed: its low end when the ray runs up the axis.
+        const end = step[a] > 0 ? 0 : 1;
+        if (dep) (end ? dep.hi : dep.lo)[w] += rise;
+        else wallEnd(sim, w, next, end, rise);
+        return n + 1;
+      }
+      if (dep) dep.Ts[next] += rise;
+      else sim.Ts[next] += rise;
+      return n + 1;
+    }
+  }
+  // Below the cut-off, or out of reach: what the ray still carries is
+  // absorbed in the cell it ended in, so no energy is lost.
+  if (left > 0 && i >= 0 && j >= 0 && k >= 0 && i < g.nx && j < g.ny && k < g.nz) {
+    const c = at(g, i, j, k);
+    if (sim.kind[c] === GAS) {
+      const rise = left / (sim.rho[c] * mixtureCp(sim.Y, c * NS) * sim.V);
+      if (dep) dep.T[c] += rise;
+      else sim.T[c] += rise;
+      if (fate) {
+        if (stamp[c] === mark) {
+          fate.stamped += left;
+          fate.stampedEnds += 1;
+        } else fate.gas += left;
+      }
+    } else {
+      const rise = left / Math.max(solidCapacity(sim, c), 1e-6);
+      if (dep) dep.Ts[c] += rise;
+      else sim.Ts[c] += rise;
+      if (fate) fate.solid += left;
+    }
+  }
+  return n;
+}
+
+// ------------------------------------------- a flame radiates its radiant fraction once (item 14)
+
+/**
+ * Item 14's stamp for one burner step (calibration plan 16.14, points 2 and
+ * 6; 16.15), or null for a burner with radiant fraction 0, which is as
+ * before. With item 12's record (`fl`) it is that record, whose mark has
+ * moved on already; otherwise a stamp per cell (Uint32), made once a run,
+ * whose mark moves on each step (0 is no step). `step` names the step the
+ * mark was set in, so the radiation stage reads only this step's flame.
+ * The step's b.rayFate starts at 0.
+ */
+function flameOnce(sim, b, fl) {
+  if (!(b.radiantFraction > 0)) return null;
+  let rec = fl || b.flame;
+  if (!rec) rec = b.flame = { stamp: new Uint32Array(sim.N), mark: 0, n: 0, cells: null, sum: null, dep: null };
+  if (!fl) rec.mark += 1;
+  rec.step = sim.steps;
+  const fate = b.rayFate || (b.rayFate = { stamped: 0, gas: 0, solid: 0, out: 0, cleared: 0, stampedEnds: 0 });
+  fate.stamped = 0;
+  fate.gas = 0;
+  fate.solid = 0;
+  fate.out = 0;
+  fate.cleared = 0;
+  fate.stampedEnds = 0;
+  return rec;
+}
+
+/** burnInCell, and with item 14 (without item 12) the cell, if fuel burnt there, stamped with the step's mark (plan 16.14, point 2). */
+function burnInStamp(sim, b, c, fuel) {
+  const burnt = burnInCell(sim, b, c, fuel);
+  if (burnt > 0) b.flame.stamp[c] = b.flame.mark;
+  return burnt;
+}
+
+/**
+ * Item 14 without item 12 (plan 16.14, point 4): the burner's rays as
+ * before, from the axis cell's centre along its `rays` directions turned by
+ * the golden angle each step, each carrying radiant / rays, absorbed nowhere
+ * in the axis cell and stopped at rayReach, their deposits made at once; but
+ * marched by burnerMarch, so they cross the step's flame without loss. The
+ * start, as fractions of the axis cell, is exactly march's. Tallies:
+ * burnerRadiatedOut (J), and b.rayFate.
+ */
+function axisRaysClear(sim, b, rec, radiant, rays) {
+  b.turn += Math.PI * (3 - Math.sqrt(5));
+  const cos = Math.cos(b.turn), sin = Math.sin(b.turn);
+  const i = Math.floor(b.origin[0]), j = Math.floor(b.origin[1]), k = Math.floor(b.origin[2]);
+  const centre = [b.origin[0] - i, b.origin[1] - j, b.origin[2] - k];
+  const fate = b.rayFate;
+  for (let r = 0; r < rays; r += 1) {
+    const x = b.dirs[r * 3], z = b.dirs[r * 3 + 2];
+    b.dir[0] = cos * x - sin * z;
+    b.dir[1] = b.dirs[r * 3 + 1];
+    b.dir[2] = sin * x + cos * z;
+    burnerMarch(sim, i, j, k, centre, b.dir, radiant / rays, rec, null, sim.P.rayReach, b.axis, fate);
+  }
+  sim.stats.burnerRadiatedOut = (sim.stats.burnerRadiatedOut || 0) + fate.out;
+}
+
+/** Item 14: the burner's stamp if it was set in this step (plan 16.14, point 3), else null. */
+function flameOfStep(sim) {
+  const b = sim.burner;
+  const rec = b && b.radiantFraction > 0 ? b.flame : null;
+  return rec && rec.step === sim.steps ? rec : null;
 }
 
 /**
