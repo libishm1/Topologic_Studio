@@ -196,6 +196,9 @@ function burner(h, porous = false, walls = null) {
         // Where a closure short of 1 can go: the mass the transport's floor added, and faces it clamped to a Courant number of 1.
         floorKg: +(sim.stats.massFloor ?? 0).toFixed(4),
         clampedFaces: sim.stats.courantClamped ?? 0,
+        // With --solver sourceExpansion=1 (plan 16.19, item 16): the moles the sources added and the volume they asked of the flow in open regions;
+        // and the volume of those moles the logarithm leaves to the density reset (plan 16.24 point 14).
+        ...(Number.isFinite(sim.stats.sourceMoles) ? { sourceMoles: +sim.stats.sourceMoles.toPrecision(6), sourceVolume: +sim.stats.sourceVolume.toPrecision(6), sourceShortfall: Number.isFinite(sim.stats.sourceShortfall) ? +sim.stats.sourceShortfall.toPrecision(6) : null } : {}),
         // Soot: released, and in the gas, on the surfaces and gone, each over it.
         soot: {
           releasedG: +(sim.stats.sootReleased * 1000).toFixed(2),
