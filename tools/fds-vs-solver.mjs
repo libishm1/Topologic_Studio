@@ -6,7 +6,10 @@
  * visibility, and when each node becomes untenable (60 C, or visibility under
  * 10 m) in each, as a JSON file beside the replay.
  *
- *   node tools/fds-vs-solver.mjs <file.ifc> <FDS run dir> <replay.json> <out.json>
+ *   node tools/fds-vs-solver.mjs <file.ifc> <FDS run dir> <replay.json> <out.json> [--contents none|statistical]
+ *
+ * The FDS input holds the burner alone, so by default our run has no contents
+ * either (like for like); --contents statistical keeps the app's fire load.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,11 +18,12 @@ import { runScene } from "../topologicpy-web-frontend/src/core/flamescapesRun.js
 import { storedRunFromReplay } from "../topologicpy-web-frontend/src/core/fdsReplay.js";
 
 const [file, runDir, replayFile, outFile] = process.argv.slice(2);
+const withContents = process.argv.includes("--contents") && process.argv[process.argv.indexOf("--contents") + 1] === "statistical";
 if (!outFile) throw new Error("usage: node tools/fds-vs-solver.mjs <file.ifc> <FDS run dir> <replay.json> <out.json>");
 const name = path.basename(file, ".ifc").replace(/[^A-Za-z0-9_-]/g, "_");
 const meta = JSON.parse(await readFile(path.join(runDir, `${name}.grid.json`), "utf8"));
 
-const { nodes, scene } = await exampleScene(file, { fire: meta.fire, doors: meta.doors ?? "closed", maxCells: meta.maxCells ?? 30000 });
+const { nodes, scene } = await exampleScene(file, { fire: meta.fire, doors: meta.doors ?? "closed", maxCells: meta.maxCells ?? 30000, contents: withContents ? null : { mode: "none" } });
 
 const t0 = performance.now();
 const ours = runScene(scene, { nodes: nodes, upAxis: "y", horizon: meta.horizon, frameSeconds: meta.frameSeconds });
@@ -56,7 +60,7 @@ for (let v = 0; v < n; v += 1) {
   else if (a) onlyO += 1;
   else if (b) onlyF += 1;
 }
-const summary = { example: meta.source, nodes: n, frames: K, solverSeconds: +seconds.toFixed(1), untenable: { both, oursOnly: onlyO, fdsOnly: onlyF, oursEarlierOfBoth: earlier, meanLeadOfOursS: both ? +(-gap / both).toFixed(1) : null } };
+const summary = { example: meta.source, doors: meta.doors ?? "closed", contents: withContents ? "statistical" : "none", nodes: n, frames: K, solverSeconds: +seconds.toFixed(1), untenable: { both, oursOnly: onlyO, fdsOnly: onlyF, oursEarlierOfBoth: earlier, meanLeadOfOursS: both ? +(-gap / both).toFixed(1) : null } };
 await writeFile(outFile, JSON.stringify({ ...summary, frames }, null, 1));
 console.log(JSON.stringify(summary));
 for (const f of frames.filter((_, k) => (k + 1) % 6 === 0)) console.log(`${String(f.t).padStart(4)} s  HRR ours ${String(f.hrrOurs).padStart(7)} FDS ${String(f.hrrFds.toFixed(1)).padStart(7)} kW | max T ours ${f.maxTOurs} FDS ${f.maxTFds} | mean |dT| ${f.meanAbsDT} | over 60 C ours ${f.over60Ours} FDS ${f.over60Fds} | vis<10 m ours ${f.visUnder10Ours} FDS ${f.visUnder10Fds}`);

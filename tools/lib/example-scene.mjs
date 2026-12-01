@@ -28,9 +28,10 @@ export function seedNode(nodes) {
 
 /**
  * { geo, nodes, fire, scene } for an IFC file. fire: [x, y, z] or null (the
- * seed node); doors: "open" (the app's default) or "closed" (every leaf).
+ * seed node); doors: "open" (the app's default) or "closed" (every leaf);
+ * contents: buildScene's (null, the statistical fire load as the app; {mode: "none"}, the burner alone).
  */
-export async function exampleScene(file, { fire = null, doors = "open", maxCells = 30000 } = {}) {
+export async function exampleScene(file, { fire = null, doors = "open", maxCells = 30000, contents = null } = {}) {
   const geo = await extract(file, { withDoorFlags: true });
   const nodes = buildLatticeGraph({ ...geo, upAxis: "y", spacing: 0.5, agentHeight: 0.75 }).points;
   const origin = fire || (() => { const s = seedNode(nodes); return [nodes[s * 3], nodes[s * 3 + 1], nodes[s * 3 + 2]]; })();
@@ -38,6 +39,6 @@ export async function exampleScene(file, { fire = null, doors = "open", maxCells
   const leaves = (geo.doors || []).filter((m) => m.kind !== "opening");
   const base = { ...geo, doors: doors === "closed" ? leaves : [] };
   const withFloors = slabsMissing(geo.floors, geo.spaces) ? { ...base, floors: [...geo.floors, ...floorsFromSpaces(geo.spaces)] } : base;
-  const scene = buildScene(withFloors, { upAxis: "y", fire: origin, maxCells, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class") });
+  const scene = buildScene(withFloors, { upAxis: "y", fire: origin, maxCells, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class"), contents });
   return { geo, nodes, fire: origin, scene };
 }

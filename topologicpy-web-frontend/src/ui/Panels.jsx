@@ -3754,7 +3754,7 @@ export function SimulatePanel({
               onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
               options={[{ value: "solver", label: "Flamescapes" }, { value: "fds", label: "FDS (imported)" }]}
             />
-            <p className="field__hint">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid and fire and replayed here. Only the examples that have one, on the default graph.</p>
+            <p className="field__hint">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid with doors open, and replayed here. It burns the class A design-fire item alone, at the middle of the ground floor, not the room contents and not the origin placed here. Only the examples that have one.</p>
             <Toggle
               label="Keep finished runs in this browser"
               checked={settings.flamescapesKeepRuns}
