@@ -454,6 +454,15 @@ export const DEFAULTS = Object.freeze({
   // before, and sim.Yi is null. CPU only, as oxygenLimit. Off until its
   // checks pass and the user agrees.
   twoStepCO: 0,
+  // Burner vapour (FDS work list, 2026-12-01): the prescribed burner burns
+  // what its own cells' oxygen allows, and the rest of its fuel becomes fuel
+  // vapour in those cells, of the burner's own fuel (a kind of its own),
+  // carried by the flow and burnt by the gas combustion where it meets
+  // oxygen, instead of being burnt breadth-first in the nearest cells with
+  // oxygen out to the flame height. In an oxygen-starved room that placed the
+  // burner's heat in the doorway and its incoming air (ISOHept26, 2026-11-30).
+  // 0 leaves the burner as before. CPU only, as oxygenLimit. Off until its checks pass and the user agrees.
+  burnerVapour: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -850,6 +859,13 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // vapour's heat released in the gas (J), and the faces past onset.
     stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
   };
+  // Burner vapour: the burner's fuel as a kind of its own, for the vapour its cells cannot burn (burnerStep).
+  if (P.burnerVapour > 0 && sim.burner) {
+    sim.burner.vapourKind = fuels.length;
+    fuels.push(scene.burner.fuel || METHANE);
+    stoich.push(sim.burner.stoich);
+    sim.burner.vapour = 0;
+  }
   // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
   sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
   if (sim.limits && sim.burner) sim.burner.limit = oxygenLimitOf(scene.burner.fuel || METHANE);
@@ -5360,6 +5376,22 @@ export function burnerStep(sim, dt) {
   for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
   // The burner's own cells beyond those its flame reached, then the cells round them.
   for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
+  // Burner vapour: what its own cells could not burn becomes fuel vapour in them, for the gas combustion.
+  let vapourHeat = 0;
+  if (b.vapourKind !== undefined && left > 1e-12) {
+    const Ta = sim.P.ambient;
+    const share = left / b.cells.length;
+    sim.fuelVapourKind ??= new Uint8Array(sim.N);
+    for (const c of b.cells) {
+      const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+      addGas(sim, c, SPECIES.FUEL, share);
+      sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+      sim.fuelVapourKind[c] = b.vapourKind;
+    }
+    b.vapour += left;
+    vapourHeat = left * H;
+    left = 0;
+  }
   if (left > 1e-12) {
     const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
     for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
@@ -5368,7 +5400,7 @@ export function burnerStep(sim, dt) {
   b.pending = left * H;
   // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
   // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
-  const burnt = b.two ? b.stepHeat : E - b.pending;
+  const burnt = b.two ? b.stepHeat : E - b.pending - vapourHeat;
   b.flameRate = burnt / dt;
   if (!(burnt > 0)) {
     if (b.lateRadiant > 0) lateToGas(sim, b);

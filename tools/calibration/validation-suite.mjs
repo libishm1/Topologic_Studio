@@ -418,12 +418,14 @@ async function runCase(c) {
   const burnoutHeat = c.burnoutHeat ? { burnoutHeat: 1 } : {};
   // --gas-radiation (plan 16.43, item 8, second attempt): the gas's CO2 and H2O radiate; the tables are read only then.
   const gasRadiation = c.gasRadiation ? { gasRadiation: 1 } : {};
+  // --burner-vapour (FDS work list, 2026-12-01): the burner's unburnt fuel becomes vapour in its cells.
+  const burnerVapour = c.burnerVapour ? { burnerVapour: 1 } : {};
   // --oxygen-limit (plan 16.61, item 4): no gas fuel burns under its oxygen limit.
   const oxygenLimit = c.oxygenLimit ? { oxygenLimit: 1 } : {};
   // --two-step-co (plan 16.61, item 5): the burner's fuel burns to CO first, then to its final yields.
   const twoStepCO = c.twoStepCO ? { twoStepCO: 1 } : {};
   const gasTables = c.gasRadiation ? { gasTables: (await import(pathToFileURL(path.join(core, "gasRadiation.js")).href)).gasTablesFrom(readFileSync(c.gasTables)) } : {};
-  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...gasTables, ...sourceExpansion, ...burnoutHeat, ...oxygenLimit, ...twoStepCO, ...c.solver });
+  const sim = F.createSolver(scene, { contentsFuel: INERT_FUEL, ignitionFuel: INERT_FUEL, seed: 1, ambient: Ta, ...(inert ? { inert } : {}), ...(leakage ? { leakage } : {}), ...surfaceRayStart, ...surfaceEmitFloor, ...burnerFlameRays, ...flameRadiantOnce, ...gasRadiation, ...gasTables, ...sourceExpansion, ...burnoutHeat, ...oxygenLimit, ...twoStepCO, ...burnerVapour, ...c.solver });
   // Whether the solver took the walls' materials (a solver without options.inert keeps its stone).
   let wallCheck = null;
   if (inert) {
@@ -465,6 +467,11 @@ async function runCase(c) {
   // (flamescapes.js surfaceTemperature): the one-dimensional wall's end node when the face is on the wall's
   // normal, else the solid cell's Ts. With no such face in the grid the device has none (wall: NaN).
   let bead = null;
+  // FLAMESCAPES_DIAG=<room box x0,x1,y0,y1,z0,z1 in FDS m> (diagnostic, 2026-11-30, uncommitted): the walls
+  // facing the room (layered or lumped, how thick), every open face between the room box and the outside,
+  // the heat through each, and the door's profile at set times. Written to <json>.diag.json.
+  const DIAG_BOX = process.env.FLAMESCAPES_DIAG ? process.env.FLAMESCAPES_DIAG.split(",").map(Number) : null;
+  let diag = null;
   const DIRS6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   const ijk = (cc) => [cc % grid.nx, Math.floor(cc / grid.nx) % grid.ny, Math.floor(cc / (grid.nx * grid.ny))];
   const beadStore = (ok) => {
@@ -574,17 +581,70 @@ async function runCase(c) {
     probes = probes.map((p) => ({ ...p, cell: L.deviceCell(G, p.x, p.y, p.z, ok) }));
     if (T.doorFlow) {
       const f = T.doorFlow;
-      const iF = Math.round((f.plane - grid.origin[0]) / h);
       const faces = [];
-      for (let k = 0; k < grid.nz; k += 1) for (let j = 0; j < grid.ny; j += 1) {
-        const [, y, z] = G.centre(iF, j, k);
-        if (y < f.y[0] || y > f.y[1] || z < f.z[0] || z > f.z[1] || iF < 1 || iF >= grid.nx) continue;
-        const a = G.at(iF - 1, j, k), b = G.at(iF, j, k);
-        if (!ok(a) || !ok(b)) continue;
-        // inward +1: +x leads into the room, so the cell at iF - 1 is outside.
-        faces.push({ u: uAt(iF, j, k), outside: f.inward > 0 ? a : b, inside: f.inward > 0 ? b : a });
+      if (f.axis === "y") {
+        // A door in a wall facing FDS y (diagnostic, 2026-11-30): the solver's k faces (FDS y is the solver's k).
+        const kF = Math.round((f.plane - grid.origin[2]) / h);
+        for (let j = 0; j < grid.ny; j += 1) for (let i = 0; i < grid.nx; i += 1) {
+          const [x, , z] = G.centre(i, j, kF);
+          if (x < f.x[0] || x > f.x[1] || z < f.z[0] || z > f.z[1] || kF < 1 || kF >= grid.nz) continue;
+          const a = G.at(i, j, kF - 1), b = G.at(i, j, kF);
+          if (!ok(a) || !ok(b)) continue;
+          faces.push({ w: wAt(i, j, kF), outside: f.inward > 0 ? a : b, inside: f.inward > 0 ? b : a });
+        }
+        doorFlow = { faces, inward: f.inward, area: faces.length * h * h, plane: grid.origin[2] + kF * h, axis: "y" };
+      } else {
+        const iF = Math.round((f.plane - grid.origin[0]) / h);
+        for (let k = 0; k < grid.nz; k += 1) for (let j = 0; j < grid.ny; j += 1) {
+          const [, y, z] = G.centre(iF, j, k);
+          if (y < f.y[0] || y > f.y[1] || z < f.z[0] || z > f.z[1] || iF < 1 || iF >= grid.nx) continue;
+          const a = G.at(iF - 1, j, k), b = G.at(iF, j, k);
+          if (!ok(a) || !ok(b)) continue;
+          // inward +1: +x leads into the room, so the cell at iF - 1 is outside.
+          faces.push({ u: uAt(iF, j, k), outside: f.inward > 0 ? a : b, inside: f.inward > 0 ? b : a });
+        }
+        doorFlow = { faces, inward: f.inward, area: faces.length * h * h, plane: grid.origin[0] + iF * h };
       }
-      doorFlow = { faces, inward: f.inward, area: faces.length * h * h, plane: grid.origin[0] + iF * h };
+    }
+    if (DIAG_BOX) {
+      const [bx0, bx1, by0, by1, bz0, bz1] = DIAG_BOX;
+      const inBox = (cc) => {
+        const [x, y, z] = G.centre(...ijk(cc));
+        return x > bx0 && x < bx1 && y > by0 && y < by1 && z > bz0 && z < bz1;
+      };
+      // FDS-axis name of a solver direction d: solver i, j, k are FDS x, z, y.
+      const NAME = ["+x", "-x", "+z", "-z", "+y", "-y"];
+      const walls = {}, openings = [];
+      for (let cc = 0; cc < sim.N; cc += 1) {
+        if (!ok(cc) || !inBox(cc)) continue;
+        const [a0, b0, e0] = ijk(cc);
+        for (let d = 0; d < 6; d += 1) {
+          const ii = a0 + DIRS6[d][0], jj = b0 + DIRS6[d][1], kk = e0 + DIRS6[d][2];
+          if (ii < 0 || jj < 0 || kk < 0 || ii >= grid.nx || jj >= grid.ny || kk >= grid.nz) { openings.push({ dir: NAME[d], cell: cc, edge: true }); continue; }
+          const n = G.at(ii, jj, kk);
+          if (sim.kind[n] === F.SOLID) {
+            let thick = 0;
+            for (let q = 1; q < 50; q += 1) {
+              const i2 = a0 + q * DIRS6[d][0], j2 = b0 + q * DIRS6[d][1], k2 = e0 + q * DIRS6[d][2];
+              if (i2 < 0 || j2 < 0 || k2 < 0 || i2 >= grid.nx || j2 >= grid.ny || k2 >= grid.nz) { thick = `${thick}+edge`; break; }
+              if (sim.kind[G.at(i2, j2, k2)] !== F.SOLID) break;
+              thick += 1;
+            }
+            const W = sim.wall, w = W?.index ? W.index[n] : -1;
+            const layered = w >= 0 && d >> 1 === (W.meta[w] & 3);
+            const key = `${NAME[d]} thick ${thick} ${layered ? "layered" : "lumped"}`;
+            walls[key] = (walls[key] || 0) + 1;
+          } else if (!inBox(n)) {
+            const [x, y, z] = G.centre(ii, jj, kk);
+            openings.push({ dir: NAME[d], inside: cc, outside: n, d, at: [+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)], heatMJ: 0, massKg: 0 });
+          }
+        }
+      }
+      diag = { box: DIAG_BOX, wallFaces: walls, openings, door: {} };
+      // Where the burner may burn its fuel: its breadth-first reach, the cells outside the room box, by distance.
+      const B = sim.burner;
+      if (B && B.reach) diag.reachOutside = Array.from(B.reach).map((cc, q) => ({ cc, d: B.reachDist[q] })).filter(({ cc }) => !inBox(cc)).map(({ cc, d }) => ({ d, at: G.centre(...ijk(cc)).map((v) => +v.toFixed(2)) }));
+      if (B) diag.burner = { cells: B.cells?.length, reach: B.reach?.length, h: B.h, diameterUsed: B.diameterUsed };
     }
     if (c.storeBead) bead = beadStore(ok);
     let n = 0;
@@ -613,7 +673,7 @@ async function runCase(c) {
   // Each second's readings, from the end of the first second (when the devices are connected).
   const seconds = [];
   let treeT = [], pointV = [], probeV = [];
-  const flowIn = [], flowOut = [];
+  const flowIn = [], flowOut = [], flowHeatOut = [];
   const doorU = [];
   let speed = 0, mostSubsteps = 1, health = null, peakSpeed = 0;
   // Where the fire's heat is, about ten times a run (MJ; the model's own, no measurement, for the diagnosis
@@ -713,18 +773,52 @@ async function runCase(c) {
     });
     if (door) doorU.push(Float32Array.from(door.faces, ([a, b]) => 0.5 * (sim.u[a] + sim.u[b])));
     probes.forEach((p, q) => probeV[q].push(p.cell ? +(p.sign * along(p.axis, p.cell)).toFixed(3) : null));
+    if (diag) {
+      // Heat and mass out through each opening face over this second (the state after it, times 1 s).
+      for (const o of diag.openings) {
+        if (o.edge) continue;
+        const [a0, b0, e0] = ijk(o.inside), dd = DIRS6[o.d];
+        const face = dd[0] ? uAt(a0 + (dd[0] > 0 ? 1 : 0), b0, e0) : dd[1] ? vAt(a0, b0 + (dd[1] > 0 ? 1 : 0), e0) : wAt(a0, b0, e0 + (dd[2] > 0 ? 1 : 0));
+        const vel = (dd[0] ? sim.u : dd[1] ? sim.v : sim.w)[face] * (dd[0] || dd[1] || dd[2]);
+        const from = vel > 0 ? o.inside : o.outside;
+        o.massKg += vel * sim.rho[from] * h * h;
+        o.heatMJ += (vel * sim.rho[from] * h * h * 1005 * (sim.T[from] - Ta)) / 1e6;
+      }
+      if (doorFlow && [100, 150, 200, 250, 300, 400, 500, 590].includes(end)) {
+        diag.door[end] = doorFlow.faces.map((fc) => {
+          const [, , z] = G.centre(...ijk(fc.inside));
+          return { z: +z.toFixed(2), wIn: +(doorFlow.inward * sim.w[fc.w]).toFixed(3), Tin: +(sim.T[fc.inside] - KELVIN).toFixed(0), Tout: +(sim.T[fc.outside] - KELVIN).toFixed(0), rhoIn: +sim.rho[fc.inside].toFixed(3) };
+        });
+      }
+    }
     if (doorFlow) {
-      let fin = 0, fout = 0;
+      let fin = 0, fout = 0, hout = 0;
       for (const fc of doorFlow.faces) {
-        const un = doorFlow.inward * sim.u[fc.u];
+        const un = doorFlow.inward * (fc.w != null ? sim.w[fc.w] : sim.u[fc.u]);
         if (un > 0) fin += un * sim.rho[fc.outside] * h * h;
-        else fout -= un * sim.rho[fc.inside] * h * h;
+        else {
+          fout -= un * sim.rho[fc.inside] * h * h;
+          // The heat the outflow carries above ambient, kW (cp 1005 J/(kg K); diagnostic, 2026-11-30).
+          hout -= (un * sim.rho[fc.inside] * h * h * 1005 * (sim.T[fc.inside] - Ta)) / 1000;
+        }
       }
       flowIn.push(+fin.toFixed(4));
       flowOut.push(+fout.toFixed(4));
+      flowHeatOut.push(+hout.toFixed(2));
     }
   }
   const ran = performance.now();
+  if (diag && process.env.FLAMESCAPES_DIAG_OUT) {
+    const opens = {};
+    for (const o of diag.openings) {
+      const key = o.edge ? `${o.dir} grid edge` : `${o.dir} to (${o.at.join(", ")})`;
+      const r = (opens[key] ||= { faces: 0, heatMJ: 0, massKg: 0 });
+      r.faces += 1;
+      r.heatMJ += o.heatMJ || 0;
+      r.massKg += o.massKg || 0;
+    }
+    writeFileSync(process.env.FLAMESCAPES_DIAG_OUT, JSON.stringify({ box: diag.box, wallFaces: diag.wallFaces, openings: opens, door: diag.door, burner: diag.burner, reachOutside: diag.reachOutside }, null, 1) + "\n");
+  }
   health ||= { ok: true, maxSpeed: +peakSpeed.toFixed(2), substeps: mostSubsteps };
   // Each tree's open cells around head height (centres 1.5 - h to 2.0 + h over the column's model floor),
   // their 1 s temperatures (K, from 1 s on), kept so that head-height temperature (plan 13.2 item 1) is
@@ -820,7 +914,7 @@ async function runCase(c) {
   pairs.push(...head.pairs);
   // Opening probes, neutral planes and door mass flow (13.2 items 4, 5): lib/probes.mjs, as on stored runs.
   const probeSeries = Object.fromEntries(probes.map((p, q) => [p.id, probeV[q] || []]));
-  const flowSeries = doorFlow ? { in: flowIn, out: flowOut } : null;
+  const flowSeries = doorFlow ? { in: flowIn, out: flowOut, heatOut: flowHeatOut, faces: doorFlow.faces.length, plane: doorFlow.plane } : null;
   const PR = await import("./lib/probes.mjs");
   const probed = PR.probePairs({ dataset, cell: h, horizon, health, series: { from: 1, step: 1, probes: probeSeries, doorFlow: flowSeries } }, T);
   pairs.push(...probed.pairs);
@@ -1244,6 +1338,8 @@ async function main() {
   }
   // --oxygen-limit (plan 16.61, item 4).
   const oxygenLimitOn = args.includes("--oxygen-limit");
+  // --burner-vapour (FDS work list, 2026-12-01).
+  const burnerVapourOn = args.includes("--burner-vapour");
   if (oxygenLimitOn && !("oxygenLimit" in F.DEFAULTS)) {
     rmSync(snapshot.dir, { recursive: true, force: true });
     throw new Error(`--oxygen-limit: the solver${rev ? ` at ${rev}` : ""} has no item 4 (plan 16.61)`);
@@ -1280,7 +1376,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}), ...(oxygenLimitOn ? { oxygenLimit: true } : {}), ...(twoStepCOOn ? { twoStepCO: true } : {}) });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}), ...(oxygenLimitOn ? { oxygenLimit: true } : {}), ...(twoStepCOOn ? { twoStepCO: true } : {}), ...(burnerVapourOn ? { burnerVapour: true } : {}) });
       }
     }
   }
@@ -1330,7 +1426,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), ...(twoStepCOOn ? { twoStepCO: "on: the burner's fuel burns in two steps, to CO first (--two-step-co; plan 16.61, item 5)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), ...(twoStepCOOn ? { twoStepCO: "on: the burner's fuel burns in two steps, to CO first (--two-step-co; plan 16.61, item 5)" } : {}), ...(burnerVapourOn ? { burnerVapour: "on: the burner's unburnt fuel becomes vapour in its cells, carried and burnt by the gas (--burner-vapour)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);
