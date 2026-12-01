@@ -253,6 +253,66 @@ export function occupancy(grid, fraction) {
   return solid;
 }
 
+/**
+ * Openings snapped as FDS snaps a HOLE (FDS work list, 2026-12-01; the hole
+ * rule of plan 13.21, item 9, without its full re-voxelisation): after
+ * occupancy, each opening box clears the solid cells it covers, its edges
+ * rounded to the nearest cell plane across the opening (FDS read.f90: NINT on
+ * each face), and every cell it touches through the wall's thickness (its
+ * thinnest axis). The seal rule alone narrows an opening by a cell, or a cell
+ * per side: Steckler's 0.74 m door is 0.40 m wide on 0.20 m cells.
+ *
+ * boxes: [lo0, hi0, lo1, hi1, lo2, hi2] in the grid's local axes, metres. A
+ * box thicker than `maxThickness` through its thinnest axis (an opening in a
+ * wall not aligned with the grid: its box spans a wedge of the wall) is
+ * skipped. The thinnest axis is taken as the wall's, so a hole narrower than
+ * its wall is thick opens across its narrow side (doors are wider than walls).
+ * Cleared cells lose their fractions too. Changes `solid` and
+ * `fraction` in place; returns {opened, cleared, narrow, skipped}: openings
+ * that opened cells, cells cleared, openings narrower than half a cell (closed,
+ * as in FDS) and boxes skipped.
+ */
+export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } = {}) {
+  const { nx, ny, nz, h, origin } = grid;
+  const n = [nx, ny, nz];
+  const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0 };
+  for (const b of boxes) {
+    const size = [b[1] - b[0], b[3] - b[2], b[5] - b[4]];
+    const through = size.indexOf(Math.min(...size));
+    if (size[through] > maxThickness) {
+      out.skipped += 1;
+      continue;
+    }
+    const lo = [0, 0, 0], hi = [0, 0, 0];
+    for (let e = 0; e < 3; e += 1) {
+      const a = (b[2 * e] - origin[e]) / h, z = (b[2 * e + 1] - origin[e]) / h;
+      // Across the opening, the nearest plane; through the wall, every cell touched.
+      [lo[e], hi[e]] = e === through ? [Math.floor(a + 1e-6), Math.ceil(z - 1e-6)] : [Math.round(a), Math.round(z)];
+      lo[e] = Math.max(0, lo[e]);
+      hi[e] = Math.min(n[e], hi[e]);
+    }
+    if (hi.some((x, e) => x <= lo[e])) {
+      out.narrow += 1;
+      continue;
+    }
+    let cleared = 0;
+    for (let k = lo[2]; k < hi[2]; k += 1) {
+      for (let j = lo[1]; j < hi[1]; j += 1) {
+        for (let i = lo[0]; i < hi[0]; i += 1) {
+          const c = i + nx * (j + ny * k);
+          if (!solid[c]) continue;
+          solid[c] = 0;
+          fraction.fill(0, c * MATERIALS, (c + 1) * MATERIALS);
+          cleared += 1;
+        }
+      }
+    }
+    out.cleared += cleared;
+    out.opened += cleared > 0;
+  }
+  return out;
+}
+
 /** Rays per cell side so that rays are at most `spacing` apart (thin walls are not missed). */
 export function raysFor(grid, spacing = 0.05) {
   return Math.max(2, Math.ceil(grid.h / spacing));

@@ -342,7 +342,8 @@ export function solidBoxes(geo, h, { only = null } = {}) {
  * `snap` is occupancy's rule: "seal" (the default) or "nearest" (plan 13.21,
  * item 9: every face to its nearest cell plane, voxelize.js snapNearest),
  * which needs a voxeliser that has it (a --solver-rev snapshot older than
- * the item does not).
+ * the item does not), or "holes" (2026-12-01): the seal rule, then each HOLE
+ * and open vent to its nearest cell planes (voxelize.js snapHoles).
  * Returns {grid, fraction, solid, domain, bbox, toCell, centre}.
  */
 export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
@@ -354,6 +355,10 @@ export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
   const fraction = Vx.volumeFractions(grid, meshes, { rays: Vx.raysFor(grid) });
   if (snap === "nearest" && !Vx.snapNearest) throw new Error('snap "nearest": this voxeliser has no snapNearest (plan 13.21); run on a solver that holds it');
   const solid = Vx.occupancy(grid, fraction, { snap, meshes });
+  // "holes" (2026-12-01): the seal rule, then each HOLE and open vent snapped to its nearest cell planes (snapHoles).
+  // FDS (x, y, z) to the grid's local axes (x, z, y).
+  const local = (xb) => [xb[0], xb[1], xb[4], xb[5], xb[2], xb[3]];
+  const holes = snap === "holes" ? Vx.snapHoles(grid, solid, fraction, [...geo.holes, ...openings].map(local)) : null;
   const at = (i, j, k) => i + grid.nx * (j + grid.ny * k);
   /** The cell (i, j, k) holding an FDS point (x, y, z), clamped to the grid. */
   const toCell = (x, y, z) => [
@@ -363,7 +368,7 @@ export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
   ];
   /** A cell's centre in FDS coordinates. */
   const centre = (i, j, k) => [origin[0] + (i + 0.5) * h, origin[2] + (k + 0.5) * h, origin[1] + (j + 0.5) * h];
-  return { grid, fraction, solid, domain, bbox, openings, at, toCell, centre, boxes: boxes.length };
+  return { grid, fraction, solid, domain, bbox, openings, at, toCell, centre, boxes: boxes.length, ...(holes ? { holes } : {}) };
 }
 
 /**
