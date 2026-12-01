@@ -14,8 +14,9 @@
  *   - the fuel: FDS's simple chemistry with the scene fuel's heat of
  *     combustion and yields (FUEL='PROPANE' carries them; its own formula only
  *     sets the stoichiometry);
- *   - output for replay: PLOT3D of temperature, soot density, CO and O2 volume
- *     fractions and visibility every frame, and DEVCs at the given points.
+ *   - output for replay: PLOT3D of temperature, soot density and the CO, CO2
+ *     and O2 volume fractions every frame (the app's node readings; visibility
+ *     follows from soot as the app's does), and DEVCs at the given points.
  *
  * Only the scene's up axis "y" is supported, the app's.
  */
@@ -78,7 +79,7 @@ export function fdsInput(scene, { chid = "flamescapes", title = "Flamescapes sce
   add(`&HEAD CHID='${chid}', TITLE='${title.replace(/'/g, "")}' /`);
   add(`&MESH IJK=${grid.nx},${grid.nz},${grid.ny}, XB=${xb(boxXB(grid, [0, grid.nx, 0, grid.ny, 0, grid.nz]))} /`);
   add(`&TIME T_END=${num(horizon)} /`);
-  add(`&DUMP DT_DEVC=${num(frameSeconds)}, DT_PL3D=${num(frameSeconds)}, PLOT3D_QUANTITY(1:5)='TEMPERATURE','DENSITY','VOLUME FRACTION','VOLUME FRACTION','VISIBILITY', PLOT3D_SPEC_ID(2:4)='SOOT','CARBON MONOXIDE','OXYGEN' /`);
+  add(`&DUMP DT_DEVC=${num(frameSeconds)}, DT_PL3D=${num(frameSeconds)}, PLOT3D_QUANTITY(1:5)='TEMPERATURE','DENSITY','VOLUME FRACTION','VOLUME FRACTION','VOLUME FRACTION', PLOT3D_SPEC_ID(2:5)='SOOT','CARBON MONOXIDE','CARBON DIOXIDE','OXYGEN' /`);
   if (burner) {
     const fuel = burner.fuel || {};
     const y = fuel.yields || {};
