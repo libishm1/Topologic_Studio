@@ -48,3 +48,19 @@ test("readings are carried to the page's nodes by position, whatever their order
   assert.deepEqual(Array.from(frames[0].T), [12, 10, 11, 20]);
   assert.equal(matched, 0.75);
 });
+
+test("a model the page has moved: the replay's nodes and smoke are moved with it", () => {
+  const replay = {
+    source: "x", n: 3, K: 1, frameSeconds: 5, grid: { nx: 1, ny: 1, nz: 1, h: 1 }, hrr: [0],
+    nodes: b64(Float32Array.from([0, 0, -10, 4, 0, -10, 4, 2, -2])),
+    fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f) => [f, b64(Float32Array.from([10, 11, 12]))])),
+    smoke: [{ positions: b64(Float32Array.from([2, 1, -6])), opacity: b64(Uint8Array.from([9])), size: 1 }],
+  };
+  // The same nodes 5.5 m further along z, in another order.
+  const page = Float32Array.from([4, 2, 3.5, 0, 0, -4.5, 4, 0, -4.5]);
+  const { frames, matched, shift } = storedRunFromReplay(replay, page);
+  assert.deepEqual(shift, [0, 0, 5.5]);
+  assert.equal(matched, 1);
+  assert.deepEqual(Array.from(frames[0].T), [12, 10, 11]);
+  assert.deepEqual(Array.from(frames[0].smoke.positions), [2, 1, -0.5]);
+});

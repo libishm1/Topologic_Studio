@@ -44,16 +44,49 @@ export function matchNodes(replayNodes, nodes, reach = 0.5) {
   return out;
 }
 
+/** The centre of a flat (x, y, z) list's bounding box, and its per-axis medians. */
+function centre(points) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i += 1) {
+    lo[i % 3] = Math.min(lo[i % 3], points[i]);
+    hi[i % 3] = Math.max(hi[i % 3], points[i]);
+  }
+  return lo.map((v, a) => (v + hi[a]) / 2);
+}
+function medians(points) {
+  return [0, 1, 2].map((a) => {
+    const v = points.filter((_, i) => i % 3 === a).sort((x, y) => x - y);
+    return v[Math.floor(v.length / 2)];
+  });
+}
+
 /**
  * The stored run. With the page's graph nodes, the readings are carried to
  * them by position (matchNodes) and `matched` gives the share that found a
- * replay node; without, the replay's own nodes are kept.
+ * replay node; without, the replay's own nodes are kept. The page may place
+ * the model elsewhere (the viewer recentres it), so the replay's nodes and
+ * smoke are first moved by `shift`: of none, the difference of the two node
+ * sets' bounding-box centres and that of their medians, the one that matches
+ * the most nodes.
  */
 export function storedRunFromReplay(replay, nodes = null) {
   const { K, frameSeconds, grid } = replay;
   const fields = Object.fromEntries(Object.entries(replay.fields).map(([f, b64]) => [f, floats(b64)]));
   for (const [f, a] of Object.entries(fields)) if (a.length !== replay.n * K) throw new Error(`FDS replay: ${f} holds ${a.length} values, not ${replay.n} nodes x ${K} frames`);
-  const map = nodes && replay.nodes ? matchNodes(floats(replay.nodes), nodes) : null;
+  let shift = [0, 0, 0];
+  let map = null;
+  if (nodes && replay.nodes) {
+    const own = floats(replay.nodes);
+    const page = Array.from(nodes), mine = Array.from(own);
+    const [c1, c2, m1, m2] = [centre(page), centre(mine), medians(page), medians(mine)];
+    let best = -1;
+    for (const s of [[0, 0, 0], c1.map((v, i) => v - c2[i]), m1.map((v, i) => v - m2[i])]) {
+      const moved = own.map((v, i) => v + s[i % 3]);
+      const m = matchNodes(moved, nodes);
+      const hits = m.reduce((n, r) => n + (r >= 0), 0);
+      if (hits > best) [best, map, shift] = [hits, m, s];
+    }
+  }
   const n = map ? map.length : replay.n;
   const matched = map ? map.reduce((s, r) => s + (r >= 0), 0) / Math.max(1, n) : 1;
   const frames = [];
@@ -70,7 +103,7 @@ export function storedRunFromReplay(replay, nodes = null) {
       k, time: (k + 1) * frameSeconds, T, vis: at("vis"), co: at("co"), soot: at("soot"), co2: at("co2"), o2: at("o2"),
       detectors: null, sprinklers: null, hrr: replay.hrr[k] ?? 0, maxT: T.reduce((m, x) => Math.max(m, x), -Infinity),
       embers: 0, spots: 0, burnt: 0, particles: null,
-      smoke: cloud ? { positions: floats(cloud.positions), opacity: bytes(cloud.opacity), size: cloud.size } : null,
+      smoke: cloud ? { positions: floats(cloud.positions).map((v, i) => v + shift[i % 3]), opacity: bytes(cloud.opacity), size: cloud.size } : null,
     });
   }
   const cells = grid.nx * grid.ny * grid.nz;
@@ -80,5 +113,5 @@ export function storedRunFromReplay(replay, nodes = null) {
     setupMs: 0, restarted: false, resized: false, openings: null, frames: K, imported: replay.source,
   };
   const result = { n, K, frameSeconds, horizon: K * frameSeconds, hrr: Float32Array.from(replay.hrr), stats: {}, health: { ok: true }, sprinklers: null, source: replay.source };
-  return { info, frames, result, savedAt: null, matched };
+  return { info, frames, result, savedAt: null, matched, shift };
 }
