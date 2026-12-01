@@ -5,7 +5,7 @@
  * class A item), written by src/core/fdsExport.js, with the grid saved beside
  * it so that FDS's results can be read back onto the same cells.
  *
- *   node tools/fds-export-example.mjs <file.ifc> <out dir> [--cells 30000] [--horizon 300] [--frame 5] [--doors open|closed]
+ *   node tools/fds-export-example.mjs <file.ifc> <out dir> [--cells 30000] [--horizon 300] [--frame 5] [--doors open|closed] [--snap-doors]
  *
  * Writes <out dir>/<name>.fds and <out dir>/<name>.grid.json.
  */
@@ -28,7 +28,8 @@ const doors = flag("--doors", "open");  // as the app's Doors setting: open (its
 const name = path.basename(file, ".ifc").replace(/[^A-Za-z0-9_-]/g, "_");
 
 
-const { fire, scene } = await exampleScene(file, { doors, maxCells });
+const snapDoors = args.includes("--snap-doors");  // as the app's "Door widths as FDS" (voxelize.js snapHoles)
+const { fire, scene } = await exampleScene(file, { doors, maxCells, snapDoors });
 if (!scene.burner) throw new Error(`${name}: no burner at the fire origin (${fire.map((v) => v.toFixed(2)).join(", ")})`);
 
 const text = fdsInput(scene, { chid: name, title: `${name} (Topologic Studio scene)`, horizon, frameSeconds });
@@ -37,5 +38,5 @@ await writeFile(path.join(outDir, `${name}.fds`), text);
 const { nx, ny, nz, h, origin, axes, upAxis } = scene.grid;
 let solids = 0;
 for (const s of scene.solid) solids += s;
-await writeFile(path.join(outDir, `${name}.grid.json`), JSON.stringify({ name, source: path.basename(file), grid: { nx, ny, nz, h, origin, axes, upAxis }, maxCells, doors, fire, horizon, frameSeconds, solidCells: solids, peakW: Math.max(...scene.burner.hrr.map((r) => r[1])) }, null, 1));
-console.log(`${name}: grid ${nx} x ${ny} x ${nz} at ${h} m (${nx * ny * nz} cells, ${solids} solid), ${(text.match(/&OBST/g) || []).length} OBST, burner peak ${(Math.max(...scene.burner.hrr.map((r) => r[1])) / 1000).toFixed(0)} kW, doors ${doors}, horizon ${horizon} s`);
+await writeFile(path.join(outDir, `${name}.grid.json`), JSON.stringify({ name, source: path.basename(file), grid: { nx, ny, nz, h, origin, axes, upAxis }, maxCells, doors, ...(snapDoors ? { snapDoors } : {}), fire, horizon, frameSeconds, solidCells: solids, peakW: Math.max(...scene.burner.hrr.map((r) => r[1])) }, null, 1));
+console.log(`${name}: grid ${nx} x ${ny} x ${nz} at ${h} m (${nx * ny * nz} cells, ${solids} solid), ${(text.match(/&OBST/g) || []).length} OBST, burner peak ${(Math.max(...scene.burner.hrr.map((r) => r[1])) / 1000).toFixed(0)} kW, doors ${doors}${snapDoors ? " (snapped)" : ""}, horizon ${horizon} s`);

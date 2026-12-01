@@ -19,7 +19,7 @@ const name = path.basename(file, ".ifc").replace(/[^A-Za-z0-9_-]/g, "_");
 const meta = JSON.parse(await readFile(path.join(runDir, `${name}.grid.json`), "utf8"));
 
 // The scene and graph as the exporter built them (same inputs, same code).
-const { nodes, scene } = await exampleScene(file, { fire: meta.fire, doors: meta.doors ?? "closed", maxCells: meta.maxCells ?? 30000 });
+const { nodes, scene } = await exampleScene(file, { fire: meta.fire, doors: meta.doors ?? "closed", maxCells: meta.maxCells ?? 30000, snapDoors: !!meta.snapDoors });
 for (const k of ["nx", "ny", "nz"]) if (scene.grid[k] !== meta.grid[k]) throw new Error(`the rebuilt grid's ${k} ${scene.grid[k]} is not the exported ${meta.grid[k]}`);
 for (const k of ["nx", "ny", "nz"]) if (scene.grid[k] !== meta.grid[k]) throw new Error(`the rebuilt grid's ${k} ${scene.grid[k]} is not the exported ${meta.grid[k]}`);
 
