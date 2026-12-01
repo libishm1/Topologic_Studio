@@ -14,9 +14,8 @@
  * tenability, egress and renderer can take an FDS run as they take one of its
  * own.
  */
-import { AIR_O2_PERCENT, MAX_VISIBILITY, headCells, visibility } from "./flamescapesRun.js";
-
-const SOLID = 2;  // flamescapes.js SOLID: headCells skips these cells
+import { NS, SOLID, SPECIES } from "./flamescapes.js";
+import { AIR_O2_PERCENT, MAX_VISIBILITY, headCells, smokeCloud, visibility } from "./flamescapesRun.js";
 
 /**
  * One FDS PLOT3D (.q) file: Fortran unformatted records, the node counts
@@ -55,11 +54,27 @@ export function cellValues({ dims, q }, grid, i, j, k) {
 }
 
 /**
+ * The smoke cloud of one PLOT3D file, as smokeCloud draws the solver's: each
+ * open cell's soot density (rho Y_soot) handed over as rho 1 and Y_soot.
+ */
+export function smokeFromPlot3d({ grid, solid }, plot3d, options) {
+  const cells = grid.nx * grid.ny * grid.nz;
+  const kind = new Uint8Array(cells);
+  const Y = new Float32Array(cells * NS);
+  for (let k = 0; k < grid.nz; k += 1) for (let j = 0; j < grid.ny; j += 1) for (let i = 0; i < grid.nx; i += 1) {
+    const c = i + grid.nx * (j + grid.ny * k);
+    if (solid[c]) kind[c] = SOLID;
+    else Y[c * NS + SPECIES.SOOT] = Math.max(0, cellValues(plot3d, grid, i, j, k)[1]);
+  }
+  return smokeCloud(grid, new Float32Array(cells).fill(1), Y, kind, options);
+}
+
+/**
  * The run's frames from PLOT3D files [{ t (s), plot3d: parsePlot3d(...) }].
  *   grid, solid: the scene's; nodes: the graph's (x, y, z) per node;
  *   horizon, frameSeconds as the run; hrr (kW) per frame, if known.
  */
-export function framesFromPlot3d({ grid, solid }, nodes, files, { horizon = 300, frameSeconds = 5, ambientC = 20, hrr = null, agentHeight = 0.75, headHeight = 1.8 } = {}) {
+export function framesFromPlot3d({ grid, solid }, nodes, files, { horizon = 300, frameSeconds = 5, ambientC = 20, hrr = null, agentHeight = 0.75, headHeight = 1.8, smoke = false } = {}) {
   const kind = new Uint8Array(solid.length);
   for (let c = 0; c < solid.length; c += 1) if (solid[c]) kind[c] = SOLID;
   const cells = headCells({ grid, kind }, nodes, { agentHeight, headHeight });
@@ -68,9 +83,11 @@ export function framesFromPlot3d({ grid, solid }, nodes, files, { horizon = 300,
   const sorted = [...files].sort((a, b) => a.t - b.t);
   const fields = ["T", "vis", "co", "soot", "co2", "o2"];
   const out = Object.fromEntries(fields.map((f) => [f, new Float32Array(K * n)]));
+  const clouds = smoke ? [] : null;
   for (let k = 0; k < K; k += 1) {
     const end = (k + 1) * frameSeconds;
     const file = sorted.reduce((best, f) => (Math.abs(f.t - end) < Math.abs(best.t - end) ? f : best), sorted[0]);
+    if (clouds) clouds.push(smokeFromPlot3d({ grid, solid }, file.plot3d));
     for (let v = 0; v < n; v += 1) {
       const at = k * n + v, c = cells[v];
       if (c < 0) {
@@ -87,5 +104,5 @@ export function framesFromPlot3d({ grid, solid }, nodes, files, { horizon = 300,
       out.o2[at] = Math.max(0, xO2) * 100;
     }
   }
-  return { n, K, frameSeconds, horizon: K * frameSeconds, hrr: hrr ? Float32Array.from(hrr) : new Float32Array(K), source: "FDS", ...out };
+  return { n, K, frameSeconds, horizon: K * frameSeconds, hrr: hrr ? Float32Array.from(hrr) : new Float32Array(K), source: "FDS", ...out, ...(clouds ? { smoke: clouds } : {}) };
 }

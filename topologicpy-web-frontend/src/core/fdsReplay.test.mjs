@@ -1,0 +1,37 @@
+/**
+ * fdsReplay.js: a replay file decodes into the stored-run shape App.jsx replays.
+ * Run with npm test, or alone: node --test src/core/fdsReplay.test.mjs
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { storedRunFromReplay } from "./fdsReplay.js";
+
+const b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString("base64");
+
+test("a replay decodes into frames with the run's readings, heat release and smoke", () => {
+  const n = 3, K = 2;
+  const field = (base) => Float32Array.from({ length: n * K }, (_, i) => base + i);
+  const replay = {
+    source: "FDS 6.11.2 (imported)", n, K, frameSeconds: 5, grid: { nx: 4, ny: 3, nz: 2, h: 0.5 }, hrr: [10, 20],
+    fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f, q) => [f, b64(field(100 * q))])),
+    smoke: [null, { positions: b64(Float32Array.from([1, 2, 3])), opacity: b64(Uint8Array.from([200])), size: 1 }],
+  };
+  const { info, frames, result } = storedRunFromReplay(replay);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(Array.from(frames[1].T), [3, 4, 5]);
+  assert.deepEqual(Array.from(frames[1].o2), [503, 504, 505]);
+  assert.equal(frames[1].time, 10);
+  assert.equal(frames[1].hrr, 20);
+  assert.equal(frames[1].maxT, 5);
+  assert.equal(frames[0].smoke, null);
+  assert.deepEqual(Array.from(frames[1].smoke.positions), [1, 2, 3]);
+  assert.deepEqual(Array.from(frames[1].smoke.opacity), [200]);
+  assert.deepEqual(info.grid, [4, 3, 2]);
+  assert.equal(info.backend.kind, "fds");
+  assert.equal(result.horizon, 10);
+});
+
+test("a replay whose fields do not match its nodes and frames is refused", () => {
+  const replay = { source: "x", n: 3, K: 2, frameSeconds: 5, grid: { nx: 1, ny: 1, nz: 1, h: 1 }, hrr: [0, 0], fields: { T: b64(new Float32Array(5)) } };
+  assert.throws(() => storedRunFromReplay(replay), /holds 5 values, not 3 nodes x 2 frames/);
+});
