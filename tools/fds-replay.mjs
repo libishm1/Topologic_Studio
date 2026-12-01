@@ -10,11 +10,7 @@
  */
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { extract } from "./ifc-extract.mjs";
-import { buildLatticeGraph } from "../topologicpy-web-frontend/src/core/lattice.js";
-import { buildScene } from "../topologicpy-web-frontend/src/core/flamescapesRun.js";
-import { designFireFor, fuelsFor } from "../topologicpy-web-frontend/src/core/fireClasses.js";
-import { floorsFromSpaces, slabsMissing } from "../topologicpy-web-frontend/src/core/spaceFloors.js";
+import { exampleScene } from "./lib/example-scene.mjs";
 import { framesFromPlot3d, parsePlot3d } from "../topologicpy-web-frontend/src/core/fdsImport.js";
 
 const [file, runDir, outFile] = process.argv.slice(2);
@@ -23,11 +19,8 @@ const name = path.basename(file, ".ifc").replace(/[^A-Za-z0-9_-]/g, "_");
 const meta = JSON.parse(await readFile(path.join(runDir, `${name}.grid.json`), "utf8"));
 
 // The scene and graph as the exporter built them (same inputs, same code).
-const geo = await extract(file, { withDoorFlags: true });
-const built = buildLatticeGraph({ ...geo, upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
-const { contentsFuel, ignitionFuel, item } = fuelsFor("A");
-const floors = slabsMissing(geo.floors, geo.spaces) ? { ...geo, floors: [...geo.floors, ...floorsFromSpaces(geo.spaces)] } : geo;
-const scene = buildScene(floors, { upAxis: "y", fire: meta.fire, maxCells: meta.maxCells ?? 30000, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class") });
+const { nodes, scene } = await exampleScene(file, { fire: meta.fire, doors: meta.doors ?? "closed", maxCells: meta.maxCells ?? 30000 });
+for (const k of ["nx", "ny", "nz"]) if (scene.grid[k] !== meta.grid[k]) throw new Error(`the rebuilt grid's ${k} ${scene.grid[k]} is not the exported ${meta.grid[k]}`);
 for (const k of ["nx", "ny", "nz"]) if (scene.grid[k] !== meta.grid[k]) throw new Error(`the rebuilt grid's ${k} ${scene.grid[k]} is not the exported ${meta.grid[k]}`);
 
 // PLOT3D files and their times from the .smv; the heat release from the HRR file.
@@ -46,12 +39,12 @@ const hrr = Array.from({ length: K }, (_, k) => {  // the mean over each frame, 
   return inFrame.length ? inFrame.reduce((s, r) => s + r[1], 0) / inFrame.length : 0;
 });
 
-const run = framesFromPlot3d(scene, built.points, files, { horizon: meta.horizon, frameSeconds: meta.frameSeconds, hrr, smoke: true });
+const run = framesFromPlot3d(scene, nodes, files, { horizon: meta.horizon, frameSeconds: meta.frameSeconds, hrr, smoke: true });
 const b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString("base64");
 const out = {
   source: "FDS 6.11.2 (imported)", example: meta.source, fire: meta.fire, n: run.n, K: run.K, frameSeconds: run.frameSeconds, horizon: run.horizon,
   graph: { spacing: 0.5, agentHeight: 0.75, nodes: run.n }, grid: meta.grid, files: files.length,
-  nodes: b64(Float32Array.from(built.points)),  // each node's (x, y, z): the app matches its own nodes to these by position
+  nodes: b64(Float32Array.from(nodes)),  // each node's (x, y, z): the app matches its own nodes to these by position
   hrr: Array.from(run.hrr, (x) => +x.toFixed(2)),
   fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f) => [f, b64(run[f])])),
   smoke: run.smoke.map((c) => ({ positions: b64(c.positions), opacity: b64(c.opacity), size: c.size })),
