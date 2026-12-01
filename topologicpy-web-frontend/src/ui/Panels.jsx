@@ -3669,6 +3669,12 @@ export function SimulatePanel({
               ]}
             />
             <Toggle
+              label="Door widths as FDS"
+              checked={settings.flamescapesSnapDoors}
+              onChange={(flamescapesSnapDoors) => setSettings({ flamescapesSnapDoors })}
+              hint="Open doors keep their width to the nearest cell, as in FDS. Off, a door can lose a cell on each side."
+            />
+            <Toggle
               label="Beams and ducts in the fire grid"
               checked={settings.flamescapesOverhead}
               onChange={(flamescapesOverhead) => setSettings({ flamescapesOverhead })}

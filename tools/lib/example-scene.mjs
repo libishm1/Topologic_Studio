@@ -29,15 +29,17 @@ export function seedNode(nodes) {
 /**
  * { geo, nodes, fire, scene } for an IFC file. fire: [x, y, z] or null (the
  * seed node); doors: "open" (the app's default) or "closed" (every leaf);
- * contents: buildScene's (null, the statistical fire load as the app; {mode: "none"}, the burner alone).
+ * contents: buildScene's (null, the statistical fire load as the app; {mode: "none"}, the burner alone);
+ * snapDoors: open doors snapped to the nearest cell plane (the app's "Door widths as FDS").
  */
-export async function exampleScene(file, { fire = null, doors = "open", maxCells = 30000, contents = null } = {}) {
+export async function exampleScene(file, { fire = null, doors = "open", maxCells = 30000, contents = null, snapDoors = false } = {}) {
   const geo = await extract(file, { withDoorFlags: true });
   const nodes = buildLatticeGraph({ ...geo, upAxis: "y", spacing: 0.5, agentHeight: 0.75 }).points;
   const origin = fire || (() => { const s = seedNode(nodes); return [nodes[s * 3], nodes[s * 3 + 1], nodes[s * 3 + 2]]; })();
   const { contentsFuel, ignitionFuel, item } = fuelsFor("A");
   const leaves = (geo.doors || []).filter((m) => m.kind !== "opening");
-  const base = { ...geo, doors: doors === "closed" ? leaves : [] };
+  // snapDoors: the open doors as the app's "Door widths as FDS" setting gives them (voxelize.js snapHoles).
+  const base = { ...geo, doors: doors === "closed" ? leaves : [], ...(snapDoors && doors !== "closed" ? { openings: geo.doors || [] } : {}) };
   const withFloors = slabsMissing(geo.floors, geo.spaces) ? { ...base, floors: [...geo.floors, ...floorsFromSpaces(geo.spaces)] } : base;
   const scene = buildScene(withFloors, { upAxis: "y", fire: origin, maxCells, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class"), contents });
   return { geo, nodes, fire: origin, scene };

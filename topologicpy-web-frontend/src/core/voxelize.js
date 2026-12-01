@@ -270,12 +270,13 @@ export function occupancy(grid, fraction) {
  * Cleared cells lose their fractions too. Changes `solid` and
  * `fraction` in place; returns {opened, cleared, narrow, skipped}: openings
  * that opened cells, cells cleared, openings narrower than half a cell (closed,
- * as in FDS) and boxes skipped.
+ * as in FDS), boxes skipped and boxes outside the grid (one clipped round
+ * the fire).
  */
 export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } = {}) {
   const { nx, ny, nz, h, origin } = grid;
   const n = [nx, ny, nz];
-  const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0 };
+  const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0, outside: 0 };
   for (const b of boxes) {
     const size = [b[1] - b[0], b[3] - b[2], b[5] - b[4]];
     const through = size.indexOf(Math.min(...size));
@@ -288,6 +289,12 @@ export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } =
       const a = (b[2 * e] - origin[e]) / h, z = (b[2 * e + 1] - origin[e]) / h;
       // Across the opening, the nearest plane; through the wall, every cell touched.
       [lo[e], hi[e]] = e === through ? [Math.floor(a + 1e-6), Math.ceil(z - 1e-6)] : [Math.round(a), Math.round(z)];
+    }
+    if (hi.some((x, e) => x <= 0 || lo[e] >= n[e])) {
+      out.outside += 1;
+      continue;
+    }
+    for (let e = 0; e < 3; e += 1) {
       lo[e] = Math.max(0, lo[e]);
       hi[e] = Math.min(n[e], hi[e]);
     }

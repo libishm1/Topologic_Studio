@@ -237,6 +237,8 @@ export const DEFAULT_SETTINGS = {
   // grid (ViewerManager.overheadMeshes); off, the ceilings are as the walls
   // and slabs make them.
   flamescapesOverhead: false,
+  // Open doors snapped to the nearest cell plane, as FDS snaps a hole (voxelize.js snapHoles); off keeps the seal rule.
+  flamescapesSnapDoors: false,
   // Sprinklers (core/sprinklers.js, core/suppression.js), off by default and
   // costing nothing off. The heads come from the IFC ("ifc"), are placed per
   // room by NFPA 13 ("placed"), or the IFC's when it has any ("auto"); the
@@ -362,6 +364,7 @@ export const RUN_SETTINGS = [
   "flamescapesTerminalFlow",
   "flamescapesMeasures",
   "flamescapesOverhead",
+  "flamescapesSnapDoors",
   "sprinklers",
   "sprinklerSource",
   "sprinklerHazard",

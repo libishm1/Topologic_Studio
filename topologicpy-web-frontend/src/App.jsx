@@ -1734,6 +1734,8 @@ export default function App() {
         ...(settings.flamescapesOverhead && overheadMeshes?.length ? clone(overheadMeshes) : []),
       ],
       ...(closedLeaves.length ? { doors: clone(closedLeaves) } : {}),
+      // Open doors at their width as FDS gives it (voxelize.js snapHoles), when asked.
+      ...(settings.flamescapesSnapDoors ? { openings: (geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId)).map((m) => ({ ...clone([m])[0], itemId: m.itemId })) } : {}),
     };
     const transfers = Object.values(geo).flatMap((list) => list.flatMap((m) => [m.positions.buffer, m.indices.buffer]));
     const { contentsFuel, ignitionFuel, item } = fuelsFor(settings.flamescapesClass);
@@ -1825,6 +1827,7 @@ export default function App() {
       settings.flamescapesMeasures,
       // Only a run with them adds the beams and ducts, and the sprinklers, so
       // a run without keeps its kept-run key.
+      ...(settings.flamescapesSnapDoors ? [["snapDoors"]] : []),
       ...(settings.flamescapesOverhead && overheadMeshes?.length ? [["overhead", overheadMeshes.length, overheadMeshes.reduce((n, m) => n + m.indices.length, 0)]] : []),
       ...(payload.sprinklers
         ? [["sprinklers", settings.sprinklerMode, settings.sprinklerOpenOn, payload.sprinklers.heads.map((h) => [h.id, ...h.position.map((x) => Math.round(x * 100)), h.rti, h.c, h.activationC, h.flowLpm]).join(";")]]
