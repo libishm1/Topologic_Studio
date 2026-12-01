@@ -2068,9 +2068,10 @@ export default function App() {
           return res.json();
         })
         .then((json) => {
-          const nodes = graph.nodes.length / 3;
-          if (json.n !== nodes) throw new Error(`The FDS results were read onto a graph of ${json.n} nodes; this one has ${nodes}. Use the default graph settings.`);
-          return storedRunFromReplay(json);
+          // Carried to this graph's nodes by position; most must find one (core/fdsReplay.js matchNodes).
+          const stored = storedRunFromReplay(json, graph.nodes);
+          if (stored.matched < 0.9) throw new Error(`Only ${Math.round(stored.matched * 100)} % of this graph's nodes lie where the FDS results were read. Use the default graph settings.`);
+          return stored;
         });
     run.promise = (fdsName ? fdsReplay() : storeKey ? readRun(storeKey) : Promise.resolve(null)).then((stored) => {
       // Stopped or replaced while the kept runs were read (behind the last

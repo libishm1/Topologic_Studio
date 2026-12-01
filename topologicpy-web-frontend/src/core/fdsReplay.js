@@ -15,13 +15,55 @@ function bytes(b64) {
 }
 const floats = (b64) => new Float32Array(bytes(b64).buffer);
 
-export function storedRunFromReplay(replay) {
-  const { n, K, frameSeconds, grid } = replay;
+/** Readings of a node that has no match in the replay: clear air (as readNodes outside the grid). */
+const CLEAR = { T: 20, vis: 100, co: 0, soot: 0, co2: 0, o2: 20.9 };
+
+/**
+ * For each of the page's nodes (x, y, z flat), the replay node nearest it
+ * within `reach` metres, or -1: the page's graph may order or sample its
+ * nodes differently from the one the replay was read onto.
+ */
+export function matchNodes(replayNodes, nodes, reach = 0.5) {
+  const cell = (v) => Math.floor(v / reach);
+  const bins = new Map();
+  for (let r = 0; r < replayNodes.length / 3; r += 1) {
+    const key = `${cell(replayNodes[3 * r])},${cell(replayNodes[3 * r + 1])},${cell(replayNodes[3 * r + 2])}`;
+    (bins.get(key) || bins.set(key, []).get(key)).push(r);
+  }
+  const out = new Int32Array(nodes.length / 3).fill(-1);
+  for (let v = 0; v < out.length; v += 1) {
+    const [x, y, z] = [nodes[3 * v], nodes[3 * v + 1], nodes[3 * v + 2]];
+    let best = reach * reach;
+    for (let a = -1; a <= 1; a += 1) for (let b = -1; b <= 1; b += 1) for (let c = -1; c <= 1; c += 1) {
+      for (const r of bins.get(`${cell(x) + a},${cell(y) + b},${cell(z) + c}`) || []) {
+        const d = (replayNodes[3 * r] - x) ** 2 + (replayNodes[3 * r + 1] - y) ** 2 + (replayNodes[3 * r + 2] - z) ** 2;
+        if (d <= best) [best, out[v]] = [d, r];
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The stored run. With the page's graph nodes, the readings are carried to
+ * them by position (matchNodes) and `matched` gives the share that found a
+ * replay node; without, the replay's own nodes are kept.
+ */
+export function storedRunFromReplay(replay, nodes = null) {
+  const { K, frameSeconds, grid } = replay;
   const fields = Object.fromEntries(Object.entries(replay.fields).map(([f, b64]) => [f, floats(b64)]));
-  for (const [f, a] of Object.entries(fields)) if (a.length !== n * K) throw new Error(`FDS replay: ${f} holds ${a.length} values, not ${n} nodes x ${K} frames`);
+  for (const [f, a] of Object.entries(fields)) if (a.length !== replay.n * K) throw new Error(`FDS replay: ${f} holds ${a.length} values, not ${replay.n} nodes x ${K} frames`);
+  const map = nodes && replay.nodes ? matchNodes(floats(replay.nodes), nodes) : null;
+  const n = map ? map.length : replay.n;
+  const matched = map ? map.reduce((s, r) => s + (r >= 0), 0) / Math.max(1, n) : 1;
   const frames = [];
   for (let k = 0; k < K; k += 1) {
-    const at = (f) => fields[f].slice(k * n, (k + 1) * n);
+    const at = (f) => {
+      if (!map) return fields[f].slice(k * replay.n, (k + 1) * replay.n);
+      const out = new Float32Array(n);
+      for (let v = 0; v < n; v += 1) out[v] = map[v] >= 0 ? fields[f][k * replay.n + map[v]] : CLEAR[f];
+      return out;
+    };
     const T = at("T");
     const cloud = replay.smoke?.[k];
     frames.push({
@@ -38,5 +80,5 @@ export function storedRunFromReplay(replay) {
     setupMs: 0, restarted: false, resized: false, openings: null, frames: K, imported: replay.source,
   };
   const result = { n, K, frameSeconds, horizon: K * frameSeconds, hrr: Float32Array.from(replay.hrr), stats: {}, health: { ok: true }, sprinklers: null, source: replay.source };
-  return { info, frames, result, savedAt: null };
+  return { info, frames, result, savedAt: null, matched };
 }

@@ -51,6 +51,7 @@ const b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString("b
 const out = {
   source: "FDS 6.11.2 (imported)", example: meta.source, fire: meta.fire, n: run.n, K: run.K, frameSeconds: run.frameSeconds, horizon: run.horizon,
   graph: { spacing: 0.5, agentHeight: 0.75, nodes: run.n }, grid: meta.grid, files: files.length,
+  nodes: b64(Float32Array.from(built.points)),  // each node's (x, y, z): the app matches its own nodes to these by position
   hrr: Array.from(run.hrr, (x) => +x.toFixed(2)),
   fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f) => [f, b64(run[f])])),
   smoke: run.smoke.map((c) => ({ positions: b64(c.positions), opacity: b64(c.opacity), size: c.size })),

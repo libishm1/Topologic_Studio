@@ -35,3 +35,16 @@ test("a replay whose fields do not match its nodes and frames is refused", () =>
   const replay = { source: "x", n: 3, K: 2, frameSeconds: 5, grid: { nx: 1, ny: 1, nz: 1, h: 1 }, hrr: [0, 0], fields: { T: b64(new Float32Array(5)) } };
   assert.throws(() => storedRunFromReplay(replay), /holds 5 values, not 3 nodes x 2 frames/);
 });
+
+test("readings are carried to the page's nodes by position, whatever their order", () => {
+  const replay = {
+    source: "x", n: 3, K: 1, frameSeconds: 5, grid: { nx: 1, ny: 1, nz: 1, h: 1 }, hrr: [0],
+    nodes: b64(Float32Array.from([0, 0, 0, 1, 0, 0, 2, 0, 0])),
+    fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f) => [f, b64(Float32Array.from([10, 11, 12]))])),
+  };
+  // The page's nodes: the replay's in another order, one nudged, and one far away.
+  const page = Float32Array.from([2, 0, 0.1, 0, 0, 0, 1.2, 0, 0, 9, 9, 9]);
+  const { frames, matched } = storedRunFromReplay(replay, page);
+  assert.deepEqual(Array.from(frames[0].T), [12, 10, 11, 20]);
+  assert.equal(matched, 0.75);
+});
