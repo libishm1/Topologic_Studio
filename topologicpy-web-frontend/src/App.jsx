@@ -34,6 +34,7 @@ import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
 import { runFire } from "./core/fire.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
+import { storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
 import { zoneNodeFrames } from "./core/zone.js";
 import { RL_MAX_STEPS } from "./core/rl.js";
@@ -1839,7 +1840,10 @@ export default function App() {
   // same graph and inputs. Its frames collect in run.frames as they arrive;
   // run.promise settles with the stacked frames.
   const runCombustion = useCallback(() => {
-    const { payload, transfers, key } = combustionInputs();
+    const { payload, transfers, key: inputsKey } = combustionInputs();
+    // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
+    const fdsName = settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
+    const key = fdsName ? `${inputsKey}|fds:${fdsName}` : inputsKey;
     const current = combustionRef.current;
     if (current && current.key === key && current.graph === graph && !current.failed) return current;
     flamescapesRef.current?.cancel();
@@ -2057,7 +2061,18 @@ export default function App() {
         },
       );
     };
-    run.promise = (storeKey ? readRun(storeKey) : Promise.resolve(null)).then((stored) => {
+    const fdsReplay = () =>
+      fetch(`${import.meta.env.BASE_URL}examples/replays/${fdsName}.fds-replay.json`)
+        .then((res) => {
+          if (!res.ok) throw new Error(`No FDS results are prepared for ${file.name}.`);
+          return res.json();
+        })
+        .then((json) => {
+          const nodes = graph.nodes.length / 3;
+          if (json.n !== nodes) throw new Error(`The FDS results were read onto a graph of ${json.n} nodes; this one has ${nodes}. Use the default graph settings.`);
+          return storedRunFromReplay(json);
+        });
+    run.promise = (fdsName ? fdsReplay() : storeKey ? readRun(storeKey) : Promise.resolve(null)).then((stored) => {
       // Stopped or replaced while the kept runs were read (behind the last
       // run's write, that can take seconds): nothing of it was in the worker
       // to cancel, so it must not start now. Started, it ran to its end with
@@ -2086,7 +2101,7 @@ export default function App() {
     });
     combustionRef.current = run;
     return run;
-  }, [combustionInputs, flamescapesJob, graph, studio, toast, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels, systemsPlan]);
+  }, [combustionInputs, flamescapesJob, graph, studio, toast, file, settings.flamescapesSource, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels, systemsPlan]);
 
   // Running out of memory or storage (core/memoryNotice.js): where it is met
   // (a cache write refused, an allocation failed in the page or a worker, the

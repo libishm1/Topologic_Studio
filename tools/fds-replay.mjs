@@ -27,7 +27,7 @@ const geo = await extract(file, { withDoorFlags: true });
 const built = buildLatticeGraph({ ...geo, upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
 const { contentsFuel, ignitionFuel, item } = fuelsFor("A");
 const floors = slabsMissing(geo.floors, geo.spaces) ? { ...geo, floors: [...geo.floors, ...floorsFromSpaces(geo.spaces)] } : geo;
-const scene = buildScene(floors, { upAxis: "y", fire: meta.fire, maxCells: meta.grid.nx * meta.grid.ny * meta.grid.nz, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class") });
+const scene = buildScene(floors, { upAxis: "y", fire: meta.fire, maxCells: meta.maxCells ?? 30000, contentsFuel, ignitionFuel, item, designFire: designFireFor("A", "class") });
 for (const k of ["nx", "ny", "nz"]) if (scene.grid[k] !== meta.grid[k]) throw new Error(`the rebuilt grid's ${k} ${scene.grid[k]} is not the exported ${meta.grid[k]}`);
 
 // PLOT3D files and their times from the .smv; the heat release from the HRR file.
@@ -56,5 +56,5 @@ const out = {
   smoke: run.smoke.map((c) => ({ positions: b64(c.positions), opacity: b64(c.opacity), size: c.size })),
 };
 await writeFile(outFile, JSON.stringify(out));
-const peak = (f) => Math.max(...run[f]);
-console.log(`${name}: ${run.n} nodes x ${run.K} frames from ${files.length} PLOT3D files; peak T ${peak("T").toFixed(0)} C, peak HRR ${Math.max(...run.hrr).toFixed(0)} kW, least visibility ${Math.min(...run.vis).toFixed(1)} m; ${(JSON.stringify(out).length / 2 ** 20).toFixed(1)} MB`);
+const peak = (f) => run[f].reduce((m, x) => Math.max(m, x), -Infinity);
+console.log(`${name}: ${run.n} nodes x ${run.K} frames from ${files.length} PLOT3D files; peak T ${peak("T").toFixed(0)} C, peak HRR ${Math.max(...run.hrr).toFixed(0)} kW, least visibility ${run.vis.reduce((m, x) => Math.min(m, x), Infinity).toFixed(1)} m; ${(JSON.stringify(out).length / 2 ** 20).toFixed(1)} MB`);

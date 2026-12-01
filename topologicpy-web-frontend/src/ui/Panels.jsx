@@ -3748,6 +3748,13 @@ export function SimulatePanel({
               onChange={(flamescapesMeasures) => setSettings({ flamescapesMeasures })}
               hint="For the smoke and gas measures, the tenability index's CO₂ and O₂ terms, and the exports. The solver works them out anyway; recording them doubles what each stored frame holds, so a run past 64 MB of frames keeps temperature, visibility and CO only, and its card says so."
             />
+            <Segmented
+              label="Results from"
+              value={settings.flamescapesSource}
+              onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
+              options={[{ value: "solver", label: "Flamescapes" }, { value: "fds", label: "FDS (imported)" }]}
+            />
+            <p className="field__hint">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid and fire and replayed here. Only the examples that have one, on the default graph.</p>
             <Toggle
               label="Keep finished runs in this browser"
               checked={settings.flamescapesKeepRuns}

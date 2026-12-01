@@ -60,5 +60,5 @@ await writeFile(path.join(outDir, `${name}.fds`), text);
 const { nx, ny, nz, h, origin, axes, upAxis } = scene.grid;
 let solids = 0;
 for (const s of scene.solid) solids += s;
-await writeFile(path.join(outDir, `${name}.grid.json`), JSON.stringify({ name, source: path.basename(file), grid: { nx, ny, nz, h, origin, axes, upAxis }, fire, horizon, frameSeconds, solidCells: solids, peakW: Math.max(...scene.burner.hrr.map((r) => r[1])) }, null, 1));
+await writeFile(path.join(outDir, `${name}.grid.json`), JSON.stringify({ name, source: path.basename(file), grid: { nx, ny, nz, h, origin, axes, upAxis }, maxCells, fire, horizon, frameSeconds, solidCells: solids, peakW: Math.max(...scene.burner.hrr.map((r) => r[1])) }, null, 1));
 console.log(`${name}: grid ${nx} x ${ny} x ${nz} at ${h} m (${nx * ny * nz} cells, ${solids} solid), ${(text.match(/&OBST/g) || []).length} OBST, burner peak ${(Math.max(...scene.burner.hrr.map((r) => r[1])) / 1000).toFixed(0)} kW, horizon ${horizon} s`);
