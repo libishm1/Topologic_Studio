@@ -263,6 +263,25 @@ export const DEFAULTS = Object.freeze({
   // ceiling jet) is away from walls. 0 leaves the force everywhere, as before. CPU only. Off until its
   // checks pass and the user agrees.
   confinementWallFree: 0,
+  // Confinement only where the gas is not stably stratified (2026-12-02): no force in a cell whose gradient
+  // Richardson number Ri = (g / T) (dT/dy) / |omega|^2 exceeds 0.25 (Miles and Howard's
+  // criterion: a stable layer damps turbulence). ATF's corridor was stirred top to bottom (60 C at 0.85 m
+  // against FDS's 32); the plume, unstable, keeps its confinement. 0 leaves the force everywhere. CPU only.
+  // Off until its checks pass and the user agrees.
+  confinementStable: 0,
+  // LES mode (2026-12-02), for fine grids: FDS's turbulence and combustion in place of the coarse grid's
+  // confinement and Arrhenius rate. Deardorff's subgrid viscosity mu_t = rho C_v Delta sqrt(k_sgs), k_sgs =
+  // 1/2 |u - u_hat|^2 (u_hat a [1 2 1]/4 test filter; FDS Technical Reference, Maragkos et al. 2026 Eqs. 4 and
+  // 5), diffusing momentum, heat (Pr_t) and species (Sc_t); the eddy dissipation rate rho min(Y_F, Y_O2 / s) /
+  // tau_mix, tau_mix the least of h^2 / D, C_u h / sqrt(2/3 k_sgs) and sqrt(2 h / g) (Eqs. 6, 8 and 9), where
+  // the stoichiometric mixture drawn from the cell could reach the fuel's critical flame temperature or the
+  // gas is above 600 C (FDS's extinction); the burner gives all its fuel as vapour; no confinement.
+  // 0 leaves the solver as it was. CPU only. Off until its checks pass and the user agrees.
+  les: 0,
+  lesCv: 0.1,
+  lesCu: 0.4,
+  lesPrandtl: 0.5,
+  lesSchmidt: 0.5,
   // A frame's steps are cut so that the flow moves at most `cfl` cells a step
   // and the confinement force at most vorticity x step = `vorticityStep`, in
   // at most `maxSubsteps` (substepsFor; wiki/research/fire-calibration-plan-2026-11-11.md, B).
@@ -276,6 +295,8 @@ export const DEFAULTS = Object.freeze({
   // form FDS uses), so heated gas leaves its cell instead of thinning in
   // place. 0 restores the paper's transport.
   conservative: 1,
+  // The transport's slope limiter (2026-12-02): 0 van Leer (as before), 1 Superbee (FDS's default for LES scalars).
+  fluxLimiter: 0,
   expansion: 1,
   // Gas a source adds pushes out the gas it displaces (calibration plan
   // 16.19, item 16, with the coordinator's decisions 16.20; changeGas,
@@ -880,7 +901,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
   };
   // Burner vapour: the burner's fuel as a kind of its own, for the vapour its cells cannot burn (burnerStep).
-  if (P.burnerVapour > 0 && sim.burner) {
+  if ((P.burnerVapour > 0 || P.les > 0) && sim.burner) {
     sim.burner.vapourKind = fuels.length;
     fuels.push(scene.burner.fuel || METHANE);
     stoich.push(sim.burner.stoich);
@@ -888,6 +909,8 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   }
   // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
   sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
+  // LES: each fuel's critical flame temperature for the extinction check (null when off).
+  sim.lesLimits = P.les > 0 ? fuels.map(oxygenLimitOf) : null;
   if (sim.limits && sim.burner) sim.burner.limit = oxygenLimitOf(scene.burner.fuel || METHANE);
   // Item 5 (plan 16.61): each fuel's two steps, the burner's, and the intermediate products' field (NI parts a
   // cell); null with twoStepCO 0 (the one test of the flag here).
@@ -2463,6 +2486,7 @@ function advect(sim, dt) {
  * solids carry nothing. T follows from the density by the gas law.
  */
 function transportGas(sim, dt, u, v, w) {
+  superbee = sim.P.fluxLimiter > 0;
   const { grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
@@ -2538,7 +2562,7 @@ function transportGas(sim, dt, u, v, w) {
           const dr = ra - rd;
           if (dr !== 0) {
             const q = (rd - r(back)) / dr;
-            rf += 0.5 * ((q + Math.abs(q)) / (1 + Math.abs(q))) * (1 - courant) * dr;
+            rf += 0.5 * limiter(q) * (1 - courant) * dr;
           }
         }
         const m = courant * rf; // mass through the face, per unit cell volume
@@ -2551,7 +2575,7 @@ function transportGas(sim, dt, u, v, w) {
             if (dy !== 0) {
               const yb = back === -1 ? yA[q] : Y[back * NS + q];
               const t = (yd - yb) / dy;
-              yf += 0.5 * ((t + Math.abs(t)) / (1 + Math.abs(t))) * (1 - courant) * dy;
+              yf += 0.5 * limiter(t) * (1 - courant) * dy;
             }
           }
           fy[q] = m * yf;
@@ -2566,7 +2590,7 @@ function transportGas(sim, dt, u, v, w) {
               if (dy !== 0) {
                 const yb = back === -1 ? 0 : X[back * NI + q];
                 const t = (yd - yb) / dy;
-                yf += 0.5 * ((t + Math.abs(t)) / (1 + Math.abs(t))) * (1 - courant) * dy;
+                yf += 0.5 * limiter(t) * (1 - courant) * dy;
               }
             }
             fx[q] = m * yf;
@@ -2656,10 +2680,11 @@ function buoyancy(sim, dt) {
 /** Vorticity confinement (Algorithm 1 line 22; Fedkiw, Stam and Jensen 2001). */
 function vorticityConfinement(sim, dt) {
   const { grid: g, P } = sim;
-  if (!(P.vorticity > 0)) return;
+  if (!(P.vorticity > 0) || P.les > 0) return;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
   const wallFree = P.confinementWallFree > 0;
+  const stable = P.confinementStable > 0;
   const wx = workArray(sim, "wx", N), wy = workArray(sim, "wy", N), wz = workArray(sim, "wz", N), mag = workArray(sim, "mag", N);
   mag.fill(0);
   // Cell-centred velocity: the mean of each cell's two faces per axis.
@@ -2693,6 +2718,14 @@ function vorticityConfinement(sim, dt) {
       for (let i = 2; i < nx - 2; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID || !(mag[c] > 0)) continue;
+        if (stable) {
+          // The gradient Richardson number over the cell (centred differences in the vertical).
+          const up = c + nx, dn = c - nx;
+          const dTdy = (sim.T[up] - sim.T[dn]) / (2 * h);
+          // The shear is the whole vorticity's square, |omega|^2: a plume's (horizontal changes of its rising
+          // speed) counts, so a plume crossing a hot layer keeps its confinement.
+          if (dTdy > 0 && (Math.abs(P.gravity) / sim.T[c]) * dTdy > 0.25 * mag[c] * mag[c]) continue;
+        }
         if (wallFree && (sim.kind[c - 1] === SOLID || sim.kind[c + 1] === SOLID || sim.kind[c - nx] === SOLID || sim.kind[c + nx] === SOLID || sim.kind[c - nx * ny] === SOLID || sim.kind[c + nx * ny] === SOLID)) continue;
         let Nx = (mag[at(g, i + 1, j, k)] - mag[at(g, i - 1, j, k)]) / (2 * h);
         let Ny = (mag[at(g, i, j + 1, k)] - mag[at(g, i, j - 1, k)]) / (2 * h);
@@ -2752,6 +2785,90 @@ export function ducts(sim, dt) {
   }
 }
 
+/**
+ * LES (P.les): Deardorff's subgrid kinetic energy and viscosity per open cell
+ * (sim.ksgs, m^2/s^2; sim.nuT, m^2/s), then the explicit diffusion of the face
+ * velocities by nu_t (a face takes its two cells' mean; a face beside a solid
+ * is left out of its neighbours' sums, so walls are free-slip, as FDS's
+ * coarse-grid wall model is near). k_sgs = 1/2 |u - u_hat|^2 with u the
+ * cell-centred velocity and u_hat its [1 2 1]/4 test filter on each axis over
+ * the open cells. Nothing when off.
+ */
+function subgrid(sim, dt) {
+  const { grid: g, P } = sim;
+  if (!(P.les > 0)) return;
+  const { nx, ny, nz, h } = g;
+  const N = sim.N;
+  const open = (c) => sim.kind[c] !== SOLID;
+  const cu = workArray(sim, "lcu", N), cv = workArray(sim, "lcv", N), cw = workArray(sim, "lcw", N);
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    const c = at(g, i, j, k);
+    cu[c] = 0.5 * (sim.u[uAt(g, i, j, k)] + sim.u[uAt(g, i + 1, j, k)]);
+    cv[c] = 0.5 * (sim.v[vAt(g, i, j, k)] + sim.v[vAt(g, i, j + 1, k)]);
+    cw[c] = 0.5 * (sim.w[wAt(g, i, j, k)] + sim.w[wAt(g, i, j, k + 1)]);
+  }
+  sim.ksgs ??= new Float32Array(N);
+  sim.nuT ??= new Float32Array(N);
+  const W1 = [0.25, 0.5, 0.25];
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    const c = at(g, i, j, k);
+    if (!open(c)) { sim.ksgs[c] = 0; sim.nuT[c] = 0; continue; }
+    let su = 0, sv = 0, sw = 0, sum = 0;
+    for (let dk = -1; dk <= 1; dk += 1) for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) {
+      const ii = i + di, jj = j + dj, kk = k + dk;
+      if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+      const n = at(g, ii, jj, kk);
+      if (!open(n)) continue;
+      const wgt = W1[di + 1] * W1[dj + 1] * W1[dk + 1];
+      su += wgt * cu[n]; sv += wgt * cv[n]; sw += wgt * cw[n]; sum += wgt;
+    }
+    const ku = cu[c] - su / sum, kv = cv[c] - sv / sum, kw = cw[c] - sw / sum;
+    const kc = 0.5 * (ku * ku + kv * kv + kw * kw);
+    sim.ksgs[c] = kc;
+    sim.nuT[c] = P.lesCv * h * Math.sqrt(kc);
+  }
+  // Momentum: each face velocity relaxes toward its open neighbours' by nu_t dt / h^2 (capped at 1/7 a face).
+  const faces = [
+    ["u", nx + 1, ny, nz, [1, 0, 0]],
+    ["v", nx, ny + 1, nz, [0, 1, 0]],
+    ["w", nx, ny, nz + 1, [0, 0, 1]],
+  ];
+  for (const [name, fx, fy, fz, [ax, ay, az]] of faces) {
+    const F = sim[name], F0 = copyOf(sim, "les_" + name, F);
+    const fAt = (i, j, k) => i + fx * (j + fy * k);
+    // A face is live when both its cells are open and inside the grid.
+    const live = (i, j, k) => {
+      const i0 = i - ax, j0 = j - ay, k0 = k - az;
+      if (i0 < 0 || j0 < 0 || k0 < 0 || i >= nx || j >= ny || k >= nz) return false;
+      return open(at(g, i0, j0, k0)) && open(at(g, i, j, k));
+    };
+    for (let k = 0; k < fz; k += 1) for (let j = 0; j < fy; j += 1) for (let i = 0; i < fx; i += 1) {
+      if (!live(i, j, k)) continue;
+      const nu = 0.5 * (sim.nuT[at(g, i - ax, j - ay, k - az)] + sim.nuT[at(g, i, j, k)]);
+      const lam = Math.min((nu * dt) / (h * h), 1 / 7);
+      if (!(lam > 0)) continue;
+      const f0 = F0[fAt(i, j, k)];
+      let d = 0;
+      for (const [a, b, e] of DIRS) {
+        const ii = i + a, jj = j + b, kk = k + e;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= fx || jj >= fy || kk >= fz || !live(ii, jj, kk)) continue;
+        d += F0[fAt(ii, jj, kk)] - f0;
+      }
+      F[fAt(i, j, k)] = f0 + lam * d;
+    }
+  }
+}
+
+/** LES: FDS's mixing time, the least of the diffusion, subgrid and buoyant times (Maragkos et al. 2026 Eqs. 8 and 9). */
+function lesMixingTime(sim, c) {
+  const { P, grid } = sim;
+  const h = grid.h;
+  const D = P.diffusivity * Math.pow(sim.T[c] / P.ambient, 1.75);
+  const k = sim.ksgs ? sim.ksgs[c] : 0;
+  const tu = k > 0 ? (P.lesCu * h) / Math.sqrt((2 / 3) * k) : Infinity;
+  return Math.min((h * h) / Math.max(D, 1e-12), tu, Math.sqrt((2 * h) / Math.max(Math.abs(P.gravity), 1e-12)));
+}
+
 /** Explicit diffusion of species and heat (Eq. 11 and Eq. 8's conduction) between open cells. */
 function diffuse(sim, dt) {
   const { grid: g, P } = sim;
@@ -2762,6 +2879,8 @@ function diffuse(sim, dt) {
   // Item 5 (plan 16.61): the intermediate products diffuse as the species do; null when off.
   const Yi = sim.Yi ? copyOf(sim, "Yi0", sim.Yi) : null;
   const off = topo.offsets;
+  // LES: the subgrid viscosity adds nu_t / Sc_t to the species' diffusivity and nu_t / Pr_t to the heat's (null when off).
+  const nuT = P.les > 0 && sim.nuT ? sim.nuT : null;
   // rho D per open cell; a face takes the mean of its two cells, so the
   // species mass flux rho D (Y_n - Y_c) / h is the same seen from both sides
   // (FlamescapesPort: diffusion conserves each species).
@@ -2769,7 +2888,7 @@ function diffuse(sim, dt) {
   for (const list of topo.colours) {
     for (let q = 0; q < list.length; q += 1) {
       const c = list[q];
-      rhoD[c] = sim.rho[c] * P.diffusivity * Math.pow(T[c] / P.ambient, 1.75);
+      rhoD[c] = sim.rho[c] * (P.diffusivity * Math.pow(T[c] / P.ambient, 1.75) + (nuT ? nuT[c] / P.lesSchmidt : 0));
     }
   }
   for (const list of topo.colours) {
@@ -2785,7 +2904,7 @@ function diffuse(sim, dt) {
         const lamD = Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
         if (Yi) for (let s2 = 0; s2 < NI; s2 += 1) sim.Yi[c * NI + s2] += lamD * (Yi[n * NI + s2] - Yi[c * NI + s2]);
-        sim.T[c] += lamT * (T[n] - T[c]);
+        sim.T[c] += (nuT ? Math.min(lamT + (0.5 * (nuT[c] + nuT[n]) * dt) / (P.lesPrandtl * h * h), 1 / 7) : lamT) * (T[n] - T[c]);
       }
     }
   }
@@ -3018,6 +3137,12 @@ function chemistry(sim, dt) {
         const cO = (sim.rho[c] * yO) / MOLAR[SPECIES.O2];
         const omega = arrhenius(P.gasA, P.gasE, Teff) * cF ** (P.gasFuelExponent - 1) * cO ** P.gasOxygenExponent;
         let dF = yF * mass * (1 - survives(omega, dt));
+        // LES: the eddy dissipation rate where the mixture could burn (FDS's extinction), in place of the rate above.
+        if (P.les > 0) {
+          const crit = (sim.lesLimits[kindF]?.criticalFlameTemperature ?? 1427) + KELVIN;
+          const Tad = sim.T[c] + st.heat / ((1 + st.o2 / Math.max(yO, 1e-6)) * mixtureCp(sim.Y, c * NS));
+          dF = sim.T[c] >= FREE_BURN_TEMPERATURE || Tad >= crit ? mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / lesMixingTime(sim, c)) : 0;
+        }
         // Vapour mixing: the burner's vapour at FDS's mixing rate where hot enough to burn.
         if (P.vapourMixing > 0 && sim.burner && kindF === sim.burner.vapourKind && Teff >= (sim.fuels[kindF].ignitionTemperature ?? 0) + KELVIN) {
           dF = Math.max(dF, mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / mixingTime(sim, c)));
@@ -3029,7 +3154,10 @@ function chemistry(sim, dt) {
           if (st1) addStepOne(sim, c, st, st1, dF, true);
           else addProducts(sim, c, st, dF, true);
           const heat = dF * (st1 ? st1.heat : st.heat);
-          sim.T[c] += heat / (mass * mixtureCp(sim.Y, c * NS));
+          // LES: the burner's vapour gives its radiant fraction to the burner's rays (next step), the rest to the gas.
+          const rad = P.les > 0 && sim.burner && kindF === sim.burner.vapourKind && sim.burner.dirs.length > 0 ? sim.burner.radiantFraction * heat : 0;
+          if (rad > 0) sim.burner.lateRadiant += rad;
+          sim.T[c] += (heat - rad) / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
           // Item 13: timber vapour's heat (kind 2 exists only with timber faces).
@@ -3397,6 +3525,17 @@ function burnIntermediates(sim, c, share) {
   const heat = HEAT_CO * dco + HEAT_SOOT * dsoot;
   sim.stats.stepTwoHeat += heat;
   return heat;
+}
+
+/**
+ * The slope limiter of the conservative transport (transportGas): van Leer's
+ * (q + |q|) / (1 + |q|) by default, Superbee's max(0, min(2q, 1), min(q, 2))
+ * with fluxLimiter 1 (FDS's default for LES scalars; sharper at a layer
+ * interface, 2026-12-02).
+ */
+let superbee = false;
+function limiter(q) {
+  return superbee ? Math.max(0, Math.min(2 * q, 1), Math.min(q, 2)) : (q + Math.abs(q)) / (1 + Math.abs(q));
 }
 
 /**
@@ -5408,9 +5547,12 @@ export function burnerStep(sim, dt) {
   const H = b.stoich.heat;
   let left = E / H;
   const each = left / n;
-  for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
-  // The burner's own cells beyond those its flame reached, then the cells round them.
-  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
+  // LES: the burner burns nothing itself; all its fuel is vapour for the eddy dissipation rate.
+  if (!(sim.P.les > 0)) {
+    for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
+    // The burner's own cells beyond those its flame reached, then the cells round them.
+    for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
+  }
   // Burner vapour: what its own cells could not burn becomes fuel vapour in them, for the gas combustion.
   let vapourHeat = 0;
   if (b.vapourKind !== undefined && left > 1e-12) {
@@ -5437,7 +5579,9 @@ export function burnerStep(sim, dt) {
   // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
   const burnt = b.two ? b.stepHeat : E - b.pending - vapourHeat;
   b.flameRate = burnt / dt;
-  if (!(burnt > 0)) {
+  // LES: the burner burns nothing itself, but radiates its vapour's radiant part (lateRadiant) along its rays.
+  const lesRays = sim.P.les > 0 && b.lateRadiant > 0;
+  if (!(burnt > 0) && !lesRays) {
     if (b.lateRadiant > 0) lateToGas(sim, b);
     return;
   }
@@ -5840,6 +5984,7 @@ export const STAGES = [
   ["expansionAfterAdvect", expansionAfterAdvect],
   ["density", (sim) => updateDensity(sim, false)],
   ["buoyancy", buoyancy],
+  ["sgs", subgrid],
   ["vorticity", vorticityConfinement],
   ["diffuse", diffuse],
   ["ducts", ducts],
