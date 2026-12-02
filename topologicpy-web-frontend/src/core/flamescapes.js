@@ -463,6 +463,13 @@ export const DEFAULTS = Object.freeze({
   // burner's heat in the doorway and its incoming air (ISOHept26, 2026-11-30).
   // 0 leaves the burner as before. CPU only, as oxygenLimit. Off until its checks pass and the user agrees.
   burnerVapour: 0,
+  // Vapour mixing (2026-12-02, with burnerVapour): the burner's vapour burns at least at FDS's mixing rate,
+  // mass min(Y_F, Y_O2 / s) (1 - exp(-dt / tau)) with tau = mixingTime (the smaller of h^2 / D and
+  // sqrt(2 h / g); FDS fire.f90 and Maragkos et al. 2026 Eqs. 8 and 9), where the gas is at or above the
+  // fuel's ignition temperature (the simple stand-in for FDS's extinction check). The Arrhenius rate alone
+  // left the vapour leaving ISOHept26's room partly unburnt (558 of 905 MJ by 600 s). 0 leaves the rate as
+  // before. CPU only. Off until its checks pass and the user agrees.
+  vapourMixing: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -2996,6 +3003,10 @@ function chemistry(sim, dt) {
         const cO = (sim.rho[c] * yO) / MOLAR[SPECIES.O2];
         const omega = arrhenius(P.gasA, P.gasE, Teff) * cF ** (P.gasFuelExponent - 1) * cO ** P.gasOxygenExponent;
         let dF = yF * mass * (1 - survives(omega, dt));
+        // Vapour mixing: the burner's vapour at FDS's mixing rate where hot enough to burn.
+        if (P.vapourMixing > 0 && sim.burner && kindF === sim.burner.vapourKind && Teff >= (sim.fuels[kindF].ignitionTemperature ?? 0) + KELVIN) {
+          dF = Math.max(dF, mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / mixingTime(sim, c)));
+        }
         // Item 5 (plan 16.61): with two steps the vapour takes step 1's oxygen and gives step 1's heat.
         const st1 = two ? two[kindF] : null;
         dF = Math.min(dF, (yO * mass) / (st1 ? st1.o2 : st.o2));
