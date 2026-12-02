@@ -757,22 +757,43 @@ async function runCase(c) {
     if (species) species.rec.read();
     seconds.push(end);
     trees.forEach((tr, q) => treeT[q].push(Float32Array.from(tr.cells, (cc) => sim.T[cc])));
-    // FLAMESCAPES_LINE=<x0,x1,y,z,t0,t1 in FDS m and s> (diagnostic, 2026-12-02): the mean gas temperature
+    // FLAMESCAPES_LINE=<x0,x1,y,z,t0,t1 in FDS m and s> (diagnostic, 2026-12-02): the mean gas temperature and x velocity
     // from t0 to t1 along x at (y, z), in the first open cell at or below z; written to FLAMESCAPES_LINE_OUT.
     if (process.env.FLAMESCAPES_LINE && process.env.FLAMESCAPES_LINE_OUT) {
       const [lx0, lx1, ly, lz, lt0, lt1] = process.env.FLAMESCAPES_LINE.split(",").map(Number);
       if (!lineDiag) {
-        lineDiag = { x: [], cells: [], sum: [], n: 0 };
+        lineDiag = { x: [], cells: [], sum: [], u: [], ceil: [], side: [], sCeil: [], sSide: [], n: 0 };
         for (let x = lx0 + h / 2; x < lx1; x += h) {
           let [i, j, k] = G.toCell(x, ly, lz);
           while (j > 0 && G.solid[G.at(i, j, k)]) j -= 1;
           lineDiag.x.push(+x.toFixed(3));
           lineDiag.cells.push(G.at(i, j, k));
           lineDiag.sum.push(0);
+          lineDiag.u.push(0);
+          // The solid over the cell (the ceiling) and the first solid toward FDS y = 0 (the side wall).
+          let up = j + 1, kk = k;
+          while (up < grid.ny - 1 && !G.solid[G.at(i, up, k)]) up += 1;
+          while (kk > 0 && !G.solid[G.at(i, j, kk)]) kk -= 1;
+          lineDiag.ceil.push(G.at(i, up, k));
+          lineDiag.side.push(G.at(i, j, kk));
+          lineDiag.sCeil.push(0);
+          lineDiag.sSide.push(0);
         }
       }
       if (end >= lt0 && end <= lt1) {
-        lineDiag.cells.forEach((cc, q) => (lineDiag.sum[q] += sim.T[cc] - KELVIN));
+        lineDiag.cells.forEach((cc, q) => {
+          lineDiag.sum[q] += sim.T[cc] - KELVIN;
+          // The cell-centred x velocity, from its two x faces.
+          const ci = cc % grid.nx, rest = (cc - ci) / grid.nx;
+          lineDiag.u[q] += (sim.u[ci + (grid.nx + 1) * rest] + sim.u[ci + 1 + (grid.nx + 1) * rest]) / 2;
+          // A solid's face temperature: its 1-D wall's first or last node toward the gas (--wall-layers), else the lumped cell.
+          const surface = (sc, toward) => {
+            const W = sim.wall, w = W ? W.index[sc] : -1;
+            return (w >= 0 ? W.T[w * W.n + (toward ? W.n - 1 : 0)] : sim.Ts[sc]) - KELVIN;
+          };
+          lineDiag.sCeil[q] += surface(lineDiag.ceil[q], false);
+          lineDiag.sSide[q] += surface(lineDiag.side[q], true);
+        });
         lineDiag.n += 1;
       }
     }
@@ -828,7 +849,7 @@ async function runCase(c) {
     }
   }
   const ran = performance.now();
-  if (lineDiag && lineDiag.n) writeFileSync(process.env.FLAMESCAPES_LINE_OUT, JSON.stringify({ line: process.env.FLAMESCAPES_LINE, h, x: lineDiag.x, T: lineDiag.sum.map((v) => +(v / lineDiag.n).toFixed(2)), samples: lineDiag.n }) + String.fromCharCode(10));
+  if (lineDiag && lineDiag.n) writeFileSync(process.env.FLAMESCAPES_LINE_OUT, JSON.stringify({ line: process.env.FLAMESCAPES_LINE, h, x: lineDiag.x, T: lineDiag.sum.map((v) => +(v / lineDiag.n).toFixed(2)), u: lineDiag.u.map((v) => +(v / lineDiag.n).toFixed(3)), ceilingSurface: lineDiag.sCeil.map((v) => +(v / lineDiag.n).toFixed(2)), sideSurface: lineDiag.sSide.map((v) => +(v / lineDiag.n).toFixed(2)), wallConvection: sim.P.wallConvection, samples: lineDiag.n }) + String.fromCharCode(10));
   if (diag && process.env.FLAMESCAPES_DIAG_OUT) {
     const opens = {};
     for (const o of diag.openings) {
