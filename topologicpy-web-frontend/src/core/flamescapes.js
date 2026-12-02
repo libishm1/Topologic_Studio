@@ -212,6 +212,12 @@ export const DEFAULTS = Object.freeze({
   // at medians 0.78 to 1.26 of it (FDS: 0.73 to 1.13)
   // (wiki/research/sprinkler-activation-fix-2026-11-08.md).
   wallConvection: 10,
+  // FDS's natural convection for walls (2026-12-02): h = C |T_gas - T_wall|^(1/3), C 1.52 W/(m^2 K^(4/3)) on
+  // horizontal faces (ceilings, floors) and 1.31 on vertical ones (FDS User's Guide, convective heat
+  // transfer, its defaults), in place of wallConvection, for both wall models. FDS's ATF corridor ceiling
+  // took 0.17 to 0.26 kW/m^2 across about 35 to 40 K (h about 5.5); the fixed 10 doubled it. 0 keeps
+  // wallConvection (chosen for sprinkler activation, R6.1). CPU only. Off until its checks pass and the user agrees.
+  wallConvectionFds: 0,
   // One-dimensional walls (calibration plan 13.4, item 1; wallSetup): a
   // solid cell one cell thick whose inert material lists its `layers`
   // conducts normal to its faces through `wallNodes` nodes across its real
@@ -250,6 +256,13 @@ export const DEFAULTS = Object.freeze({
   // 0.18 for 2; 10 lost the plume's axis). 6 had been fitted on the old
   // transport, which made heat (wiki/research/fire-calibration-claim-protocol-2026-11-12.md).
   vorticity: 3,
+  // Confinement away from walls (2026-12-02): no confinement force in a gas cell with a solid face
+  // neighbour. The curl there is taken against the solid's zero velocity, a shear of the grid's making,
+  // and its force held ATF's corridor ceiling row still (FDS: 0.6 to 1.0 m/s there), so the ceiling jet ran
+  // a row low and lost its heat in 8 m (FDS and Hu 2007: 30 m). The fit of 3 (McCaffrey's plume, Alpert's
+  // ceiling jet) is away from walls. 0 leaves the force everywhere, as before. CPU only. Off until its
+  // checks pass and the user agrees.
+  confinementWallFree: 0,
   // A frame's steps are cut so that the flow moves at most `cfl` cells a step
   // and the confinement force at most vorticity x step = `vorticityStep`, in
   // at most `maxSubsteps` (substepsFor; wiki/research/fire-calibration-plan-2026-11-11.md, B).
@@ -2646,6 +2659,7 @@ function vorticityConfinement(sim, dt) {
   if (!(P.vorticity > 0)) return;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
+  const wallFree = P.confinementWallFree > 0;
   const wx = workArray(sim, "wx", N), wy = workArray(sim, "wy", N), wz = workArray(sim, "wz", N), mag = workArray(sim, "mag", N);
   mag.fill(0);
   // Cell-centred velocity: the mean of each cell's two faces per axis.
@@ -2679,6 +2693,7 @@ function vorticityConfinement(sim, dt) {
       for (let i = 2; i < nx - 2; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID || !(mag[c] > 0)) continue;
+        if (wallFree && (sim.kind[c - 1] === SOLID || sim.kind[c + 1] === SOLID || sim.kind[c - nx] === SOLID || sim.kind[c + nx] === SOLID || sim.kind[c - nx * ny] === SOLID || sim.kind[c + nx * ny] === SOLID)) continue;
         let Nx = (mag[at(g, i + 1, j, k)] - mag[at(g, i - 1, j, k)]) / (2 * h);
         let Ny = (mag[at(g, i, j + 1, k)] - mag[at(g, i, j - 1, k)]) / (2 * h);
         let Nz = (mag[at(g, i, j, k + 1)] - mag[at(g, i, j, k - 1)]) / (2 * h);
@@ -3394,6 +3409,11 @@ function burnIntermediates(sim, c, share) {
  * solver has no subgrid kinetic energy, so its mixing is never faster than
  * FDS's.
  */
+/** FDS's natural-convection coefficient for a wall face, W/(m^2 K) (wallConvectionFds). */
+function hFds(dT, horizontal) {
+  return (horizontal ? 1.52 : 1.31) * Math.cbrt(Math.abs(dT));
+}
+
 function mixingTime(sim, c) {
   const { P, grid } = sim;
   const h = grid.h;
@@ -3514,7 +3534,8 @@ function conduct(sim, dt) {
           if (together && (kc === POROUS || kn === POROUS)) continue;
           if (kn === GAS) {
             const Cg = sim.rho[n] * mixtureCp(sim.Y, n * NS) * sim.V;
-            const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hc * A, dt);
+            const hk = kc === SOLID && P.wallConvectionFds > 0 ? hFds(sim.Ts[c] - sim.T[n], b !== 0) : hc;
+            const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hk * A, dt);
             sim.Ts[c] -= q / Cs;
             sim.T[n] += q / Cg;
           } else if (n > c) {
@@ -4050,6 +4071,7 @@ export function walls(sim, dt) {
   const { P, grid: g } = sim;
   const { nx, ny, h } = g;
   const A = h * h, hc = P.wallConvection, n = W.n;
+  const fdsH = P.wallConvectionFds > 0;
   const out = wallOut;
   // Item 13's timber faces (timberSetup): null unless the switch is on and a face exists.
   const TB = W.timber;
@@ -4070,14 +4092,16 @@ export function walls(sim, dt) {
       if (d >> 1 === axis) continue;
       const nb = openNeighbour(sim, i, j, k, d);
       if (nb < 0) continue;
-      const q = exchange(mean, sim.T[nb], total, sim.rho[nb] * mixtureCp(sim.Y, nb * NS) * sim.V, hc * side, dt);
+      const hs = fdsH ? hFds(mean - sim.T[nb], d >> 1 === 1) : hc;
+      const q = exchange(mean, sim.T[nb], total, sim.rho[nb] * mixtureCp(sim.Y, nb * NS) * sim.V, hs * side, dt);
       W.Q[w * 6 + d] = q;
       sides += q;
     }
     if (sides !== 0) for (let q = 0; q < n; q += 1) W.T[o + q] -= sides / total;
     // Its ends: down the axis (an odd direction) at node 0, up it at node n - 1.
     const lo = openNeighbour(sim, i, j, k, 2 * axis + 1), hi = openNeighbour(sim, i, j, k, 2 * axis);
-    wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, lo >= 0 ? hc : 0, lo >= 0 ? sim.T[lo] : 0, hi >= 0 ? hc : 0, hi >= 0 ? sim.T[hi] : 0, out);
+    const hLo = lo < 0 ? 0 : fdsH ? hFds(W.T[o] - sim.T[lo], axis === 1) : hc, hHi = hi < 0 ? 0 : fdsH ? hFds(W.T[o + n - 1] - sim.T[hi], axis === 1) : hc;
+    wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, hLo, lo >= 0 ? sim.T[lo] : 0, hHi, hi >= 0 ? sim.T[hi] : 0, out);
     W.Q[w * 6 + 2 * axis + 1] = out[0] * A;
     W.Q[w * 6 + 2 * axis] = out[1] * A;
     if (TB && TB.count[w] > 0) timberFaces(sim, TB, w, c, o, co, dt);
