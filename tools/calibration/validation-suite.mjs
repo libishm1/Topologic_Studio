@@ -472,6 +472,7 @@ async function runCase(c) {
   // the heat through each, and the door's profile at set times. Written to <json>.diag.json.
   const DIAG_BOX = process.env.FLAMESCAPES_DIAG ? process.env.FLAMESCAPES_DIAG.split(",").map(Number) : null;
   let diag = null;
+  let lineDiag = null;
   const DIRS6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   const ijk = (cc) => [cc % grid.nx, Math.floor(cc / grid.nx) % grid.ny, Math.floor(cc / (grid.nx * grid.ny))];
   const beadStore = (ok) => {
@@ -756,6 +757,25 @@ async function runCase(c) {
     if (species) species.rec.read();
     seconds.push(end);
     trees.forEach((tr, q) => treeT[q].push(Float32Array.from(tr.cells, (cc) => sim.T[cc])));
+    // FLAMESCAPES_LINE=<x0,x1,y,z,t0,t1 in FDS m and s> (diagnostic, 2026-12-02): the mean gas temperature
+    // from t0 to t1 along x at (y, z), in the first open cell at or below z; written to FLAMESCAPES_LINE_OUT.
+    if (process.env.FLAMESCAPES_LINE && process.env.FLAMESCAPES_LINE_OUT) {
+      const [lx0, lx1, ly, lz, lt0, lt1] = process.env.FLAMESCAPES_LINE.split(",").map(Number);
+      if (!lineDiag) {
+        lineDiag = { x: [], cells: [], sum: [], n: 0 };
+        for (let x = lx0 + h / 2; x < lx1; x += h) {
+          let [i, j, k] = G.toCell(x, ly, lz);
+          while (j > 0 && G.solid[G.at(i, j, k)]) j -= 1;
+          lineDiag.x.push(+x.toFixed(3));
+          lineDiag.cells.push(G.at(i, j, k));
+          lineDiag.sum.push(0);
+        }
+      }
+      if (end >= lt0 && end <= lt1) {
+        lineDiag.cells.forEach((cc, q) => (lineDiag.sum[q] += sim.T[cc] - KELVIN));
+        lineDiag.n += 1;
+      }
+    }
     if (bead) beadRead();
     points.forEach((p, q) => {
       if (!p.cell) return pointV[q].push(NaN);
@@ -808,6 +828,7 @@ async function runCase(c) {
     }
   }
   const ran = performance.now();
+  if (lineDiag && lineDiag.n) writeFileSync(process.env.FLAMESCAPES_LINE_OUT, JSON.stringify({ line: process.env.FLAMESCAPES_LINE, h, x: lineDiag.x, T: lineDiag.sum.map((v) => +(v / lineDiag.n).toFixed(2)), samples: lineDiag.n }) + String.fromCharCode(10));
   if (diag && process.env.FLAMESCAPES_DIAG_OUT) {
     const opens = {};
     for (const o of diag.openings) {
