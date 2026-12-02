@@ -374,6 +374,11 @@ export function drawPreMovement(distribution, rand) {
  */
 export const SMOKE_SPEED = {
   frantzichNilsson: { alpha: 0.706, beta: -0.057, floor: 0.1 },
+  // Akizuki 2024 (Fire Safety Journal 144, doi:10.1016/j.firesaf.2024.104099), Fig. 21(1): the ratio of
+  // walking speed in smoke to that with none, unlit corridor with an emergency exit sign, read off the
+  // figure (about 0.02): 0.92, 0.86 and 0.63 at extinction 0.5, 1.0 and 1.5 /m, held at 0.63 beyond (its
+  // Fig. 20, another study, shows speeds falling further, to medians of about 0.4 m/s at 3.7 to 7.5 /m).
+  akizukiDark: { by: "K", points: [[0, 1], [0.5, 0.92], [1.0, 0.86], [1.5, 0.63]] },
 };
 
 /** The share of their speed kept at extinction coefficient K (1/m) under a relation (SMOKE_SPEED's forms). */
