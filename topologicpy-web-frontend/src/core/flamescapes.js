@@ -507,6 +507,13 @@ export const DEFAULTS = Object.freeze({
   // left the vapour leaving ISOHept26's room partly unburnt (558 of 905 MJ by 600 s). 0 leaves the rate as
   // before. CPU only. Off until its checks pass and the user agrees.
   vapourMixing: 0,
+  // Conservative low-Mach mass and species transport (TASK-005 proposal, 2026-12-06): keep each cell's
+  // conserved density sim.rho across transport, diffusion and pressure zones (never overwriting sim.rho
+  // from T at fixed Y), advect rho, rho Y and rho cp T conservatively without the advective +dd source
+  // term, and drive project's divergence directly from the EOS mismatch (rho - rho*) / (max(rho, rho*) dt)
+  // so expansion and contraction move mass to/from neighbours instead of creating or deleting it in place.
+  // 0 leaves the solver as before. CPU only. Off by default.
+  conserveMass: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -2494,6 +2501,7 @@ function advect(sim, dt) {
  */
 function transportGas(sim, dt, u, v, w) {
   superbee = sim.P.fluxLimiter > 0;
+  const conserve = sim.P.conserveMass > 0;
   const { grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
@@ -2509,6 +2517,10 @@ function transportGas(sim, dt, u, v, w) {
   // error, 5 % of the heat in the sealed box's mixing).
   const rho0 = workArray(sim, "gasRho0", N, Float64Array);
   const ry0 = workArray(sim, "gasRY0", N * NS, Float64Array);
+  // Conservative mode: carry specific enthalpy h = cp T beside Y so uniform gas stays at uniform T
+  // even with residual div(u), while conserving total mass, species masses and gas enthalpy.
+  const H = conserve ? workArray(sim, "gasH", N, Float64Array) : null;
+  const dH = conserve ? workArray(sim, "gasDH", N, Float64Array) : null;
   // Item 5 (plan 16.61): the intermediate products' parts, moved as the species are (none outside the domain); null when off.
   const X = sim.Yi ? workArray(sim, "gasX", N * NI, Float64Array) : null;
   const dX = X ? workArray(sim, "gasDX", N * NI, Float64Array) : null;
@@ -2516,7 +2528,8 @@ function transportGas(sim, dt, u, v, w) {
   const fx = new Float64Array(NI);
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
-    rho[c] = rho0[c] = gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
+    rho[c] = rho0[c] = conserve ? sim.rho[c] : gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
+    if (H) H[c] = mixtureCp(sim.Y, c * NS) * sim.T[c];
     for (let q = 0; q < NS; q += 1) {
       Y[c * NS + q] = sim.Y[c * NS + q];
       ry0[c * NS + q] = rho[c] * Y[c * NS + q];
@@ -2529,6 +2542,7 @@ function transportGas(sim, dt, u, v, w) {
     }
   }
   const rhoA = sim.rho0;
+  const hA = CP_AIR * sim.P.ambient;
   const yA = new Float64Array(NS);
   yA[SPECIES.O2] = Y_O2_AIR;
   const s = dt / h;
@@ -2539,6 +2553,7 @@ function transportGas(sim, dt, u, v, w) {
   const sweep = (n, stride, lines, vel, ground) => {
     dm.fill(0);
     dY.fill(0);
+    if (dH) dH.fill(0);
     if (dX) dX.fill(0);
     dd.fill(0);
     for (let l = 0; l < lines.length; l += 1) {
@@ -2605,6 +2620,22 @@ function transportGas(sim, dt, u, v, w) {
           if (from >= 0) for (let q = 0; q < NI; q += 1) dX[from * NI + q] -= fx[q];
           if (to >= 0) for (let q = 0; q < NI; q += 1) dX[to * NI + q] += fx[q];
         }
+        if (H) {
+          const hd = from === -1 ? hA : H[from];
+          const ha = to === -1 ? hA : H[to];
+          let hf = hd;
+          if (back !== -2) {
+            const dh = ha - hd;
+            if (dh !== 0) {
+              const hb = back === -1 ? hA : H[back];
+              const t = (hd - hb) / dh;
+              hf += 0.5 * limiter(t) * (1 - courant) * dh;
+            }
+          }
+          const fh = m * hf;
+          if (from >= 0) dH[from] -= fh;
+          if (to >= 0) dH[to] += fh;
+        }
         if (from >= 0) {
           dm[from] -= m;
           for (let q = 0; q < NS; q += 1) dY[from * NS + q] -= fy[q];
@@ -2618,7 +2649,7 @@ function transportGas(sim, dt, u, v, w) {
     for (let c = 0; c < N; c += 1) {
       if (kind[c] === SOLID) continue;
       const before = rho[c];
-      let after = before + dm[c] + rho0[c] * dd[c];
+      let after = before + dm[c] + (conserve ? 0 : rho0[c] * dd[c]);
       // A cell emptied faster than it fills (two faces out at Courant
       // numbers summing past 1): kept at a hundredth of ambient, the mass
       // added counted, so that a budget can see it.
@@ -2628,9 +2659,10 @@ function transportGas(sim, dt, u, v, w) {
       }
       for (let q = 0; q < NS; q += 1) {
         const y = Y[c * NS + q];
-        Y[c * NS + q] = Math.min(1, Math.max(0, (before * y + ry0[c * NS + q] * dd[c] + dY[c * NS + q]) / after));
+        Y[c * NS + q] = Math.min(1, Math.max(0, (before * y + (conserve ? 0 : ry0[c * NS + q] * dd[c]) + dY[c * NS + q]) / after));
       }
-      if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + rx0[c * NI + q] * dd[c] + dX[c * NI + q]) / after));
+      if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + (conserve ? 0 : rx0[c * NI + q] * dd[c]) + dX[c * NI + q]) / after));
+      if (H) H[c] = (before * H[c] + dH[c]) / after;
       rho[c] = after;
     }
   };
@@ -2660,7 +2692,12 @@ function transportGas(sim, dt, u, v, w) {
     if (kind[c] === SOLID) continue;
     for (let q = 0; q < NS; q += 1) sim.Y[c * NS + q] = Y[c * NS + q];
     if (X) for (let q = 0; q < NI; q += 1) sim.Yi[c * NI + q] = X[c * NI + q];
-    sim.T[c] = (gasDensity(1, sim.Y, c * NS) * zonePressure(sim, c)) / rho[c];
+    if (conserve) {
+      sim.rho[c] = rho[c];
+      sim.T[c] = Math.max(50, H[c] / mixtureCp(sim.Y, c * NS));
+    } else {
+      sim.T[c] = (gasDensity(1, sim.Y, c * NS) * zonePressure(sim, c)) / rho[c];
+    }
   }
 }
 
@@ -2908,10 +2945,19 @@ function diffuse(sim, dt) {
       for (let d = 0; d < 6; d += 1) {
         if (!(mask & (1 << d))) continue;
         const n = c + off[d];
-        const lamD = Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
+        const lamD = P.conserveMass > 0
+          ? Math.min(0.5 * (rhoD[c] + rhoD[n]) * dt, (Math.min(sim.rho[c], sim.rho[n]) * h * h) / 7) / (sim.rho[c] * h * h)
+          : Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
         if (Yi) for (let s2 = 0; s2 < NI; s2 += 1) sim.Yi[c * NI + s2] += lamD * (Yi[n * NI + s2] - Yi[c * NI + s2]);
-        sim.T[c] += (nuT ? Math.min(lamT + (0.5 * (nuT[c] + nuT[n]) * dt) / (P.lesPrandtl * h * h), 1 / 7) : lamT) * (T[n] - T[c]);
+        if (P.conserveMass > 0) {
+          const capC = sim.rho[c] * mixtureCp(Y, c * NS), capN = sim.rho[n] * mixtureCp(Y, n * NS);
+          const kFace = P.conductivity + (nuT ? 0.5 * (nuT[c] * capC + nuT[n] * capN) / P.lesPrandtl : 0);
+          const qT = Math.min((kFace * dt) / (h * h), Math.min(capC, capN) / 7) * (T[n] - T[c]);
+          sim.T[c] += qT / capC;
+        } else {
+          sim.T[c] += (nuT ? Math.min(lamT + (0.5 * (nuT[c] + nuT[n]) * dt) / (P.lesPrandtl * h * h), 1 / 7) : lamT) * (T[n] - T[c]);
+        }
       }
     }
   }
@@ -4432,8 +4478,22 @@ function expansionEnd(sim, dt) {
   if (!(sim.P.expansion > 0)) return;
   const { nx, ny, nz } = sim.grid;
   const D = sim.work.expand, T1 = sim.work.expandT1;
-  // Item 16 (plan 16.19 point 4): with sourceExpansion, the same, each cell's source moles added (sourceExpansionEnd).
-  if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
+  // Conservative low-Mach mode: drive divergence directly from the mismatch between conserved sim.rho
+  // and the EOS target rho* = gasDensity(T, Y) * zonePressure, so mass moves via advection instead of
+  // being created or deleted in updateDensity.
+  if (sim.P.conserveMass > 0) {
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] === SOLID) continue;
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
+      else {
+        const rhoStar = gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
+        const rhoCur = sim.rho[c];
+        const frac = (rhoCur - rhoStar) / Math.max(rhoCur, rhoStar, 1e-12);
+        D[c] = Math.max(-0.5, Math.min(0.5, frac)) / dt;
+      }
+    }
+  } else if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
   else for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
@@ -4497,6 +4557,10 @@ export const expansionStages = Object.freeze({ expansionStart, expansionBeforeAd
  * found again from its gas (pressureZones); after the advection, zoneTransport.
  */
 function updateDensity(sim, resolve = true, leakDt = 0) {
+  if (sim.P.conserveMass > 0) {
+    if (resolve) pressureZones(sim, leakDt);
+    return;
+  }
   for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     sim.rho[c] = gasDensity(sim.T[c], sim.Y, c * NS);
@@ -4837,12 +4901,21 @@ export function pressureZones(sim, leakDt = 0) {
     const c = Z.list[q], z = Z.cell[c];
     const T = sim.T[c] * Z.kappa[z];
     sim.T[c] = T;
-    sim.rho[c] = gasDensity(T, sim.Y, c * NS) * Z.pi[z];
-    // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute).
-    if (Z.out[z] > 0) {
-      const share = Z.out[z] / Z.mass[z];
-      sim.stats.leakMass += share * sim.rho[c] * sim.V;
-      sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+    if (sim.P.conserveMass > 0) {
+      if (Z.out[z] > 0) {
+        const share = Z.out[z] / (Z.mass[z] + Z.out[z]);
+        sim.stats.leakMass += share * sim.rho[c] * sim.V;
+        sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+        sim.rho[c] *= 1 - share;
+      }
+    } else {
+      sim.rho[c] = gasDensity(T, sim.Y, c * NS) * Z.pi[z];
+      // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute).
+      if (Z.out[z] > 0) {
+        const share = Z.out[z] / Z.mass[z];
+        sim.stats.leakMass += share * sim.rho[c] * sim.V;
+        sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+      }
     }
   }
 }
