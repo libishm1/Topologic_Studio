@@ -1195,7 +1195,7 @@ export function case10() {
     id: 10,
     name: "A steady insulated steel plate",
     guide: "Heat Conduction through Insulated Steel (insulated_steel_plate)",
-    setup: "The solver's one-dimensional wall (its walls stage alone, defaults: 20 nodes, heat transfer coefficient 10 W/(m^2 K)): 2 cm of insulation, 1 cm of steel and 2 cm of insulation with the guide's properties, the gas held at 480 C on one side and 20 C on the other, for 10 h of 0.1 s steps.",
+    setup: "The solver's one-dimensional wall (its walls stage alone, 20 nodes by default, heat transfer coefficient 10 W/(m^2 K) named here since the default is FDS's natural convection): 2 cm of insulation, 1 cm of steel and 2 cm of insulation with the guide's properties, the gas held at 480 C on one side and 20 C on the other, for 10 h of 0.1 s steps.",
     expected: `${round(q, 6)} W/m^2; surfaces ${surfaces.map((s) => round(s.exactC, 5)).join(", ")} C`,
     got: `${round(fluxCold, 6)} W/m^2 out, ${round(fluxHot, 6)} in; surfaces ${surfaces.map((s) => round(s.gotC, 5)).join(", ")} C`,
     error: `flux ${round(100 * fluxError, 3)} %, temperatures ${round(100 * worstT, 3)} %`,
