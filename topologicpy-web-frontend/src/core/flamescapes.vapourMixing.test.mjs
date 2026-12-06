@@ -6,7 +6,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, burnerEnergy, createSolver, step } from "./flamescapes.js";
+import { DEFAULTS, NS, SPECIES, STAGES, burnerEnergy, createSolver, step } from "./flamescapes.js";
 import { MATERIAL, gridFor, occupancy, raysFor, volumeFractions } from "./voxelize.js";
 
 function box(x0, y0, z0, x1, y1, z1) {
@@ -57,4 +57,31 @@ test("with burnerVapour, more of the vapour burns where it meets air through the
   const gas = (sim) => sim.stats.released - sim.burner.released;  // the heat the gas released, the burner's own aside
   assert.ok(on.burner.vapour > 0, "the burner made vapour");
   assert.ok(gas(on) >= gas(off), `gas heat on ${gas(on)} against off ${gas(off)}`);
+});
+
+test("chemistry vapourMixing boosts burner vapour above ignition temperature, leaves cold vapour and non-burner fuel alone", () => {
+  const chem = STAGES.find(([name]) => name === "chemistry")[1];
+  const zeroBurnerScene = () => {
+    const sc = room(true);
+    sc.burner = { ...sc.burner, hrr: [[0, 0], [600, 0]] };
+    return sc;
+  };
+  const probe = (opts, Tcell, kindVal) => {
+    const sim = createSolver(zeroBurnerScene(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1, ...opts });
+    const c = sim.burner.cells[0];
+    sim.T[c] = Tcell;
+    sim.Y[c * NS + SPECIES.FUEL] = 0.05;
+    sim.fuelVapourKind = new Uint8Array(sim.N);
+    sim.fuelVapourKind[c] = kindVal;
+    chem(sim, 0.1);
+    return sim.stats.released;
+  };
+  const offHot = probe({ vapourMixing: 0 }, 650, 2);
+  const onHot = probe({ vapourMixing: 1 }, 650, 2);
+  const onCold = probe({ vapourMixing: 1 }, 500, 2);
+  const onOtherKind = probe({ vapourMixing: 1 }, 650, 0);
+  const offOtherKind = probe({ vapourMixing: 0 }, 650, 0);
+  assert.ok(onHot > offHot * 100, `expected mixing boost above ignition T: on ${onHot} vs off ${offHot}`);
+  assert.ok(onCold < 1, `cold burner vapour must not ignite via vapourMixing: ${onCold} J`);
+  assert.equal(onOtherKind, offOtherKind, "non-burner vapour kind must not receive burner vapourMixing boost");
 });

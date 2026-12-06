@@ -7,7 +7,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, SOLID, burnerEnergy, createSolver, step } from "./flamescapes.js";
+import { DEFAULTS, NS, SOLID, SPECIES, STAGES, burnerEnergy, createSolver, step } from "./flamescapes.js";
 import { MATERIAL, gridFor, occupancy, raysFor, volumeFractions } from "./voxelize.js";
 
 function box(x0, y0, z0, x1, y1, z1) {
@@ -61,4 +61,44 @@ test("on: the subgrid viscosity is finite and non-negative, and positive somewhe
     most = Math.max(most, sim.nuT[c]);
   }
   assert.ok(most > 0, "the plume makes subgrid motion");
+});
+
+test("LES extinction quenches low-oxygen cold mixtures, lesMixingTime uses subgrid ksgs, and subgrid diffuses momentum", () => {
+  const chem = STAGES.find(([name]) => name === "chemistry")[1];
+  const sgs = STAGES.find(([name]) => name === "sgs")[1];
+  const zeroRoom = () => {
+    const sc = room();
+    sc.burner = { ...sc.burner, hrr: [[0, 0], [600, 0]] };
+    return sc;
+  };
+  // Extinction: at ambient T and Y_O2 = 0.02, adiabatic flame temperature is far below crit (~1700 K).
+  const extSim = createSolver(zeroRoom(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], les: 1, dt: 0.05 });
+  const c0 = extSim.burner.cells[0];
+  extSim.Y[c0 * NS + SPECIES.FUEL] = 0.05;
+  extSim.Y[c0 * NS + SPECIES.O2] = 0.02;
+  chem(extSim, 0.05);
+  assert.equal(extSim.stats.released, 0, "oxygen-starved ambient mixture must be quenched by LES extinction");
+
+  // lesMixingTime: high ksgs shortens tu below the buoyant time and increases heat release in a single step.
+  const mixProbe = (ksgsVal) => {
+    const sim = createSolver(zeroRoom(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], les: 1, dt: 0.05 });
+    const c = sim.burner.cells[0];
+    sim.T[c] = 1000;
+    sim.Y[c * NS + SPECIES.FUEL] = 0.05;
+    sim.Y[c * NS + SPECIES.O2] = 0.23;
+    sim.ksgs = new Float32Array(sim.N);
+    sim.ksgs[c] = ksgsVal;
+    chem(sim, 0.05);
+    return sim.stats.released;
+  };
+  const slowMix = mixProbe(0), fastMix = mixProbe(100);
+  assert.ok(fastMix > slowMix * 1.2, `expected high ksgs to speed LES mixing: ${fastMix} vs ${slowMix}`);
+
+  // subgrid momentum diffusion: an interior velocity spike decays after one sgs stage.
+  const momSim = createSolver(zeroRoom(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], les: 1, dt: 0.05 });
+  const { nx, ny } = momSim.grid;
+  const uIdx = 5 + (nx + 1) * (5 + ny * 5);
+  momSim.u[uIdx] = 2.0;
+  sgs(momSim, 0.05);
+  assert.ok(momSim.u[uIdx] < 2.0, `expected subgrid momentum diffusion to damp velocity spike, got ${momSim.u[uIdx]}`);
 });

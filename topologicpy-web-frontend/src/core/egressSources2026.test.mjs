@@ -21,7 +21,9 @@ test("the 2022 library fits are measured presets, Weibull scale and shape as pub
 test("Akizuki's relation: none slowed in clear air, read by straight lines, held past its last point", () => {
   const r = SMOKE_SPEED.akizukiDark;
   assert.equal(smokeSpeedFactor(r, 0), 1);
+  assert.equal(smokeSpeedFactor(r, 0.5), 0.92);
   assert.ok(Math.abs(smokeSpeedFactor(r, 0.75) - 0.89) < 1e-9);
+  assert.equal(smokeSpeedFactor(r, 1.0), 0.86);
   assert.equal(smokeSpeedFactor(r, 1.5), 0.63);
   assert.equal(smokeSpeedFactor(r, 6), 0.63);
   for (let K = 0; K < 3; K += 0.1) assert.ok(smokeSpeedFactor(r, K + 0.1) <= smokeSpeedFactor(r, K) + 1e-12, "never faster in thicker smoke");

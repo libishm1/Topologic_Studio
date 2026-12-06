@@ -113,6 +113,19 @@ test("Hyperband catches a slow fire the cheapest rung misranks, and says which c
   assert.ok(!res.eliminated.some((e) => e.id === "a00"));
 });
 
+test("Hyperband keeps protected arms for the last rung without screening them out", async () => {
+  const arms = armsOf(9);
+  arms[8].protected = true;
+  const seen = [];
+  const res = await hyperband(arms, RUNGS.slice(0, 3), (arm, rung) => {
+    seen.push(`${arm.id}@${rung.id}`);
+    return arm.truth;
+  }, { seed: 2 });
+  assert.ok(res.ranking.some((e) => e.id === "a08"), "protected arm reaches final ranking");
+  assert.deepEqual(seen.filter((s) => s.startsWith("a08")), ["a08@r2"], "protected arm runs only at last rung");
+  assert.ok(!res.eliminated.some((e) => e.id === "a08"));
+});
+
 test("ranks share ties; Spearman is 1, -1 and near 0 as it should be", () => {
   assert.deepEqual([...ranks([10, 20, 10, 30])], [1.5, 3, 1.5, 4]);
   assert.equal(spearman([1, 2, 3, 4], [10, 20, 30, 45]), 1);
@@ -167,6 +180,11 @@ test("scenarioScore: a fire across the only way out scores worse than one in a d
   assert.equal(none.trapped, 0);
   assert.equal(none.censored, true);
   assert.equal(nearExit.censored, false);
+  assert.equal(none.status, "pass");
+  assert.ok(none.margin > 0 && Math.abs(none.share - 1) < 1e-6);
+  assert.equal(nearExit.status, "fail");
+  assert.ok(nearExit.margin < 0 && nearExit.margin < none.margin);
+  assert.ok(nearExit.share > 0 && nearExit.share < deadEnd.share && deadEnd.share < 1);
   assert.ok(nearExit.score >= 0 && nearExit.score < 200, `${nearExit.score}`);
   assert.ok(Number.isNaN(scenarioScore(graph, forecastOf(3), { ...opts, exits: [] }).score));
 });

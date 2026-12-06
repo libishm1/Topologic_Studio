@@ -60,3 +60,17 @@ test("cleared cells lose their fractions; a hole under half a cell across (a ven
   assert.deepEqual([stats.narrow, stats.skipped, stats.cleared], [1, 1, 0]);
   assert.deepEqual(s2, solid);
 });
+
+test("lower edge past half a cell snaps up to the nearest plane, and a box outside the grid is counted as outside", () => {
+  const { grid, fraction, solid, door, row, h } = wallWithDoor();
+  const [x0, , y0, y1, z0, z1] = door;
+  // Shift the door's lower edge to 0.17 m past a plane (0.85 cells): Math.round goes up, Math.floor would go down.
+  const base = grid.origin[0] + Math.floor((x0 - grid.origin[0]) / h) * h;
+  const loX = base + 0.17, hiX = loX + 0.74;
+  const nearest = Math.round((hiX - grid.origin[0]) / h) - Math.round((loX - grid.origin[0]) / h);
+  const s1 = solid.slice(), f1 = fraction.slice();
+  const stats = snapHoles(grid, s1, f1, [[loX, hiX, y0, y1, z0, z1], [grid.origin[0] - 2, grid.origin[0] - 1, y0, y1, z0, z1]]);
+  assert.equal(stats.outside, 1);
+  assert.equal(stats.narrow, 0);
+  assert.equal(row(s1), nearest);
+});

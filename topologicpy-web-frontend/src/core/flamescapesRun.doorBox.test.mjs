@@ -23,3 +23,13 @@ test("a door along the other plan axis is widened on that axis", () => {
   assert.ok(Math.abs(b[1] - b[0] - DOOR_WALL) < 1e-6);
   assert.deepEqual([b[4], b[5]].map((x) => +x.toFixed(3)), [1, 1.9]);
 });
+
+test("a door already thicker than DOOR_WALL keeps its thickness, and Z-up axes map into local [x, up, z]", () => {
+  const thick = doorBox([quad(0, 0, 1, 0.9, 2.1, 1.6, 1)], [0, 1, 2]);
+  assert.ok(Math.abs(thick[5] - thick[4] - 0.6) < 1e-6, "does not shrink a 0.6 m door to DOOR_WALL");
+  // Z-up: input [x, y, z] = [0..0.9, 1..1.05, 0..2.1], axes [0, 2, 1] maps local up = input z, local z = input y.
+  const zUp = doorBox([quad(0, 1, 0, 0.9, 1.05, 2.1, 2)], [0, 2, 1]);
+  assert.deepEqual(zUp.slice(0, 4).map((x) => +x.toFixed(3)), [0, 0.9, 0, 2.1]);
+  assert.ok(Math.abs(zUp[5] - zUp[4] - DOOR_WALL) < 1e-6);
+  assert.ok(Math.abs((zUp[4] + zUp[5]) / 2 - 1.025) < 1e-6);
+});

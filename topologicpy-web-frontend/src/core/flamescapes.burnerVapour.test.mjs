@@ -7,7 +7,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, NS, SPECIES, burnerEnergy, createSolver, step } from "./flamescapes.js";
+import { DEFAULTS, NS, SPECIES, burnerEnergy, burnerStep, createSolver, step } from "./flamescapes.js";
 import { MATERIAL, gridFor, occupancy, raysFor, volumeFractions } from "./voxelize.js";
 
 function box(x0, y0, z0, x1, y1, z1) {
@@ -64,4 +64,15 @@ test("on: the heat the burner released and the heat its vapour holds add up to i
   const table = burnerEnergy(b, sim.time) - burnerEnergy(b, 0);
   const accounted = b.released + b.vapour * b.stoich.heat;
   assert.ok(Math.abs(accounted - table) <= 1e-6 * table, `${accounted} against ${table}`);
+});
+
+test("on: adding cold fuel vapour preserves sensible enthalpy by lowering T as mass and cp rise", () => {
+  const sim = createSolver(sealedRoom(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1 });
+  const c = sim.burner.cells[0];
+  sim.T[c] = 600;
+  sim.Y[c * NS + SPECIES.O2] = 0; // no oxygen so the whole step goes to vapour
+  burnerStep(sim, 0.2);
+  assert.ok(sim.burner.vapour > 0, "fuel entered as vapour");
+  assert.ok(sim.T[c] < 600 - 1, `expected T to fall as ambient vapour raises heat capacity, got ${sim.T[c]}`);
+  assert.ok(sim.T[c] > sim.P.ambient, `T stayed above ambient, got ${sim.T[c]}`);
 });
