@@ -1,8 +1,8 @@
 /**
  * The corridor switches (2026-12-02): confinementWallFree (no confinement
  * force in a gas cell beside a solid) and wallConvectionFds (FDS's natural
- * convection, h = C |dT|^(1/3), for the walls). Both off by default and, off,
- * nothing changes; on, each changes the run.
+ * convection, h = C |dT|^(1/3), for the walls). Both on by default since
+ * 2026-12-06; each changes the run against the other.
  * Run with npm test, or alone: node --test src/core/flamescapes.corridorSwitches.test.mjs
  */
 import test from "node:test";
@@ -35,20 +35,20 @@ function run(options, seconds = 20) {
 }
 const same = (a, b) => a.T.every((v, i) => v === b.T[i]) && a.Ts.every((v, i) => v === b.Ts[i]);
 
-test("both off by default", () => {
-  assert.equal(DEFAULTS.confinementWallFree, 0);
-  assert.equal(DEFAULTS.wallConvectionFds, 0);
+test("both on by default (2026-12-06)", () => {
+  assert.equal(DEFAULTS.confinementWallFree, 1);
+  assert.equal(DEFAULTS.wallConvectionFds, 1);
 });
 
 test("off changes nothing; each on changes the run", () => {
-  const base = run({}), again = run({ confinementWallFree: 0, wallConvectionFds: 0 });
-  assert.ok(same(base, again), "off is the default run, number for number");
-  assert.ok(!same(base, run({ confinementWallFree: 1 })), "wall-free confinement changes the flow");
-  assert.ok(!same(base, run({ wallConvectionFds: 1 })), "FDS's wall convection changes the walls' heat");
+  const base = run({ confinementWallFree: 0, wallConvectionFds: 0 }), again = run({ confinementWallFree: 1, wallConvectionFds: 1 });
+  assert.ok(same(run({}), again), "the default is both on, number for number");
+  assert.ok(!same(base, run({ confinementWallFree: 1, wallConvectionFds: 0 })), "wall-free confinement changes the flow");
+  assert.ok(!same(base, run({ confinementWallFree: 0, wallConvectionFds: 1 })), "FDS's wall convection changes the walls' heat");
 });
 
 test("FDS's wall convection takes less heat into the walls than the fixed 10 W/(m2 K) here (dT under about 300 K)", () => {
   const wallHeat = (sim) => sim.Ts.reduce((a, T, c) => a + (sim.kind[c] === SOLID ? T - sim.P.ambient : 0), 0);
-  const fixed = run({}), fds = run({ wallConvectionFds: 1 });
+  const fixed = run({ wallConvectionFds: 0 }), fds = run({ wallConvectionFds: 1 });
   assert.ok(wallHeat(fds) < wallHeat(fixed), `${wallHeat(fds)} against ${wallHeat(fixed)}`);
 });

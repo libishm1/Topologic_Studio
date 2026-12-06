@@ -216,8 +216,9 @@ export const DEFAULTS = Object.freeze({
   // horizontal faces (ceilings, floors) and 1.31 on vertical ones (FDS User's Guide, convective heat
   // transfer, its defaults), in place of wallConvection, for both wall models. FDS's ATF corridor ceiling
   // took 0.17 to 0.26 kW/m^2 across about 35 to 40 K (h about 5.5); the fixed 10 doubled it. 0 keeps
-  // wallConvection (chosen for sprinkler activation, R6.1). CPU only. Off until its checks pass and the user agrees.
-  wallConvectionFds: 0,
+  // wallConvection (chosen for sprinkler activation, R6.1). On by default since 2026-12-06 with
+  // confinementWallFree (the full suite and the sprinkler check of 2026-12-03).
+  wallConvectionFds: 1,
   // One-dimensional walls (calibration plan 13.4, item 1; wallSetup): a
   // solid cell one cell thick whose inert material lists its `layers`
   // conducts normal to its faces through `wallNodes` nodes across its real
@@ -260,9 +261,11 @@ export const DEFAULTS = Object.freeze({
   // neighbour. The curl there is taken against the solid's zero velocity, a shear of the grid's making,
   // and its force held ATF's corridor ceiling row still (FDS: 0.6 to 1.0 m/s there), so the ceiling jet ran
   // a row low and lost its heat in 8 m (FDS and Hu 2007: 30 m). The fit of 3 (McCaffrey's plume, Alpert's
-  // ceiling jet) is away from walls. 0 leaves the force everywhere, as before. CPU only. Off until its
-  // checks pass and the user agrees.
-  confinementWallFree: 0,
+  // ceiling jet) is away from walls. On by default since 2026-12-06 (the user's decision): with
+  // wallConvectionFds the full suite of 2026-12-03 passes hglTemperature 0.27, hglDepth 0.27 and 0.34,
+  // ceilingJet 0.34 and headTemperature 0.27 (default then: hglDepth 0.27 only), and sprinkler activation is
+  // unchanged (every head opens, medians within 0.03). 0 leaves the force everywhere, as before.
+  confinementWallFree: 1,
   // Confinement only where the gas is not stably stratified (2026-12-02): no force in a cell whose gradient
   // Richardson number Ri = (g / T) (dT/dy) / |omega|^2 exceeds 0.25 (Miles and Howard's
   // criterion: a stable layer damps turbulence). ATF's corridor was stirred top to bottom (60 C at 0.85 m
@@ -744,6 +747,10 @@ export function twoStepOf(st) {
  */
 export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel, gasTables = null, ...options } = {}) {
   const P = { ...DEFAULTS, ...options };
+  // A caller who names wallConvection means that fixed coefficient (0 for adiabatic walls in the verification
+  // cases, 25 or 200 in the sweeps): FDS's natural convection, the default since 2026-12-06, gives way unless
+  // wallConvectionFds is named too.
+  if (options && options.wallConvection !== undefined && options.wallConvectionFds === undefined) P.wallConvectionFds = 0;
   // Item 8 (plan 16.43, points 18, 20 and 21): the one test of the flag here.
   if (P.gasRadiation > 0) gasRadiationNeeds(P, scene, gasTables);
   const { grid, fraction } = scene;

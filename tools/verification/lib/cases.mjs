@@ -1154,7 +1154,7 @@ export function case10() {
   const layers = [insulation, steel, insulation];
   const material = { name: "insulated steel", rho: 2000, c: 800, k: 1, eps: 0.9, layers };
   // A wall one cell thick across the grid, gas on each side: hot at the low side, cold at the high.
-  const sim = makeSim([3, 3, 3], h, (i) => (i === 1 ? 1 : 0), { inert: [material, material, material], emitAbove: 1e9 });
+  const sim = makeSim([3, 3, 3], h, (i) => (i === 1 ? 1 : 0), { inert: [material, material, material], emitAbove: 1e9, wallConvection: 10 }); // the case's h, 10 W/(m2 K) (its 1/10 terms), named since the default is FDS's natural convection (2026-12-06)
   const g = sim.grid, W = sim.wall;
   const TH = 480 + 273.15, TC = 20 + 273.15, hc = sim.P.wallConvection;
   const hold = () => {

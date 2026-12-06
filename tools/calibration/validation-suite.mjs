@@ -287,7 +287,7 @@ export const LAB = Object.freeze({ steckler: "NBS/NIST", nbs: "NBS/NIST", nistnr
 /** Which sigma_E (lib/stats.mjs SIGMA_E) each quantity takes. */
 // doorMassFlow takes the velocity's 0.08: the guide gives none for a mass flow (this project's assumption, 2026-11-12).
 // soot (a mass fraction) takes the smoke's 0.12: the guide gives none for it (this project's assumption, 2026-11-12).
-const SIGMA_KEY = { hglTemperature: "hglTemperature", hglDepth: "hglDepth", ceilingJet: "ceilingJet", o2: "o2", co2: "co2", smoke: "smoke", doorVelocity: "velocity", neutralPlane: "neutralPlane", headTemperature: "headTemperature", doorMassFlow: "velocity", soot: "smoke" };
+const SIGMA_KEY = { hglTemperature: "hglTemperature", hglDepth: "hglDepth", ceilingJet: "ceilingJet", o2: "o2", co2: "co2", smoke: "smoke", doorVelocity: "velocity", doorVelocityCell: "velocity", neutralPlane: "neutralPlane", headTemperature: "headTemperature", doorMassFlow: "velocity", soot: "smoke" };
 
 /**
  * The verdict, fixed before the baseline (plan section 12): per quantity and
@@ -900,6 +900,19 @@ async function runCase(c) {
         const z = door.z.slice().reverse(), v = Array.from(u).reverse();
         const md = T.measured.door;
         push("doorVelocity", "door", Math.max(...v), Math.max(...md.V));
+        // doorVelocityCell (2026-12-06, beside the pre-registered doorVelocity): the measured profile averaged over
+        // each of the model's door cells (its height h about each cell centre, read by straight lines between the
+        // probes), so a point peak is set against what a model of perfect cell means would give.
+        const mz = md.z.map((zz, q) => [zz, md.V[q]]).sort((a, b) => a[0] - b[0]);
+        const at = (zz) => {
+          if (zz <= mz[0][0]) return mz[0][1];
+          for (let q = 1; q < mz.length; q += 1) if (zz <= mz[q][0]) return mz[q - 1][1] + ((zz - mz[q - 1][0]) / (mz[q][0] - mz[q - 1][0])) * (mz[q][1] - mz[q - 1][1]);
+          return mz[mz.length - 1][1];
+        };
+        const cellMean = (zc) => { let a = 0; for (let q = 0; q < 20; q += 1) a += at(zc - h / 2 + ((q + 0.5) * h) / 20); return a / 20; };
+        const zTop = mz[mz.length - 1][0];
+        const cellsIn = door.z.filter((zc) => zc - h / 2 < zTop);
+        if (cellsIn.length) push("doorVelocityCell", "door", Math.max(...v), Math.max(...cellsIn.map(cellMean)));
         push("neutralPlane", "door", S.crossing(z, v), S.crossing(md.z, md.V));
       }
     } else {
@@ -1436,7 +1449,7 @@ async function main() {
     if (cs.test.profiles?.length) m.add("neutralPlane");
     if (cs.test.doorFlow) m.add("doorMassFlow");
     for (const p of cs.test.points || []) m.add(p.quantity);
-    if (cs.test.door && cs.test.measured?.door?.z?.length) (m.add("doorVelocity"), m.add("neutralPlane"));
+    if (cs.test.door && cs.test.measured?.door?.z?.length) (m.add("doorVelocity"), m.add("doorVelocityCell"), m.add("neutralPlane"));
   }
   // Default 4: a NIST/NRC run on 0.27 m cells holds about 200 MB, and this PC often has 2 to 3 GB free.
   const jobs = Math.max(1, Math.min(Number(flag("--jobs", 4)), cases.length));
