@@ -57,8 +57,8 @@
    * the panel is always literally the colour drawn in the viewport. */
   --viz-start: #16a34a;
   --viz-exit: #ea580c;
-  --viz-path: #dc2626;
-  --viz-path-dynamic: #c026d3;
+  --viz-path: #ff00c8;
+  --viz-path-dynamic: #00d5ff;
   --viz-graph: #3b82f6;
   --viz-stair: #8b5cf6;
   --viz-lift: #0d9488;
@@ -140,8 +140,8 @@
 
     --viz-start: #22c55e;
     --viz-exit: #fb923c;
-    --viz-path: #ef4444;
-    --viz-path-dynamic: #e879f9;
+    --viz-path: #ff4fd8;
+    --viz-path-dynamic: #22e1ff;
     --viz-graph: #60a5fa;
     --viz-stair: #a78bfa;
   --viz-lift: #2dd4bf;
@@ -196,8 +196,8 @@
 
   --viz-start: #22c55e;
   --viz-exit: #fb923c;
-  --viz-path: #ef4444;
-  --viz-path-dynamic: #e879f9;
+  --viz-path: #ff4fd8;
+  --viz-path-dynamic: #22e1ff;
   --viz-graph: #60a5fa;
   --viz-stair: #a78bfa;
   --viz-lift: #2dd4bf;

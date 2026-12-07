@@ -286,6 +286,27 @@ export default function App() {
   const temperatureRef = useRef(new Map());
   const [tab, setTab] = useState("model");
   const [panelOpen, setPanelOpen] = useState(true);
+  // Explanations (static hints, "How it works" notes) hidden unless asked for
+  // (Dr Jabi, 2026-11-25: "It's not like a lecture"). Remembered per browser;
+  // the browser checks' expand-all flag shows them.
+  const [explain, setExplain] = useState(() => {
+    if (typeof window !== "undefined" && window.__studioExpandAll === true) return true;
+    try {
+      return localStorage.getItem("studio.explain") === "on";
+    } catch {
+      return false;
+    }
+  });
+  const toggleExplain = useCallback(() => {
+    setExplain((on) => {
+      try {
+        localStorage.setItem("studio.explain", on ? "off" : "on");
+      } catch {
+        /* storage blocked: the switch still works for this visit */
+      }
+      return !on;
+    });
+  }, []);
   // On a phone the panel takes half the screen; "Taller panel" gives it most
   // of the screen for a long step and hands it back (workflow.css).
   const [panelTall, setPanelTall] = useState(false);
@@ -2525,7 +2546,7 @@ export default function App() {
               settings.straightenRoutes && message.node_ids?.length > 2
                 ? straightenRoute(graph, message.node_ids, { useWalls: settings.useWalls, avoid: message.avoid }).points
                 : message.path;
-            viewer?.setPath(shown, { color: 0xc026d3, dynamic: true });
+            viewer?.setPath(shown, { color: 0x00d5ff, dynamic: true });
           }
         },
         onDone: () => {
@@ -3281,6 +3302,39 @@ export default function App() {
       viewer.setMarkers?.("accessIssues", null);
     };
   }, [egress.fine, settings.egressFine, settings.accessOverlay]);
+
+  // ------------------------------------------------------- heat map figure
+
+  // The heat map on screen saved alone, as SVG and as a 300 dpi PNG
+  // (viewer/heatFigure.js; Dr Jabi, 2026-11-25).
+  const exportHeatFigure = useCallback(() => {
+    const figure = viewerRef.current?.heatFigure(`Topologic Studio, ${new Date().toISOString().slice(0, 10)}`);
+    if (!figure) {
+      toast("Run a fire first: the figure is the heat map on screen.", { variant: "warning" });
+      return;
+    }
+    const save = (blob, name) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    const svg = new Blob([figure.svg], { type: "image/svg+xml" });
+    save(svg, "heat-map.svg");
+    const img = new Image();
+    img.onload = () => {
+      const scale = 300 / 96;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(figure.width * scale);
+      canvas.height = Math.round(figure.height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(scale, scale);
+      ctx.drawImage(img, 0, 0);
+      canvas.toBlob((png) => png && save(png, "heat-map.png"), "image/png");
+    };
+    img.src = URL.createObjectURL(svg);
+  }, [toast]);
 
   // ------------------------------------------------------- recording
 
@@ -4772,7 +4826,7 @@ export default function App() {
   // ------------------------------------------------------------------ render
 
   return (
-    <div className="app">
+    <div className="app" data-explain={explain ? "on" : "off"}>
       <header className="header">
         <div className="brand">
           <img src={logo} alt="" className="brand__mark" />
@@ -4849,6 +4903,10 @@ export default function App() {
 
         <div className="header__group">
           <FieldNotesButton found={notes.found} onOpen={() => setNotesOpen(true)} />
+          <Button variant="ghost" onClick={toggleExplain} aria-pressed={explain} title={explain ? "Hide the explanations" : "Show the explanations beside each setting"}>
+            <Icon name="info" size={18} />
+            <span className="header__label">Explain</span>
+          </Button>
           <Button variant="ghost" onClick={() => setMethodsOpen(true)} aria-haspopup="dialog" aria-label="Methods">
             <Icon name="book" size={18} />
             <span className="header__label">Methods</span>
@@ -4979,6 +5037,7 @@ export default function App() {
             onReplay={startFire}
             recording={recording}
             onRecord={toggleRecording}
+            onHeatFigure={exportHeatFigure}
           />
         ) : (
           <div className="viewport">

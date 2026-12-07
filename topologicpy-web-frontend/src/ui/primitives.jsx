@@ -155,8 +155,9 @@ export function Hint({ children, id }) {
     );
   }
   const [first, rest] = splitHint(children);
+  // A hint given as plain text is explanation: hidden unless Explain is on (App.jsx).
   return (
-    <p className="field__hint" id={id}>
+    <p className="field__hint field__hint--about" id={id}>
       {rest ? (open ? children : first) : children}
       {rest && (
         <>
@@ -173,7 +174,7 @@ export function Hint({ children, id }) {
 /** A note folded under a summary line ("How it works"): method notes and sources that need not sit open. */
 export function Notes({ summary = "How it works", children }) {
   return (
-    <details className="notes" open={expandAll() || undefined}>
+    <details className="notes field__hint--about" open={expandAll() || undefined}>
       <summary className="notes__summary">{summary}</summary>
       <div className="notes__body field__hint">{children}</div>
     </details>

@@ -170,6 +170,7 @@ export function Viewport({
   onReplay = null,
   recording = null,
   onRecord = null,
+  onHeatFigure = null,
 }) {
   const containerRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
@@ -617,10 +618,20 @@ export function Viewport({
                       : "Record GIF"}
                 </Button>
               )}
+              {onHeatFigure && (
+                <Button size="sm" block onClick={onHeatFigure} title="Save the heat map alone as a figure (SVG and PNG): plan per storey, colour bar, scale">
+                  Heat map figure
+                </Button>
+              )}
             </div>
           </div>
         </>
       )}
+
+      {/* Dr Jabi, 2026-11-25: a standing disclaimer in the lower right. */}
+      <p className="disclaimer" role="note">
+        Experimental research tool, not tested for life-safety decisions. Use at your own risk.
+      </p>
     </main>
   );
 }

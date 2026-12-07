@@ -78,7 +78,7 @@ export function TopologyPanel({
       </Section>
 
       <Section title="Server-side floor extraction" defaultOpen={false}>
-        <p className="field__hint">
+        <p className="field__hint field__hint--about">
           Applies when an IFC file is processed by the backend rather than loaded
           into the 3D viewer. Changing these re-runs the extraction.
         </p>
@@ -114,7 +114,7 @@ export function TopologyPanel({
           Re-extract floors
         </Button>
         {!canReprocess && (
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             Load an IFC file through &ldquo;Process on server&rdquo; to enable this.
           </p>
         )}
@@ -140,7 +140,7 @@ export function TopologyPanel({
                 a.localeCompare(b),
               );
               if (!entries.length) {
-                return <p className="field__hint">No dictionary entries on this entity.</p>;
+                return <p className="field__hint field__hint--about">No dictionary entries on this entity.</p>;
               }
               return <KeyValue entries={entries.map(([k, v]) => [k, formatValue(v)])} />;
             })()}

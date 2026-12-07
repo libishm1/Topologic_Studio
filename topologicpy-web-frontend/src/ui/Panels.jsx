@@ -85,10 +85,13 @@ function PartsNotice({ stats, brief = false }) {
   }
   return (
     <Notice tone="warning">
-      The graph is in {stats.components} parts; the largest holds {reachablePct(stats)}%. A route can
-      only join two points in the same part. Separate dwellings, or a room whose door is not in the
-      model, show up this way; a level change with no stair in the model can be joined by raising{" "}
-      <strong>Max vertical step</strong> in the graph settings.
+      In {stats.components} parts; the largest holds {reachablePct(stats)}%. Routes stay within one part.
+      <span className="field__hint--about">
+        {" "}
+        Separate dwellings, or a room whose door is not in the model, show up this way; a level change
+        with no stair in the model can be joined by raising <strong>Max vertical step</strong> in the
+        graph settings.
+      </span>
     </Notice>
   );
 }
@@ -142,13 +145,13 @@ function CoresNotice({ cores, stats, storeys, useLifts }) {
     <>
       {rows.length > 0 && <KeyValue entries={rows} />}
       {assumed.length > 0 && (
-        <p className="field__hint">
+        <p className="field__hint field__hint--about">
           A stair whose treads are not in the model is walked along an assumed dog-leg line inside its footprint, with 175 mm risers and 280 mm goings, so a
           route through it is about as long as the stair. Its width and landings are not known.
         </p>
       )}
       {lifts.length > 0 && !useLifts && (
-        <p className="field__hint">Lifts are not used in a fire unless they are evacuation lifts. Turn them on in the graph settings to route through them.</p>
+        <p className="field__hint field__hint--about">Lifts are not used in a fire unless they are evacuation lifts. Turn them on in the graph settings to route through them.</p>
       )}
       {storeys > 1 && !joined && (
         <Notice tone="warning">
@@ -236,7 +239,7 @@ function ElementIdentification({ identification, onIdentify, onIdentifyByShape }
   const open = by("box", "none");
   return (
     <Disclosure summary="What the elements are">
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         Each element by its IFC class where the exporter typed it. Generic ones (IfcBuildingElementProxy and the like), as furniture and appliances often
         arrive, by their name, else by their size.
       </p>
@@ -312,7 +315,7 @@ function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, theme }
   }[describe.status];
   return (
     <Disclosure summary="Describe this model" onToggle={onOpen}>
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         A short description of the building, its ways out and its fire, written by a language model from the facts Studio has worked out from the IFC and
         its own simulations, and from nothing else. It grows as you go: describe again after building the graph, finding a route or running a fire.
       </p>
@@ -396,7 +399,7 @@ function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
           ["Opened in", formatMs(modelInfo.totalMs)],
         ]}
       />
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         Drawn as rooms: walls 0.2 m thick on the rooms&apos; outlines, slabs under each floor, stairs as treads along their walking lines. Shafts, voids
         and tanks are not walked in.
       </p>
@@ -414,7 +417,7 @@ function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
         <Button block onClick={onExport}>
           Export as a GeoJSON plan
         </Button>
-        <p className="field__hint">Rooms, doors, stairs and storeys in plan metres, the format Studio reads back and other tools can edit.</p>
+        <p className="field__hint field__hint--about">Rooms, doors, stairs and storeys in plan metres, the format Studio reads back and other tools can edit.</p>
       </div>
     </>
   );
@@ -500,7 +503,7 @@ export function ModelPanel({
               { value: "hidden", label: "Hidden" },
             ]}
           />
-          <p className="field__hint">Ghost keeps the building as context and lets the graph inside show through.</p>
+          <p className="field__hint field__hint--about">Ghost keeps the building as context and lets the graph inside show through.</p>
         </div>
       </div>
 
@@ -578,7 +581,7 @@ function ExportTopologic({ onExport, disabled, withRun, onExportTable }) {
           <Button block onClick={onExportTable}>
             Export the run as a table (CSV)
           </Button>
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             One row per node per frame: place, kind, time, every reading and measure, the doses and the tenability index. Gzipped; ready for
             pandas or a machine-learning pipeline.
           </p>
@@ -630,7 +633,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
       </div>
 
       <Section title="Graph settings" defaultOpen={false}>
-        <p className="field__hint">Changes apply when the graph is rebuilt.</p>
+        <p className="field__hint field__hint--about">Changes apply when the graph is rebuilt.</p>
         <Slider
           label="Grid spacing"
           value={settings.floorSpacing}
@@ -739,10 +742,10 @@ function NavigationCheckSection({ studio, onRun }) {
         {navBusy ? "Building TopologicPy's graph" : "Run Navigation cross-check"}
       </Button>
       {!available && (
-        <p className="field__hint">The server cannot run this: it needs topologicpy 0.9.86+ and IfcOpenShell.</p>
+        <p className="field__hint field__hint--about">The server cannot run this: it needs topologicpy 0.9.86+ and IfcOpenShell.</p>
       )}
       {available && graph && !(points.start && points.exit) && !navCheck && (
-        <p className="field__hint">Set a start and exit first to compare a route on each graph as well.</p>
+        <p className="field__hint field__hint--about">Set a start and exit first to compare a route on each graph as well.</p>
       )}
 
       {navCheck && (
@@ -876,7 +879,7 @@ const kwText = (x) => (x >= 1000 ? `${(x / 1000).toFixed(2)} MW` : `${Math.round
 
 /** The extinguishers placed or read, and the placement check (core/extinguishers.js). */
 function ExtinguisherLayout({ plan, busy, onRedo }) {
-  if (busy) return <p className="field__hint">Placing the extinguishers…</p>;
+  if (busy) return <p className="field__hint field__hint--about">Placing the extinguishers…</p>;
   if (!plan) return null;
   const check = plan.check;
   const where = plan.source === "ifc" ? "read from the IFC" : plan.source === "placed" ? "placed on the walk by the travel rule" : "none found in the IFC";
@@ -1371,7 +1374,7 @@ function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, r
             </ul>
           )}
           {perf.blockedAsked && !perf.cases?.some((c) => c.id === "exit-blocked") && (
-            <p className="field__hint">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
+            <p className="field__hint field__hint--about">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
           )}
           <Notes summary="How the times are worked out">
             ASET from the forecast (ISO 13571 dose against the limit set under Clock, speed and limits), RSET as detection, alarm,
@@ -1623,7 +1626,7 @@ function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart, ready,
             />
           )}
           </Disclosure>
-          {crowd?.busy && <p className="field__hint">Working out everyone&apos;s walk…</p>}
+          {crowd?.busy && <p className="field__hint field__hint--about">Working out everyone&apos;s walk…</p>}
           {crowd?.error && <Notice tone="warning">{crowd.error}</Notice>}
           {result && (
             <>
@@ -1719,7 +1722,7 @@ function SlimeMould({ slime, compare = null, settings, setSettings, onGrow, onCl
   const flux = result ? result.exits.reduce((s, e) => s + e.flux, 0) : 0;
   return (
     <Section title="Slime mould" guide="people-and-slime.html#slime" badge={result ? "grown" : "research"} defaultOpen={false}>
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         Slime mould agents (Jones&apos;s <em>Physarum</em> model) grow over the walkable graph towards the exits. Their trail, drawn yellow,
         shows which corridors and stairs the building&apos;s escape leans on; the route from the start keeps to it.
       </p>
@@ -1876,7 +1879,7 @@ function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, read
   const dead = r?.deadEnds;
   return (
     <Section title="Egress map" id="egress-map" guide="people-and-slime.html#egress-map" badge={r ? "mapped" : null} defaultOpen={false}>
-      <p className="field__hint">The walk to the nearest exit from every place, room by room, and what closing exits does to it.</p>
+      <p className="field__hint field__hint--about">The walk to the nearest exit from every place, room by room, and what closing exits does to it.</p>
       <div className="grid-2">
         <Button size="sm" onClick={onMap} disabled={!ready || Boolean(egress?.busy)}>
           {egress?.busy === "map" ? "Mapping…" : r ? "Map again" : "Map the egress"}
@@ -1932,7 +1935,7 @@ function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, read
           </Button>
         </>
       )}
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         Dijkstra 1959; Gromov's product; Tarjan 1974; Felzenszwalb and Huttenlocher 2012; Sethian 1996. The worst-first exit cascade and the near-limit list are Poux's (2026).
       </p>
     </Section>
@@ -1958,7 +1961,7 @@ function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
   };
   return (
     <Section title="Accessibility" id="accessibility" guide="people-and-slime.html#accessibility" badge={fine && !stale ? "audited" : null} defaultOpen={false}>
-      <p className="field__hint">Where a wheelchair can go, what stops it, and whether it has a way out.</p>
+      <p className="field__hint field__hint--about">Where a wheelchair can go, what stops it, and whether it has a way out.</p>
       <SelectField
         label="Profile"
         value={settings.accessProfile}
@@ -2002,7 +2005,7 @@ function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
           )}
         </>
       )}
-      <p className="field__hint">An audit of the model's fixed construction, not a certification; movable furniture is not in the model.</p>
+      <p className="field__hint field__hint--about">An audit of the model's fixed construction, not a certification; movable furniture is not in the model.</p>
     </Section>
   );
 }
@@ -2080,17 +2083,20 @@ export function RoutePanel({
             onPick={() => onPick("exit")}
             shortcut="E"
           />
-          <p className="field__hint">Points snap to the graph: only its nodes can be picked.</p>
+          <p className="field__hint field__hint--about">Points snap to the graph: only its nodes can be picked.</p>
           {exits?.nodes.length > 0 && (
             <>
               <Button size="sm" disabled={!points.start} onClick={onNearestExit}>
                 Use the nearest exit door
               </Button>
               <p className="field__hint">
-                {exits.nodes.length} exit door{exits.nodes.length === 1 ? "" : "s"}, from {exitSourceText(exits.source)}.
-                {exits.finalSource &&
-                  ` The nearest is one of the ${exits.final.length} that lead out of the building (${exits.finalSource}).`}
+                {exits.nodes.length} exit door{exits.nodes.length === 1 ? "" : "s"}.
                 {!points.start && " Set a start first."}
+                <span className="field__hint--about">
+                  {` From ${exitSourceText(exits.source)}.`}
+                  {exits.finalSource &&
+                    ` The nearest is one of the ${exits.final.length} that lead out of the building (${exits.finalSource}).`}
+                </span>
               </p>
             </>
           )}
@@ -2159,7 +2165,7 @@ export function RoutePanel({
       </div>
 
       <Section title="Alternative routes" badge={alternatives ? `${alternatives.routes.length} found` : null}>
-        <p className="field__hint">
+        <p className="field__hint field__hint--about">
           Is there a second way out? <strong>Different space</strong>: routes that share at most half their length
           with an earlier one, up to 1.5 times the shortest. <strong>Yen</strong>: the next cheapest routes exactly, often the
           best route with a step moved.
@@ -2787,7 +2793,7 @@ function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
               onChange={(v) => setSettings({ zonePeakKw: v ?? 5000 })}
             />
           </div>
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             A t-squared fire in the room of the fire origin, capped at this peak or at what the room&apos;s doors let it
             burn, whichever is lower.
           </p>
@@ -2934,7 +2940,7 @@ function GpuNote() {
     };
   }, []);
   if (gpu === undefined) return null;
-  if (gpu === null) return <p className="field__hint">This browser offers no WebGPU here, so the fire runs on the CPU.</p>;
+  if (gpu === null) return <p className="field__hint field__hint--about">This browser offers no WebGPU here, so the fire runs on the CPU.</p>;
   return (
     <p className="field__hint">
       This browser&apos;s WebGPU device: {gpu}{integratedGpu(gpu) ? ", the integrated graphics" : ""}.
@@ -3162,7 +3168,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
   const pct = (x) => (x == null ? "unknown" : `${(x * 100).toFixed(x < 0.01 ? 1 : 0)}%`);
   return (
     <Disclosure summary="Likely ignition points">
-      <p className="field__hint">
+      <p className="field__hint field__hint--about">
         Where a fire most often starts, matched in this model by class, type, name or room, and ranked by each
         cause&apos;s share of fire deaths (residential: US homes 2019-2023). Sources in the Methods page and{" "}
         <code>wiki/research/ignition-sources-2026-11-05.md</code>.
@@ -3187,7 +3193,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
         Find in this model
       </Button>
       {candidates && !candidates.length && (
-        <p className="field__hint">
+        <p className="field__hint field__hint--about">
           No appliance, furniture, heater or named room was found to suggest an origin. Pick one on the graph.
         </p>
       )}
@@ -3218,7 +3224,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
 function SprinklerLayout({ plan, busy, onRedo }) {
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell", required: "Required", "not required": "Not required" };
   const tone = { pass: "ok", fail: "warn", required: "warn" };
-  if (busy) return <p className="field__hint">Laying out the sprinklers…</p>;
+  if (busy) return <p className="field__hint field__hint--about">Laying out the sprinklers…</p>;
   if (!plan) return null;
   // Rooms laid out, judged by their placement rules; obstructions (beams,
   // ducts) only when a structural or MEP model gave them (step 1), else the
@@ -3292,7 +3298,7 @@ const UNIT_WORDS = { "co2-2": "carbon dioxide", "foam-9.5": "class B foam", "wet
 
 /** Suppression systems by room use in brief: the counts, the clean-agent and foam rooms and why, and their own extinguishers. */
 function SystemsPlan({ plan, busy, onRedo }) {
-  if (busy) return <p className="field__hint">Assigning the systems…</p>;
+  if (busy) return <p className="field__hint field__hint--about">Assigning the systems…</p>;
   if (!plan) return null;
   if (plan.noRooms) {
     return <Notice tone="warning">The model has no rooms (IfcSpace). Systems are assigned by room name, so none can be given here.</Notice>;
@@ -3412,7 +3418,7 @@ export function SimulatePanel({
           hint={models.find((m) => m.value === fireModel)?.description}
           disabled={fireBusy}
         />
-        {fireBusy && <p className="field__hint">Stop the fire to change how it spreads.</p>}
+        {fireBusy && <p className="field__hint field__hint--about">Stop the fire to change how it spreads.</p>}
         {flamescapes && (
           <>
             <SelectField
@@ -3493,7 +3499,7 @@ export function SimulatePanel({
               />
             )}
             {settings.flamescapesShow === "tenability" && (
-              <p className="field__hint">
+              <p className="field__hint field__hint--about">
                 The largest share of a limit each place has reached: gas temperature, visibility, and the asphyxiant (CO, with CO₂&apos;s
                 faster breathing and low O₂) and heat doses against the dose limit (FED 0.3 unless changed), after ISO 13571. Red at 1: untenable. The Methods page gives the
                 formulas and sources.
@@ -3502,7 +3508,7 @@ export function SimulatePanel({
           </>
         )}
         {modelInfo && !rooms && (
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             Two-zone rooms (degrees C) needs rooms: the model must have IfcSpace elements, and this one has none.
           </p>
         )}
@@ -3516,7 +3522,7 @@ export function SimulatePanel({
         {/* A guided run starts and stops its own fire: its card's Stop is the one Stop then. */}
         {/* Start and Stop stay at the panel's foot while the settings above them are read (workflow.css .fire-actions). */}
         {guided ? (
-          <p className="field__hint">A guided run is playing: the Stop in its card over the model ends it.</p>
+          <p className="field__hint field__hint--about">A guided run is playing: the Stop in its card over the model ends it.</p>
         ) : (
           <div className="row fire-actions">
             <Button
@@ -3533,9 +3539,9 @@ export function SimulatePanel({
             </Button>
           </div>
         )}
-        {ready && !points.fire && <p className="field__hint">Set a fire origin to start the simulation.</p>}
+        {ready && !points.fire && <p className="field__hint field__hint--about">Set a fire origin to start the simulation.</p>}
         {ready && points.fire && settings.reroute && !(points.start && points.exit) && (
-          <p className="field__hint">Set a start and exit in the Route step to see the route react.</p>
+          <p className="field__hint field__hint--about">Set a start and exit in the Route step to see the route react.</p>
         )}
 
         {flamescapes && <CombustionStatus combustion={fire.combustion} running={fire.running} />}
@@ -3760,7 +3766,7 @@ export function SimulatePanel({
               onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
               options={[{ value: "solver", label: "Flamescapes" }, { value: "fds", label: "FDS (imported)" }]}
             />
-            <p className="field__hint">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid with doors open, and replayed here. It burns the class A design-fire item alone, at the middle of the ground floor, not the room contents and not the origin placed here. Only the examples that have one.</p>
+            <p className="field__hint field__hint--about">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid with doors open, and replayed here. It burns the class A design-fire item alone, at the middle of the ground floor, not the room contents and not the origin placed here. Only the examples that have one.</p>
             <Toggle
               label="Keep finished runs in this browser"
               checked={settings.flamescapesKeepRuns}
@@ -4200,13 +4206,13 @@ export function SimulatePanel({
           </div>
         )}
         {rl.path && rl.result?.method === "shielded" && (
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             Certified earliest: the learner proved, from its own bounds, that no route leaves sooner. Moves vs earliest
             escape: its route against the earliest escape found by search; they match whenever it is certified.
           </p>
         )}
         {rl.path && rl.result?.method !== "shielded" && (
-          <p className="field__hint">
+          <p className="field__hint field__hint--about">
             Late-training success: share of the last fifth of training episodes, with exploration, that reached the
             exit. Return vs best within the step limit: the learned policy&apos;s discounted return, and the most any
             policy can collect within the step limit (backward induction).
