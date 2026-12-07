@@ -251,7 +251,7 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
       fuel += sim.fuelMass[c];
     }
     const st = sim.stats;
-    ledger.push({ t: time, released: MJ(st.released), burner: MJ(sim.burner?.released), pilot: MJ(st.pilotHeat), radiated: MJ(st.radiated), gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leak: MJ(st.leakEnthalpy), leakKg: +st.leakMass.toFixed(4), fuelLeftKg: +fuel.toFixed(3), ...(v.timber ? timberTallies(sim) : {}) });
+    ledger.push({ t: time, released: MJ(st.released), burner: MJ(sim.burner?.released), pilot: MJ(st.pilotHeat), radiated: MJ(st.radiated), gas: MJ(reading.gasHeat), walls: MJ(walls), shell: MJ(st.shellHeat), leak: MJ(st.leakHeat ?? st.leakEnthalpy), leakAbs: MJ(st.leakEnthalpy), leakKg: +st.leakMass.toFixed(4), fuelLeftKg: +fuel.toFixed(3), ...(v.timber ? timberTallies(sim) : {}) });
   };
   // Item 13's tallies (a variant with `timber`), MJ and kg.
   function timberTallies(sim) {

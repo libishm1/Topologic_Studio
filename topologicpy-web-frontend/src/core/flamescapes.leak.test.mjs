@@ -151,3 +151,41 @@ test("13.11 item 7: a vent leak in an open room lets the hot layer's gas out at 
   assert.ok(sim.stats.leakMass > 0, `the crack let gas out: ${sim.stats.leakMass} kg`);
   for (let c = 0; c < N; c += 1) if (sim.kind[c] !== SOLID) assert.ok(Number.isFinite(sim.T[c]) && sim.T[c] > 250);
 });
+
+test("TASK-022 Part 2: closed-door leaky room under conserveMass=1 closes with sensible leakHeat while absolute leakEnthalpy adds leakMass * cp * Ta", () => {
+  // Sealed room with construction leakage, walls that absorb heat, a burner, pressureZones=1 and conserveMass=1.
+  const nx = 10, ny = 8, nz = 10, h = 0.27, N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N };
+  const fraction = new Float32Array(N * MATERIALS), solid = new Uint8Array(N);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    if (i === 0 || i === nx - 1 || k === 0 || k === nz - 1 || j === 0 || j === ny - 1) {
+      solid[at(i, j, k)] = 1;
+      fraction[at(i, j, k) * MATERIALS] = 1;
+    }
+  }
+  const cells = [at(4, 1, 4), at(5, 1, 4), at(4, 1, 5), at(5, 1, 5)];
+  const sim = createSolver(
+    { grid, fraction, solid, contents: { cells: [], masses: [] }, burner: { cells, hrr: [[0, 150e3], [1e6, 150e3]], radiantFraction: 0, rays: 0 } },
+    { contentsFuel: FUEL, ignitionFuel: FUEL, conserveMass: 1, pressureZones: 1, emitAbove: 1e9, leakage: [{ area_m2: 0.01, referencePressure_Pa: 4, pressureExponent: 0.5, toZone: 0 }] },
+  );
+  for (let s = 0; s < 120; s += 1) step(sim, DT);
+  const Ta = sim.P.ambient;
+  const CP_AIR = 0.232 * 918 + (1 - 0.232) * 1040;
+  let gasSens = 0, walls = 0;
+  for (let c = 0; c < N; c += 1) {
+    if (sim.inertC[c] > 0) walls += sim.inertC[c] * (sim.Ts[c] - Ta);
+    if (sim.kind[c] !== SOLID) gasSens += sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+  }
+  const rel = sim.stats.released;
+  const excessAbs = gasSens + walls + sim.stats.shellHeat + sim.stats.leakEnthalpy - rel;
+  const excessSens = gasSens + walls + sim.stats.shellHeat + sim.stats.leakHeat - rel;
+  const datumTerm = sim.stats.leakMass * CP_AIR * Ta;
+  console.log(`TASK-022 Part 2 closed-door check: rel=${(rel/1e6).toFixed(3)} MJ, leakMass=${sim.stats.leakMass.toFixed(3)} kg, leakEnthalpy=${(sim.stats.leakEnthalpy/1e6).toFixed(3)}, leakHeat=${(sim.stats.leakHeat/1e6).toFixed(3)}, excessAbs=${(excessAbs/1e6).toFixed(3)} (+${(100*excessAbs/rel).toFixed(1)}%), datumTerm=${(datumTerm/1e6).toFixed(3)}, excessSens=${(excessSens/1e6).toFixed(4)} (${(100*excessSens/rel).toFixed(2)}%)`);
+  assert.ok(sim.stats.leakMass > 1, `expected net outflow > 1 kg, got ${sim.stats.leakMass}`);
+  // Pairing absolute leakEnthalpy with sensible gas+walls reproduces the ~7-25% false excess equal to ~leakMass*cp*Ta.
+  assert.ok(excessAbs > 0.05 * rel, `expected absolute leakEnthalpy pairing to exceed released by >5%, got ${(100*excessAbs/rel).toFixed(2)}%`);
+  assert.ok(Math.abs(excessAbs - datumTerm) < 0.08 * datumTerm, `expected excess (${excessAbs}) to match leakMass*CP_AIR*Ta (${datumTerm})`);
+  // Using sensible leakHeat closes the sensible budget within 1 % (leaving only the small V*dP storage term).
+  assert.ok(Math.abs(excessSens) <= 0.01 * rel, `expected sensible budget with leakHeat to close within 1 %, got ${(100*excessSens/rel).toFixed(2)}%`);
+});

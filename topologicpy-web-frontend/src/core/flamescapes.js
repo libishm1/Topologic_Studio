@@ -517,6 +517,13 @@ export const DEFAULTS = Object.freeze({
   // left the vapour leaving ISOHept26's room partly unburnt (558 of 905 MJ by 600 s). 0 leaves the rate as
   // before. CPU only. Off until its checks pass and the user agrees.
   vapourMixing: 0,
+  // Burner-vapour radiation (TASK-022): when on, fuel vapour from a prescribed
+  // burner (burnerVapour) that burns in gas chemistry outside LES keeps the
+  // burner's radiant fraction on the burner's rays (even on steps where the
+  // burner cells burn no fuel directly or E is zero) instead of heating the
+  // gas convectively, and tallies it in burner.radiant. 0 leaves every path as
+  // before (bit-identical). CPU only. Off by default.
+  vapourRadiant: 0,
   // Conservative low-Mach mass and species transport (TASK-005 / TASK-007, 2026-12-06): keep each cell's
   // conserved density sim.rho across transport, diffusion and pressure zones (never overwriting sim.rho
   // from T at fixed Y), advect rho, rho Y and rho cp T conservatively with unsplit 3D positivity-preserving
@@ -923,7 +930,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With burnoutHeat (chemistry, plan 16.33): the heat the calls that burnt cells out gave their gas (J), and the cells that turned gas.
     // With timber faces (item 13, plan 16.11 point 12): the timber pyrolysed and sent out of the grid (kg), its endotherm and its
     // vapour's heat released in the gas (J), and the faces past onset.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leakHeat: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
   };
   // Burner vapour: the burner's fuel as a kind of its own, for the vapour its cells cannot burn (burnerStep).
   if ((P.burnerVapour > 0 || P.les > 0) && sim.burner) {
@@ -932,6 +939,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     stoich.push(sim.burner.stoich);
     sim.burner.vapour = 0;
   }
+  if (P.vapourRadiant > 0 && sim.burner) sim.burner.vapourLateRadiant = 0;
   // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
   sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
   // LES: each fuel's critical flame temperature for the extinction check (null when off).
@@ -3540,9 +3548,12 @@ function chemistry(sim, dt) {
           if (st1) addStepOne(sim, c, st, st1, dF, true);
           else addProducts(sim, c, st, dF, true);
           const heat = dF * (st1 ? st1.heat : st.heat);
-          // LES: the burner's vapour gives its radiant fraction to the burner's rays (next step), the rest to the gas.
-          const rad = P.les > 0 && sim.burner && kindF === sim.burner.vapourKind && sim.burner.dirs.length > 0 ? sim.burner.radiantFraction * heat : 0;
-          if (rad > 0) sim.burner.lateRadiant += rad;
+          // LES or vapourRadiant: the burner's vapour gives its radiant fraction to the burner's rays (next step), the rest to the gas.
+          const rad = (P.les > 0 || P.vapourRadiant > 0) && sim.burner && kindF === sim.burner.vapourKind && sim.burner.dirs.length > 0 ? sim.burner.radiantFraction * heat : 0;
+          if (rad > 0) {
+            if (P.vapourRadiant > 0) sim.burner.vapourLateRadiant += rad;
+            else sim.burner.lateRadiant += rad;
+          }
           sim.T[c] += (heat - rad) / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
@@ -5206,7 +5217,9 @@ function ventLeaks(sim, dt) {
       if (sim.P.conserveMass > 0) sim.rho[c] = Math.max(0.01 * sim.rho0, (m - flow * dt) / sim.V);
       else D[q] = -flow / sim.rho[c] / sim.V;
       sim.stats.leakMass += flow * dt;
-      sim.stats.leakEnthalpy += flow * dt * mixtureCp(sim.Y, o) * sim.T[c];
+      const leakCp = mixtureCp(sim.Y, o);
+      sim.stats.leakEnthalpy += flow * dt * leakCp * sim.T[c];
+      sim.stats.leakHeat += flow * dt * leakCp * (sim.T[c] - sim.P.ambient);
     } else if (dp < 0) {
       const dm = leakFlow(CA, n, ref, -dp, sim.rho0) * dt;
       const H = m * mixtureCp(sim.Y, o) * sim.T[c] + dm * CP_AIR * sim.P.ambient;
@@ -5336,17 +5349,23 @@ export function pressureZones(sim, leakDt = 0) {
     if (sim.P.conserveMass > 0) {
       if (Z.out[z] > 0) {
         const share = Z.out[z] / (Z.mass[z] + Z.out[z]);
-        sim.stats.leakMass += share * sim.rho[c] * sim.V;
-        sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+        const dm = share * sim.rho[c] * sim.V;
+        const leakCp = mixtureCp(sim.Y, c * NS);
+        sim.stats.leakMass += dm;
+        sim.stats.leakEnthalpy += dm * leakCp * T;
+        sim.stats.leakHeat += dm * leakCp * (T - Ta);
         sim.rho[c] *= 1 - share;
       }
     } else {
       sim.rho[c] = gasDensity(T, sim.Y, c * NS) * Z.pi[z];
-      // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute).
+      // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute and sensible above Ta).
       if (Z.out[z] > 0) {
         const share = Z.out[z] / Z.mass[z];
-        sim.stats.leakMass += share * sim.rho[c] * sim.V;
-        sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+        const dm = share * sim.rho[c] * sim.V;
+        const leakCp = mixtureCp(sim.Y, c * NS);
+        sim.stats.leakMass += dm;
+        sim.stats.leakEnthalpy += dm * leakCp * T;
+        sim.stats.leakHeat += dm * leakCp * (T - Ta);
       }
     }
   }
@@ -6050,49 +6069,55 @@ export function burnerStep(sim, dt) {
   b.flameCells = 0;
   // Item 5 (plan 16.61): the step's heat is counted as it is given off (b.two is unset when off).
   if (b.two) b.stepHeat = 0;
-  if (!(E > 0)) {
+  const vLate = b.vapourLateRadiant > 0 ? b.vapourLateRadiant : 0;
+  if (!(E > 0) && !(vLate > 0)) {
     if (b.lateRadiant > 0) lateToGas(sim, b);
     return;
   }
-  const n = burnerCells(b, E / dt);
-  b.flameCells = n;
-  const H = b.stoich.heat;
-  let left = E / H;
-  const each = left / n;
-  // LES: the burner burns nothing itself; all its fuel is vapour for the eddy dissipation rate.
-  if (!(sim.P.les > 0)) {
-    for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
-    // The burner's own cells beyond those its flame reached, then the cells round them.
-    for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
-  }
-  // Burner vapour: what its own cells could not burn becomes fuel vapour in them, for the gas combustion.
-  let vapourHeat = 0;
-  if (b.vapourKind !== undefined && left > 1e-12) {
-    const Ta = sim.P.ambient;
-    const share = left / b.cells.length;
-    sim.fuelVapourKind ??= new Uint8Array(sim.N);
-    for (const c of b.cells) {
-      const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
-      addGas(sim, c, SPECIES.FUEL, share);
-      sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
-      sim.fuelVapourKind[c] = b.vapourKind;
+  let burnt = 0;
+  if (E > 0) {
+    const n = burnerCells(b, E / dt);
+    b.flameCells = n;
+    const H = b.stoich.heat;
+    let left = E / H;
+    const each = left / n;
+    // LES: the burner burns nothing itself; all its fuel is vapour for the eddy dissipation rate.
+    if (!(sim.P.les > 0)) {
+      for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
+      // The burner's own cells beyond those its flame reached, then the cells round them.
+      for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
     }
-    b.vapour += left;
-    vapourHeat = left * H;
-    left = 0;
+    // Burner vapour: what its own cells could not burn becomes fuel vapour in them, for the gas combustion.
+    let vapourHeat = 0;
+    if (b.vapourKind !== undefined && left > 1e-12) {
+      const Ta = sim.P.ambient;
+      const share = left / b.cells.length;
+      sim.fuelVapourKind ??= new Uint8Array(sim.N);
+      for (const c of b.cells) {
+        const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+        addGas(sim, c, SPECIES.FUEL, share);
+        sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+        sim.fuelVapourKind[c] = b.vapourKind;
+      }
+      b.vapour += left;
+      vapourHeat = left * H;
+      left = 0;
+    }
+    if (left > 1e-12) {
+      const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
+      for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
+    }
+    left = Math.max(0, left);
+    b.pending = left * H;
+    // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
+    // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
+    burnt = b.two ? b.stepHeat : E - b.pending - vapourHeat;
+    b.flameRate = burnt / dt;
+  } else {
+    b.flameRate = 0;
   }
-  if (left > 1e-12) {
-    const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
-    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
-  }
-  left = Math.max(0, left);
-  b.pending = left * H;
-  // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
-  // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
-  const burnt = b.two ? b.stepHeat : E - b.pending - vapourHeat;
-  b.flameRate = burnt / dt;
-  // LES: the burner burns nothing itself, but radiates its vapour's radiant part (lateRadiant) along its rays.
-  const lesRays = sim.P.les > 0 && b.lateRadiant > 0;
+  // LES or vapourRadiant: even if the burner burned nothing itself, radiate its vapour's radiant part along its rays.
+  const lesRays = (sim.P.les > 0 && b.lateRadiant > 0) || vLate > 0;
   if (!(burnt > 0) && !lesRays) {
     if (b.lateRadiant > 0) lateToGas(sim, b);
     return;
@@ -6106,7 +6131,8 @@ export function burnerStep(sim, dt) {
     b.lateRadiated += late;
     b.lateRadiant = 0;
   }
-  const radiant = late > 0 ? burnt - convective + late : burnt - convective;
+  if (vLate > 0) b.vapourLateRadiant = 0;
+  const radiant = (late > 0 ? burnt - convective + late : burnt - convective) + vLate;
   if (rays && radiant > 0) {
     // Item 8 (plan 16.43, point 18): with gasRadiation the burner's rays are black rays through marchBands; the one flag a call.
     if (sim.P.gasRadiation > 0) burnerBands(sim, b, fl, once, radiant, rays);
@@ -6129,7 +6155,7 @@ export function burnerStep(sim, dt) {
   }
   b.released += burnt;
   b.convective += convective;
-  b.radiant += late > 0 ? burnt - convective : radiant;
+  b.radiant += burnt - convective + vLate;
   sim.stats.released += burnt;
 }
 

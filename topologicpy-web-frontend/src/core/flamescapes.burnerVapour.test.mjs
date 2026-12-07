@@ -7,7 +7,8 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, NS, SPECIES, burnerEnergy, burnerStep, createSolver, step } from "./flamescapes.js";
+import { DEFAULTS, NS, SPECIES, burnerEnergy, burnerStep, createSolver, healthReadings, step } from "./flamescapes.js";
+import { supported } from "./flamescapesGpu.js";
 import { MATERIAL, gridFor, occupancy, raysFor, volumeFractions } from "./voxelize.js";
 
 function box(x0, y0, z0, x1, y1, z1) {
@@ -99,4 +100,107 @@ test("on with non-zero pending0 (oxygen-starved deferral): released + vapour + p
     );
   }
   assert.ok(b.released > 0 && b.vapour > 0, `both released (${b.released}) and vapour (${b.vapour}) should be positive`);
+});
+
+/** A 2.4 x 2.0 x 2.4 m room with a 1 MW heptane burner (radiantFraction 0.2) and optional door opening. */
+function radiatingRoom({ openDoor = true, hrrW = 1e6 } = {}) {
+  const [W, H, D, h, t] = [2.4, 2.0, 2.4, 0.4, 0.4];
+  const meshes = [
+    box(-t, -t, -t, W + t, 0, D + t),
+    box(-t, H, -t, W + t, H + t, D + t),
+    box(-t, 0, -t, W + t, H, 0),
+    box(-t, 0, 0, 0, H, D),
+    box(W, 0, 0, W + t, H, D),
+  ];
+  if (openDoor) {
+    // Front wall with a 0.8 m wide x 1.6 m tall open doorway so vapour burns in fresh air.
+    meshes.push(box(-t, 0, D, 0.8, H, D + t), box(1.6, 0, D, W + t, H, D + t), box(0.8, 1.6, D, 1.6, H, D + t));
+  } else {
+    meshes.push(box(-t, 0, D, W + t, H, D + t));
+  }
+  const grid = gridFor(meshes, { upAxis: "y", cell: h, margin: 1, headroom: 0, maxCells: 1e6 });
+  const fraction = volumeFractions(grid, meshes, { rays: raysFor(grid) });
+  const solid = occupancy(grid, fraction);
+  const at = (a, b, c) => Math.floor((a - grid.origin[0]) / h) + grid.nx * (Math.floor((b - grid.origin[1]) / h) + grid.ny * Math.floor((c - grid.origin[2]) / h));
+  const cells = [at(W / 2, 0.2, 0.6)];
+  const burner = { cells, hrr: [[0, hrrW], [600, hrrW]], radiantFraction: 0.2, fuel: HEPTANE };
+  return { grid, fraction, solid, contents: { cells: [], masses: [] }, ignition: null, pilot: null, burner, fuels: { contentsFuel: FUEL, ignitionFuel: FUEL } };
+}
+
+test("TASK-022 vapourRadiant: oxygen-starved burner with burnerVapour keeps burner.radiant within 2 % of radiantFraction * released", () => {
+  const simOff = createSolver(radiatingRoom({ openDoor: true, hrrW: 2e6 }), {
+    contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1, conserveMass: 1, vapourRadiant: 0,
+  });
+  const simOn = createSolver(radiatingRoom({ openDoor: true, hrrW: 2e6 }), {
+    contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1, conserveMass: 1, vapourRadiant: 1,
+  });
+  for (let k = 0; k < 200; k += 1) {
+    step(simOff, 0.1);
+    step(simOn, 0.1);
+  }
+  const gasBurntOn = simOn.stats.released - simOn.burner.released;
+  assert.ok(gasBurntOn > 0.3 * simOn.stats.released, `expected >30% vapour burning in gas, got ${(100 * gasBurntOn / simOn.stats.released).toFixed(1)}%`);
+  const offShare = simOff.burner.radiant / (0.2 * simOff.stats.released);
+  const onShare = simOn.burner.radiant / (0.2 * simOn.stats.released);
+  console.log(`vapourRadiant starved check: gasBurnt=${(100 * gasBurntOn / simOn.stats.released).toFixed(1)}%, off rad/(rf*rel)=${(100 * offShare).toFixed(1)}%, on rad/(rf*rel)=${(100 * onShare).toFixed(2)}%`);
+  assert.ok(offShare < 0.8, `expected switch off to lose >20% of burner radiant share, got ${(100 * offShare).toFixed(1)}%`);
+  assert.ok(Math.abs(onShare - 1) <= 0.02, `expected burner.radiant within 2 % of rf*released, got ${(100 * onShare).toFixed(2)}%`);
+});
+
+test("TASK-022 vapourRadiant: off by default gives bit-identical output, and GPU supported() refuses vapourRadiant", () => {
+  assert.equal(DEFAULTS.vapourRadiant, 0);
+  const a = createSolver(radiatingRoom({ openDoor: true, hrrW: 1e6 }), {
+    contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1,
+  });
+  const b = createSolver(radiatingRoom({ openDoor: true, hrrW: 1e6 }), {
+    contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1, vapourRadiant: 0,
+  });
+  for (let k = 0; k < 40; k += 1) {
+    step(a, 0.1);
+    step(b, 0.1);
+  }
+  assert.deepEqual(a.T, b.T);
+  assert.deepEqual(a.Ts, b.Ts);
+  assert.deepEqual(a.rho, b.rho);
+  assert.deepEqual(a.Y, b.Y);
+  assert.equal(a.burner.radiant, b.burner.radiant);
+  assert.equal(a.stats.released, b.stats.released);
+  // GPU refusal check on a design-fire scene (which GPU otherwise supports)
+  const sc = radiatingRoom({ openDoor: false, hrrW: 5e4 });
+  sc.burner = null;
+  const gOff = createSolver(sc, { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], vapourRadiant: 0 });
+  const gOn = createSolver(sc, { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], vapourRadiant: 1 });
+  assert.equal(supported(gOff), true);
+  assert.equal(supported(gOn), false);
+});
+
+test("TASK-022 vapourRadiant: energy closes with conserveMass=1 on a sealed radiating room", () => {
+  // High HRR in a sealed room (pressureZones=0 so no zone-compression PV term, leakage=[]):
+  // burner cells starve quickly, vapour burns in the room's O2, and rays deposit inside the sealed box.
+  const sim = createSolver(radiatingRoom({ openDoor: false, hrrW: 2e6 }), {
+    contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], pressureZones: 0,
+    burnerVapour: 1, conserveMass: 1, vapourRadiant: 1,
+  });
+  for (let k = 0; k < 120; k += 1) step(sim, 0.1);
+  const Ta = sim.P.ambient;
+  let gas = 0, walls = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    if (sim.inertC[c] > 0) walls += sim.inertC[c] * (sim.Ts[c] - Ta);
+    if (sim.kind[c] !== 2) {
+      const o = c * NS;
+      let cp = 0, rest = 1;
+      const CP = [2200, 918, 844, 1864, 710, 1040];
+      for (let s = 0; s < NS; s += 1) { cp += sim.Y[o + s] * CP[s]; rest -= sim.Y[o + s]; }
+      cp += Math.max(0, rest) * 1040;
+      gas += sim.rho[c] * sim.V * cp * (sim.T[c] - Ta);
+    }
+  }
+  const pendingRad = sim.burner.vapourLateRadiant || 0;
+  const total = gas + walls + sim.stats.shellHeat + pendingRad;
+  const rel = sim.stats.released;
+  const errPct = Math.abs(total - rel) / rel * 100;
+  console.log(`vapourRadiant closure: gas=${(gas/1e6).toFixed(3)} walls=${(walls/1e6).toFixed(3)} shell=${(sim.stats.shellHeat/1e6).toFixed(3)} pendRad=${(pendingRad/1e6).toFixed(4)} sum=${(total/1e6).toFixed(3)} vs rel=${(rel/1e6).toFixed(3)} MJ (${errPct.toFixed(2)}%)`);
+  assert.ok(rel - sim.burner.released > 0.2 * rel, "substantial gas-phase vapour combustion occurred");
+  assert.ok(Math.abs(sim.burner.radiant + pendingRad - 0.2 * rel) <= 1e-6 * rel, "exact radiant share conservation");
+  assert.ok(errPct < 1.0, `expected energy closure within 1 %, got ${errPct.toFixed(2)} %`);
 });
