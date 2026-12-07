@@ -232,6 +232,14 @@ export const DEFAULTS = Object.freeze({
   wallLayers: 1,
   wallNodes: 20,
   wallStretch: 1.2,
+  // Layered conduction on walls thicker than one cell (TASK-021, wallSetup):
+  // when on, a solid cell with at least one gas face and a solid neighbour
+  // behind it along that normal gets the one-dimensional layered profile along
+  // that normal (exposed layer facing the gas, adiabatic back against the solid
+  // behind it, which stays lumped and inert). When a cell has two or more such
+  // faces, the normal with the most solid transverse neighbours wins, breaking
+  // ties by axis order (x, y, z). Off by default; bit-identical when 0.
+  thickWalls: 0,
   // Soot deposition on solid surfaces (calibration plan 13.4, item 2;
   // deposition): thermophoretic onto walls cooler than their gas, and
   // gravitational onto upward-facing surfaces, as FDS models them (Floyd,
@@ -4225,9 +4233,39 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
         axis = a;
       }
     }
-    if (axis < 0) continue;
-    // In the lower half along the normal the interior is up the axis: the first layer at the high end.
-    const s = stackOf[best] + (2 * p[axis] + 1 < dims[axis] ? 1 : 0);
+    let s = -1;
+    if (axis >= 0) {
+      // In the lower half along the normal the interior is up the axis: the first layer at the high end.
+      s = stackOf[best] + (2 * p[axis] + 1 < dims[axis] ? 1 : 0);
+    } else if (P.thickWalls > 0) {
+      // Thick-wall face cell: gas on one side of axis `a` and backing solid on the other.
+      // Tie-break across multiple gas faces: most solid transverse neighbours, then axis order (x, y, z).
+      let bestSupport = -1, faceHi = false;
+      for (let a = 0; a < 3; a += 1) {
+        const lo = p[a] > 0, hi = p[a] < dims[a] - 1;
+        const gasLo = lo && !solid[c - strides[a]];
+        const gasHi = hi && !solid[c + strides[a]];
+        const solLo = lo && solid[c - strides[a]];
+        const solHi = hi && solid[c + strides[a]];
+        if (!(gasLo && solHi) && !(gasHi && solLo)) continue;
+        let support = 0;
+        for (let b = 0; b < 3; b += 1) {
+          if (b === a) continue;
+          if (p[b] > 0 && solid[c - strides[b]]) support += 1;
+          if (p[b] < dims[b] - 1 && solid[c + strides[b]]) support += 1;
+        }
+        if (support > bestSupport) {
+          bestSupport = support;
+          axis = a;
+          faceHi = gasHi && solLo;
+        }
+      }
+      if (axis < 0) continue;
+      // Put layers[0] (the exposed face) at the gas end: node 0 if gas is at -axis, node n - 1 if gas is at +axis.
+      s = stackOf[best] + (faceHi ? 1 : 0);
+    } else {
+      continue;
+    }
     index[c] = cells.length;
     cells.push(c);
     meta.push(axis + 4 * s);
@@ -4257,7 +4295,7 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     thickness: Float32Array.from(stacks, (s) => s.thickness),
   };
   // Item 13 (plan 16.11): timber faces, built only with the switch on.
-  if (P.timberLinings > 0) timberSetup(wall, grid, usable, stacks, stackOf, inert);
+  if (P.timberLinings > 0) timberSetup(wall, grid, solid, usable, stacks, stackOf, inert, P);
   return wall;
 }
 
@@ -4277,7 +4315,9 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
  * roundoff (J, the endotherm writes' float32 rounding, (stored - meant) x
  * capacity), for the checks.
  */
-function timberSetup(W, grid, usable, stacks, stackOf, inert) {
+function timberSetup(W, grid, solid, usable, stacks, stackOf, inert, P) {
+  const { nx, ny, nz } = grid;
+  const dims = [nx, ny, nz], strides = [1, nx, nx * ny];
   const n = W.n;
   const refused = [];
   // Per stack and end (node 0, node n - 1): an index into `ends`, or -1.
@@ -4317,8 +4357,15 @@ function timberSetup(W, grid, usable, stacks, stackOf, inert) {
   const wall = [], node = [], inward = [], dir = [], end = [], partner = [];
   for (let w = 0; w < Wn; w += 1) {
     const s = W.meta[w] >> 2, axis = W.meta[w] & 3;
+    const c = W.cells[w];
+    const p = [c % nx, Math.floor(c / nx) % ny, Math.floor(c / (nx * ny))];
     for (const e of [0, 1]) {
       if (endOf[s][e] < 0) continue;
+      // On a thick-wall face cell, skip the solid-backed end so only gas-facing ends pyrolyse.
+      if (P.thickWalls > 0) {
+        const backSolid = e ? (p[axis] < dims[axis] - 1 && solid[c + strides[axis]]) : (p[axis] > 0 && solid[c - strides[axis]]);
+        if (backSolid) continue;
+      }
       if (first[w] < 0) first[w] = wall.length;
       count[w] += 1;
       wall.push(w);
