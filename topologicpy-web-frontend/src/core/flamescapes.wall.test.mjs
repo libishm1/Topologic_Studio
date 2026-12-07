@@ -353,3 +353,98 @@ test("TASK-021 thickWalls: energy closes with conserveMass=1 and multi-gas-face 
   assert.equal(cornerSim.wall.meta[w] & 3, 0, "equal transverse support ties break by axis order (x=0 before y=1)");
   assert.equal((cornerSim.wall.meta[w] >> 2) & 1, 1, "gas on +x puts exposed layer[0] at node n-1 (reversed stack)");
 });
+
+test("TASK-021b thickWalls: asymmetric two-layer wall puts layers[0] on indoor faces and layers[last] on outdoor faces", () => {
+  // Asymmetric assembly: thin insulating interior lining (12.5 mm gypsum) + thick conductive outer concrete (200 mm).
+  // Node capacity at the gypsum end is much smaller than at the concrete end, and the gypsum face heats much faster.
+  const asymLayers = [GYPSUM, CONCRETE];
+  const asymMat = { name: "asym", rho: 2100, c: 1000, k: 0.16, eps: 0.9, layers: asymLayers };
+  const fuel = { heatOfCombustion: 18e6, yields: { co2: 1.4, co: 0.01, soot: 0.015 }, embers: false };
+
+  // 1) Roofed two-room building with 2-cell-thick exterior walls, 2-cell-thick roof, 2-cell-thick interior partition,
+  //    surrounded by a 1-cell outdoor margin on all sides and above the roof.
+  const [nx, ny, nz, h] = [14, 7, 10, 0.27];
+  const N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N };
+  const solid = new Uint8Array(N), fraction = new Float32Array(N * MATERIALS);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  const setSolid = (i, j, k) => {
+    const c = at(i, j, k);
+    solid[c] = 1;
+    fraction[c * MATERIALS] = 1;
+  };
+  for (let k = 1; k <= 8; k += 1) {
+    for (let i = 1; i <= 12; i += 1) {
+      setSolid(i, 0, k); // ground floor
+      setSolid(i, 4, k); // inner roof row
+      setSolid(i, 5, k); // outer roof row (j=6 is outdoor sky)
+      for (let j = 1; j <= 3; j += 1) {
+        const outerWall = i <= 2 || i >= 11 || k <= 2 || k >= 7;
+        const partition = i === 6 || i === 7; // 2-cell-thick partition between Room A (i=3..5) and Room B (i=8..10)
+        if (outerWall || partition) setSolid(i, j, k);
+      }
+    }
+  }
+  const sim = createSolver({ grid, fraction, solid, contents: { cells: [], masses: [] } }, {
+    contentsFuel: fuel, ignitionFuel: fuel, inert: [asymMat, asymMat, asymMat],
+    thickWalls: 1, wallConvection: 15, emitAbove: 1e9,
+  });
+  const W = sim.wall;
+  const n = W.n;
+  const faceCap = (c, gasIsHi) => {
+    const w = W.index[c];
+    assert.ok(w >= 0, `cell ${c} should be in sim.wall`);
+    const s = W.meta[w] >> 2;
+    return W.C[s * n + (gasIsHi ? n - 1 : 0)];
+  };
+  const gypEndCap = W.C[0]; // forward stack node 0 = GYPSUM end
+  const concEndCap = W.C[n - 1]; // forward stack node n-1 = CONCRETE end
+  assert.ok(concEndCap > gypEndCap && W.G[n - 2] > 2 * W.G[0], `expected distinct ends: C0=${gypEndCap}, Cn=${concEndCap}, G0=${W.G[0]}, Gn=${W.G[n - 2]}`);
+
+  // Left exterior wall (i=1 outer facing -x outdoor, i=2 inner facing +x Room A)
+  assert.equal(faceCap(at(2, 2, 5), true), gypEndCap, "left inner wall faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(1, 2, 5), false), concEndCap, "left outer wall faces outdoors with concrete (layers[last])");
+  // Right exterior wall (i=11 inner facing -x Room B, i=12 outer facing +x outdoor)
+  assert.equal(faceCap(at(11, 2, 5), false), gypEndCap, "right inner wall faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(12, 2, 5), true), concEndCap, "right outer wall faces outdoors with concrete (layers[last])");
+  // Roof slab (j=4 inner ceiling facing -y room, j=5 outer roof top facing +y sky)
+  assert.equal(faceCap(at(4, 4, 5), false), gypEndCap, "interior ceiling faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(4, 5, 5), true), concEndCap, "exterior roof top faces outdoors with concrete (layers[last])");
+  // Interior 2-cell partition wall (i=6 faces -x Room A, i=7 faces +x Room B): BOTH faces are indoor -> gypsum!
+  assert.equal(faceCap(at(6, 2, 5), false), gypEndCap, "interior partition left face gets gypsum (layers[0])");
+  assert.equal(faceCap(at(7, 2, 5), true), gypEndCap, "interior partition right face gets gypsum (layers[0])");
+
+  // Physical check: heating gas beside left inner wall (gypsum) vs left outer wall (concrete) by +300 K for 60 steps (30 s)
+  // heats the thin insulating gypsum surface far faster than the massive concrete exterior surface.
+  sim.T[at(3, 2, 5)] = TA + 300;
+  sim.T[at(0, 2, 5)] = TA + 300;
+  for (let k = 0; k < 60; k += 1) {
+    walls(sim, 0.5);
+    sim.T[at(3, 2, 5)] = TA + 300;
+    sim.T[at(0, 2, 5)] = TA + 300;
+  }
+  const wIn = W.index[at(2, 2, 5)], wOut = W.index[at(1, 2, 5)];
+  const dTIn = W.T[wIn * n + (n - 1)] - TA; // inner gypsum face (+x end)
+  const dTOut = W.T[wOut * n] - TA; // outer concrete face (-x end)
+  console.log(`TASK-021b asym wall 30 s face rise: indoor gypsum +${dTIn.toFixed(1)} K vs outdoor concrete +${dTOut.toFixed(1)} K`);
+  assert.ok(dTIn > 1.4 * dTOut, `expected inner gypsum rise (${dTIn.toFixed(1)} K) > 1.4x outer concrete rise (${dTOut.toFixed(1)} K)`);
+
+  // 2) Unroofed standalone 2-cell-thick asymmetric wall (no covered gas cell): falls back to domain-centre rule.
+  const uSolid = new Uint8Array(8 * 4 * 4), uFrac = new Float32Array(8 * 4 * 4 * MATERIALS);
+  const uGrid = { nx: 8, ny: 4, nz: 4, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: 8 * 4 * 4 };
+  const uAt = (i, j, k) => i + 8 * (j + 4 * k);
+  // Wall at i=1,2 (lower half of nx=8): i=2 faces +x (toward domain centre = indoor), i=1 faces -x (away = outdoor).
+  for (let k = 0; k < 4; k += 1) for (let j = 0; j < 4; j += 1) for (const i of [1, 2]) {
+    const c = uAt(i, j, k);
+    uSolid[c] = 1;
+    uFrac[c * MATERIALS] = 1;
+  }
+  const uSim = createSolver({ grid: uGrid, fraction: uFrac, solid: uSolid, contents: { cells: [], masses: [] } }, {
+    contentsFuel: fuel, ignitionFuel: fuel, inert: [asymMat, asymMat, asymMat], thickWalls: 1,
+  });
+  const uW = uSim.wall;
+  const uInCap = uW.C[(uW.meta[uW.index[uAt(2, 2, 2)]] >> 2) * uW.n + (uW.n - 1)];
+  const uOutCap = uW.C[(uW.meta[uW.index[uAt(1, 2, 2)]] >> 2) * uW.n];
+  assert.equal(uInCap, gypEndCap, "unroofed fallback: face toward domain centre gets gypsum (layers[0])");
+  assert.equal(uOutCap, concEndCap, "unroofed fallback: face away from domain centre gets concrete (layers[last])");
+});

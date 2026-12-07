@@ -235,10 +235,12 @@ export const DEFAULTS = Object.freeze({
   // Layered conduction on walls thicker than one cell (TASK-021, wallSetup):
   // when on, a solid cell with at least one gas face and a solid neighbour
   // behind it along that normal gets the one-dimensional layered profile along
-  // that normal (exposed layer facing the gas, adiabatic back against the solid
-  // behind it, which stays lumped and inert). When a cell has two or more such
-  // faces, the normal with the most solid transverse neighbours wins, breaking
-  // ties by axis order (x, y, z). Off by default; bit-identical when 0.
+  // that normal (indoor face: layers[0] toward the gas; outdoor face, where
+  // the gas cell is open to the sky or, in an unroofed grid, faces away from
+  // the domain centre: layers[last] toward the gas; solid-backed end adiabatic,
+  // backing solid lumped and inert). When a cell has two or more such faces,
+  // the normal with the most solid transverse neighbours wins, breaking ties
+  // by axis order (x, y, z). Off by default; bit-identical when 0.
   thickWalls: 0,
   // Soot deposition on solid surfaces (calibration plan 13.4, item 2;
   // deposition): thermophoretic onto walls cooler than their gas, and
@@ -4215,6 +4217,25 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     return stacks.length - 2;
   });
   const dims = [nx, ny, nz], strides = [1, nx, nx * ny];
+  // With thickWalls on, mark gas cells covered by a solid roof/ceiling above (same column
+  // rule as voxelize.js interiorCells) so outdoor faces orient layers[last] toward outside air.
+  let covered = null, anyCovered = false;
+  if (P.thickWalls > 0) {
+    covered = new Uint8Array(N);
+    for (let k = 0; k < nz; k += 1) {
+      for (let i = 0; i < nx; i += 1) {
+        let roof = false;
+        for (let j = ny - 1; j >= 0; j -= 1) {
+          const c = i + nx * (j + ny * k);
+          if (solid[c]) roof = true;
+          else if (roof) {
+            covered[c] = 1;
+            anyCovered = true;
+          }
+        }
+      }
+    }
+  }
   const index = new Int32Array(N).fill(-1);
   const cells = [], meta = [];
   for (let c = 0; c < N; c += 1) {
@@ -4257,12 +4278,16 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
         if (support > bestSupport) {
           bestSupport = support;
           axis = a;
-          faceHi = gasHi && solLo;
+          faceHi = Boolean(gasHi && solLo);
         }
       }
       if (axis < 0) continue;
-      // Put layers[0] (the exposed face) at the gas end: node 0 if gas is at -axis, node n - 1 if gas is at +axis.
-      s = stackOf[best] + (faceHi ? 1 : 0);
+      // Indoor face: layers[0] at the gas end. Outdoor face: layers[last] at the gas end.
+      // A gas neighbour is outdoor when open to the sky (no solid above it); in an unroofed
+      // grid (no covered gas cell), fall back to the one-cell path's domain-centre rule.
+      const gasNb = c + (faceHi ? strides[axis] : -strides[axis]);
+      const outdoor = anyCovered ? !covered[gasNb] : (faceHi ? 2 * p[axis] + 1 >= dims[axis] : 2 * p[axis] + 1 < dims[axis]);
+      s = stackOf[best] + (faceHi !== outdoor ? 1 : 0);
     } else {
       continue;
     }
