@@ -76,3 +76,27 @@ test("on: adding cold fuel vapour preserves sensible enthalpy by lowering T as m
   assert.ok(sim.T[c] < 600 - 1, `expected T to fall as ambient vapour raises heat capacity, got ${sim.T[c]}`);
   assert.ok(sim.T[c] > sim.P.ambient, `T stayed above ambient, got ${sim.T[c]}`);
 });
+
+test("on with non-zero pending0 (oxygen-starved deferral): released + vapour + pending_n equals table + pending_0 over 50 steps", () => {
+  // First starve oxygen with burnerVapour=0 to produce organic oxygen-starved pending_0 > 0,
+  // then run a burnerVapour=1 solver initialized with that pending_0 for 50 steps and check every step.
+  const starved = run({ burnerVapour: 0 }, 30);
+  const pending0 = starved.burner.pending;
+  assert.ok(pending0 > 1e5, `expected substantial deferred pending heat, got ${pending0}`);
+
+  const sim = createSolver(sealedRoom(), { contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [], burnerVapour: 1 });
+  sim.burner.pending = pending0;
+  const b = sim.burner;
+  const H = b.stoich.heat;
+  for (let k = 1; k <= 50; k += 1) {
+    step(sim, 0.1);
+    const table = burnerEnergy(b, sim.time) - burnerEnergy(b, 0);
+    const accounted = b.released + b.vapour * H + b.pending;
+    const expected = table + pending0;
+    assert.ok(
+      Math.abs(accounted - expected) <= 1e-6 * expected,
+      `step ${k}: released+vapour+pending ${accounted} against table+pending0 ${expected}`
+    );
+  }
+  assert.ok(b.released > 0 && b.vapour > 0, `both released (${b.released}) and vapour (${b.vapour}) should be positive`);
+});

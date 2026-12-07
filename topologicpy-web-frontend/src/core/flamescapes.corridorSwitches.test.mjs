@@ -132,3 +132,63 @@ test("wallConvectionFds also governs one-dimensional layered walls (walls())", (
   const fixed = heatLayered(0), fds = heatLayered(1);
   assert.ok(fds > 0 && fds < fixed, `layered walls with FDS convection (${fds}) should take less heat than fixed 10 (${fixed}) at dT ~ 157 K`);
 });
+
+test("1-D corridor under confinementWallFree: slower inflow decays faster and tracks Li et al.'s decay length rho*cp*h_eff*u/h_conv", () => {
+  const nx = 34, ny = 3, nz = 3, h = 0.4, N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], cells: N };
+  const solid = new Uint8Array(N);
+  const fraction = new Float32Array(N * MATERIALS);
+  const idx = (i, j, k) => i + nx * (j + ny * k);
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    if (j !== 1 || k !== 1) {
+      const c = idx(i, j, k);
+      solid[c] = 1;
+      fraction[c * MATERIALS + MATERIAL.STONE] = 1;
+    }
+  }
+  const ductScene = { grid, fraction, solid, contents: { cells: [], masses: [] }, ignition: null, pilot: null, burner: null };
+  const hConv = 5.5;
+  const runDuct = (uIn) => {
+    const sim = createSolver(ductScene, {
+      contentsFuel: FUEL, ignitionFuel: FUEL, leakage: [],
+      confinementWallFree: 1, wallConvection: hConv, radiation: 0,
+    });
+    const Ta = sim.P.ambient;
+    const uIdx = (i, j, k) => i + (nx + 1) * (j + ny * k);
+    for (let s = 0; s < 1000; s += 1) {
+      sim.u[uIdx(0, 1, 1)] = uIn;
+      sim.u[uIdx(1, 1, 1)] = uIn;
+      sim.T[idx(0, 1, 1)] = Ta + 100;
+      // Hold walls at ambient to match Li et al. (2024) Eq. 18 assumption.
+      for (let c = 0; c < N; c += 1) if (sim.kind[c] === SOLID) sim.Ts[c] = Ta;
+      step(sim, 0.05);
+    }
+    const rise = [];
+    const pts = [];
+    for (let i = 3; i <= 25; i += 1) {
+      const dT = sim.T[idx(i, 1, 1)] - Ta;
+      rise.push(dT);
+      if (dT > 1) pts.push([i * h, Math.log(dT)]);
+    }
+    const xm = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+    const ym = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+    const slope = pts.reduce((a, p) => a + (p[0] - xm) * (p[1] - ym), 0) / pts.reduce((a, p) => a + (p[0] - xm) ** 2, 0);
+    const uMid = 0.5 * (sim.u[uIdx(15, 1, 1)] + sim.u[uIdx(16, 1, 1)]);
+    const rhoMid = sim.rho[idx(15, 1, 1)];
+    // Square 1-cell duct has 4 conducting walls, so hydraulic depth h_eff = h / 4 and alpha = h_conv / c_p.
+    const liLength = (rhoMid * 1005 * (h / 4) * uMid) / hConv;
+    return { rise, length: -1 / slope, liLength };
+  };
+
+  const slow = runDuct(0.4), mid = runDuct(0.8), fast = runDuct(1.6);
+  for (let q = 0; q < slow.rise.length; q += 1) {
+    assert.ok(slow.rise[q] < mid.rise[q] && mid.rise[q] < fast.rise[q],
+      `station ${q}: slow ${slow.rise[q]} < mid ${mid.rise[q]} < fast ${fast.rise[q]}`);
+  }
+  assert.ok(slow.length < mid.length && mid.length < fast.length,
+    `decay lengths should grow with speed: ${slow.length.toFixed(2)}, ${mid.length.toFixed(2)}, ${fast.length.toFixed(2)} m`);
+  for (const r of [slow, mid, fast]) {
+    assert.ok(Math.abs(r.length - r.liLength) / r.liLength < 0.05,
+      `measured decay length ${r.length.toFixed(2)} m against Li et al. ${r.liLength.toFixed(2)} m`);
+  }
+});
