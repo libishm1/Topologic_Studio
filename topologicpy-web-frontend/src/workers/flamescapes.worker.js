@@ -86,12 +86,13 @@ function sceneFor(payload, backend) {
   return scene;
 }
 
-/** The grid's budget for a backend under a policy: the standard grid's, or the backend's own for "speed" and "finest". */
-function sized(backend, policy) {
+/** The grid's budget for a backend under a policy: coarse preview, standard, or backend's own for "speed" and "finest". */
+function sized(backend, policy, maxCells = 0) {
+  if (policy === "preview") return { ...backend, cells: Math.min(backend.cells, maxCells || 10000) };
   return policy === "standard" ? { ...backend, cells: standardCells(backend) } : backend;
 }
 
-function describe(scene, backend, t0, restarted, resized = false, openings = null, policy = "standard", budget = backend.cells) {
+function describe(scene, backend, t0, restarted, resized = false, openings = null, policy = "standard", budget = backend.cells, extra = null) {
   const g = scene.grid;
   return {
     backend: { kind: backend.kind, name: backend.name },
@@ -109,6 +110,7 @@ function describe(scene, backend, t0, restarted, resized = false, openings = nul
     setupMs: performance.now() - t0,
     restarted,
     resized,
+    ...(extra || {}),
     openings: openings && { ...openings, ductCells: scene.ducts?.cells.length ?? 0, ductsOutside: scene.ducts?.outside ?? 0 },
   };
 }
@@ -174,10 +176,14 @@ self.onmessage = async (event) => {
     if (backend.kind === "gpu" && !gpu) backend = await chooseBackend("cpu");
     const bySpeed = policy === "speed";
     const knownRate = bySpeed && payload.gpuName === backend.name ? payload.gpuRate : null;
-    backend = sized(backend, policy);
+    backend = sized(backend, policy, payload.maxCells);
     if (gpu && knownRate) backend = { ...backend, cells: gpuCells(backend, knownRate) };
+    const configMeta = {
+      snapDoors: Boolean(payload.snapDoors),
+      burnerVapour: Boolean(payload.solverOptions?.burnerVapour > 0),
+    };
     let scene = sceneFor(payload, backend);
-    let info = describe(scene, backend, t0, false, false, payload.openings, policy);
+    let info = describe(scene, backend, t0, false, false, payload.openings, policy, backend.cells, configMeta);
     self.postMessage({ id, progress: { type: "scene", info } });
     let frames = 0;
     const options = {
@@ -259,7 +265,7 @@ self.onmessage = async (event) => {
         if (!result && coarser) {
           backend = { ...backend, cells: coarser };
           scene = sceneFor(payload, backend);
-          info = describe(scene, backend, t0, true, true, payload.openings, policy);
+          info = describe(scene, backend, t0, true, true, payload.openings, policy, backend.cells, configMeta);
           frames = 0;
           self.postMessage({ id, progress: { type: "scene", info } });
           result = await gpu.runScene(scene, options);
@@ -271,9 +277,9 @@ self.onmessage = async (event) => {
         // buffers, or a device error saying so), the restart says so, and the
         // page suggests the standard grid or the CPU (core/memoryNotice.js).
         const gpuMemory = /out of memory|not enough memory|GPUOutOfMemory/i.test(error?.message || "");
-        backend = sized(await chooseBackend("cpu"), policy);
+        backend = sized(await chooseBackend("cpu"), policy, payload.maxCells);
         scene = sceneFor(payload, backend);
-        info = { ...describe(scene, backend, t0, true, false, payload.openings, policy), ...(gpuMemory ? { memory: "gpu" } : {}) };
+        info = { ...describe(scene, backend, t0, true, false, payload.openings, policy, backend.cells, configMeta), ...(gpuMemory ? { memory: "gpu" } : {}) };
         frames = 0;
         self.postMessage({ id, progress: { type: "scene", info } });
       }

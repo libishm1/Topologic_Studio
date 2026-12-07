@@ -16,7 +16,8 @@ import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowd.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
 import { DEFAULT_SETTINGS, PLAN_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state/useStudio.js";
-import { FIRE_CLASSES, FIRE_CLASS_KEYS, designFireFor, waterResponse } from "../core/fireClasses.js";
+import { FIRE_CLASSES, FIRE_CLASS_KEYS, waterResponse } from "../core/fireClasses.js";
+import { EXTINGUISHER_UNITS, ZONE_GROWTH, exitSourceText, itemGrowthHint, itemGrowthOptions } from "../core/workflowMode.js";
 import { GAS_MEASURES, SHOW_GROUPS, SMOKE_MEASURES } from "../core/measures.js";
 import { IGNITION_CONTEXTS } from "../core/ignitionContexts.js";
 import { DOOR_MODES, doorsLabel } from "../core/doorStates.js";
@@ -65,7 +66,7 @@ const coord = (p) => (p ? p.map((v) => v.toFixed(2)).join(", ") : "not set");
  * Separate parts are not necessarily a fault: the Duplex is two dwellings,
  * each with its own front door, and splits 51/49.
  */
-function PartsNotice({ stats, brief = false }) {
+export function PartsNotice({ stats, brief = false }) {
   if (!stats || stats.components < 2) return null;
   if (brief) {
     return (
@@ -100,7 +101,7 @@ function PartsNotice({ stats, brief = false }) {
  * The spaces left out of the walkable floors (core/outdoorSpaces.js): roofs
  * drawn as rooms that no door opens onto, and voids.
  */
-function OutdoorNotice({ spaces }) {
+export function OutdoorNotice({ spaces }) {
   if (!spaces?.length) return null;
   const voids = spaces.filter((s) => s.why.startsWith("named as a void"));
   const roofs = spaces.filter((s) => !s.why.startsWith("named as a void"));
@@ -121,7 +122,7 @@ function OutdoorNotice({ spaces }) {
  * escalators, which join floors only when the setting allows them. Warns when
  * a model has several storeys and nothing joins them.
  */
-function CoresNotice({ cores, stats, storeys, useLifts }) {
+export function CoresNotice({ cores, stats, storeys, useLifts }) {
   const list = cores || [];
   const assumed = list.filter((c) => c.kind === "stair" && c.linked > 0);
   const lifts = list.filter((c) => c.kind !== "stair");
@@ -173,7 +174,7 @@ function CoresNotice({ cores, stats, storeys, useLifts }) {
  * the geometry, so it appears a moment after the model. Missing exit flags
  * are the most common reason an egress result needs care, so it says so.
  */
-function EgressCheck({ semantics }) {
+export function EgressCheck({ semantics }) {
   if (!semantics) return null;
   const doors = semantics.doors || [];
   const exits = doors.filter((d) => d.exit);
@@ -230,7 +231,7 @@ const LABEL_NAMES = {
  * generic ones by name, then box, then, when asked, IFCNet's shape classifier
  * (core/identifyGeometry.js) for those only the box could place.
  */
-function ElementIdentification({ identification, onIdentify, onIdentifyByShape }) {
+export function ElementIdentification({ identification, onIdentify, onIdentifyByShape }) {
   const answers = identification?.answers;
   const counts = new Map();
   for (const a of answers || []) counts.set(a.label, (counts.get(a.label) || 0) + 1);
@@ -300,7 +301,7 @@ function HumanCheck({ theme }) {
   return <div ref={ref} className="human-check" />;
 }
 
-function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, theme }) {
+export function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, theme }) {
   if (!describe) return null;
   const onDevice = describe.status !== "unsupported" && describe.status !== "unavailable" && describe.status !== "checking";
   const engine = describe.engine || "device";
@@ -377,7 +378,7 @@ function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, theme }
 }
 
 /** What a rooms (LOD1) model holds, what its reading warned of, and its export as a GeoJSON plan. */
-function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
+export function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
   const walked = model.rooms.filter((r) => r.walkable !== false).length;
   const kinds = (kind) => model.links.filter((l) => l.kind === kind).length;
   const warnings = model.meta?.warnings || [];
@@ -563,7 +564,7 @@ export function ModelPanel({
 // -------------------------------------------------------------------- graph
 
 /** Download the graph (and, after a run, the fire's results per node) for TopologicPy. */
-function ExportTopologic({ onExport, disabled, withRun, onExportTable }) {
+export function ExportTopologic({ onExport, disabled, withRun, onExportTable }) {
   return (
     <div className="field">
       <Button block disabled={disabled} onClick={onExport}>
@@ -709,7 +710,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
  * TopologicPy builds its own walkable graph from the same IFC; this compares
  * the two. Lives under Graph because it checks the graph, not a route.
  */
-function NavigationCheckSection({ studio, onRun }) {
+export function NavigationCheckSection({ studio, onRun }) {
   const { graph, file, navCheck, navBusy, settings, setSettings, capabilities, points } = studio;
   const available = Boolean(capabilities?.navigation_check);
   const pct = (v) => (v === null || v === undefined ? "-" : `${Math.round(v * 100)}%`);
@@ -812,7 +813,7 @@ const CHECK_TONES = { ok: "ok", warning: "warn", note: "plan", "cannot tell": "p
  * the MEP report's section 6.4, what it brings, and a way to move it onto
  * the first when their plans miss.
  */
-function LinkedModels({ linked, onAdd, onAlign, onRemove }) {
+export function LinkedModels({ linked, onAdd, onAlign, onRemove }) {
   const { list, busy } = linked;
   return (
     <Section title="Second model (MEP, structure)" defaultOpen={false} badge={list.length ? `${list.length} added` : null}>
@@ -867,18 +868,11 @@ function LinkedModels({ linked, onAdd, onAlign, onRemove }) {
   );
 }
 
-const EXTINGUISHER_UNITS = [
-  { value: "abc-2.3", label: "ABC dry chemical, 2.3 kg (2-A:10-B:C), 14 s" },
-  { value: "abc-4.5", label: "ABC dry chemical, 4.5 kg (4-A:80-B:C), 20 s" },
-  { value: "water-9.5", label: "Water, 9.5 L (2-A), 60 s" },
-  { value: "foam-9.5", label: "Foam, 9.5 L (3-A:20-B), 50 s" },
-  { value: "co2-2", label: "CO2, 2 kg (34B), 8.5 s" },
-];
 const OUTCOME_WORDS = { success: ["ok", "Put out"], "cannot tell": ["plan", "Cannot tell"], failure: ["bad", "Not put out"] };
 const kwText = (x) => (x >= 1000 ? `${(x / 1000).toFixed(2)} MW` : `${Math.round(x)} kW`);
 
 /** The extinguishers placed or read, and the placement check (core/extinguishers.js). */
-function ExtinguisherLayout({ plan, busy, onRedo }) {
+export function ExtinguisherLayout({ plan, busy, onRedo }) {
   if (busy) return <p className="field__hint">Placing the extinguishers…</p>;
   if (!plan) return null;
   const check = plan.check;
@@ -915,7 +909,7 @@ function ExtinguisherLayout({ plan, busy, onRedo }) {
 }
 
 /** One person's attempt with an extinguisher on the fire on show (core/extinguishers.js attempt). */
-function ExtinguisherAttempt({ attempt }) {
+export function ExtinguisherAttempt({ attempt }) {
   if (!attempt) return null;
   const [tone, word] = OUTCOME_WORDS[attempt.outcome] || ["plan", attempt.outcome];
   const t = attempt.times || {};
@@ -1001,7 +995,7 @@ function countTurns(raw) {
   return turns;
 }
 
-function RouteResult({ path }) {
+export function RouteResult({ path }) {
   const turns = countTurns(path.straight_points || path.points);
   return (
     <section className="result" aria-live="polite" aria-label="Route result">
@@ -1051,7 +1045,7 @@ function RouteResult({ path }) {
  * widths; high-rise. For offices, the stricter of SBC 801-CR-2018 (Chapter 10)
  * and IBC 2021 for each limit; SBC 2024 to replace the 2018 values.
  */
-function CodeCheck({ code, settings, setSettings, onRun, onShow, ready }) {
+export function CodeCheck({ code, settings, setSettings, onRun, onShow, ready }) {
   const result = code?.result;
   const tone = { pass: "ok", fail: "warn" };
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell", "n/a": "Not applicable" };
@@ -1064,10 +1058,10 @@ function CodeCheck({ code, settings, setSettings, onRun, onShow, ready }) {
         below it, to the nearest stair; the occupant load uses the walkable area, a lower bound.
       </Notes>
       <Toggle
-        label="The building has automatic sprinklers"
+        label="Automatic sprinklers (synced with Run)"
         checked={settings.codeSprinklered}
         onChange={(codeSprinklered) => setSettings({ codeSprinklered })}
-        hint="Sprinklers allow longer walks (90 m against 60 m) and exits closer together (1/3 of the diagonal against 1/2)."
+        hint="Sprinklers allow longer walks (90 m against 60 m) and exits closer together (1/3 of the diagonal against 1/2). Synced with the Sprinklers switch in Run."
       />
       <Button block disabled={!ready} onClick={onRun}>
         Check the egress
@@ -1244,7 +1238,7 @@ function detectedBy(from, detectors) {
   return words[from] || "as set";
 }
 
-function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, report, batch, canAddFires, onAddFires, onStopFires, onDownloadReport, onClearReport }) {
+export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, report, batch, canAddFires, onAddFires, onStopFires, onDownloadReport, onClearReport }) {
   const tone = { pass: "ok", fail: "warn" };
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell" };
   const preset = presetOf(settings.perfOccupancy);
@@ -1446,7 +1440,7 @@ function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, r
  * People leaving (core/crowd.js): the switch, the look and the playback
  * speed, the clock and what the walk came to.
  */
-function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart, ready, exitCount = 0, hasExit = false }) {
+export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart, ready, exitCount = 0, hasExit = false }) {
   const result = crowd?.result;
   // How many turned to another exit on the way (the quickest choice).
   const turned = result?.switches ? result.switches.reduce((sum, s) => sum + (s > 0 ? 1 : 0), 0) : 0;
@@ -1716,7 +1710,7 @@ function RunsRange({ runs }) {
  * walkable graph towards the exits, kept from the fire when asked; their trail
  * is drawn yellow on the graph and the start's route keeps to it.
  */
-function SlimeMould({ slime, compare = null, settings, setSettings, onGrow, onClear, ready, hasStart, fireReady }) {
+export function SlimeMould({ slime, compare = null, settings, setSettings, onGrow, onClear, ready, hasStart, fireReady }) {
   const result = slime?.result;
   const m = (x) => `${x.toFixed(1)} m`;
   const flux = result ? result.exits.reduce((s, e) => s + e.flux, 0) : 0;
@@ -1868,7 +1862,7 @@ function SlimeMould({ slime, compare = null, settings, setSettings, onGrow, onCl
  * the fine grid's walk (core/floorRaster.js). Readings of the geometry, as
  * the code check's; not a compliance verdict.
  */
-function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, ready }) {
+export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, ready }) {
   const r = egress?.result;
   const fine = egress?.fine;
   const m = (x) => (Number.isFinite(x) ? `${x.toFixed(1)} m` : "none");
@@ -1943,7 +1937,7 @@ function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, read
 }
 
 /** The wheelchair audit and accessible means of egress (core/accessAudit.js), from the fine grid. */
-function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
+export function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
   const fine = egress?.fine;
   const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0);
   const issues = storeys.flatMap((s) => s.audit.issues.map((i) => ({ ...i, storeyLabel: s.label || "" })));
@@ -2148,6 +2142,7 @@ export function RoutePanel({
                 ? "Both return a route of the same optimum cost (proved for the built-in A*, checked in tests for TGraph); where routes tie they may draw different ones. TopologicPy's TGraph.ShortestPath runs on the server, about 30 ms against 3 ms."
                 : "The server could not load topologicpy, so only the built-in engine is offered."
             }
+            hintAbout={engines.includes("topologicpy")}
           />
           <Toggle
             label="Draw routes straight"
@@ -2268,7 +2263,7 @@ const KIND_LABEL = { start: "Start", exit: "Exit", fire: "Fire origin" };
  * the keyboard: an exit at one of the graph's doors, or any point by its
  * coordinates, snapped to the nearest graph node as a click would be.
  */
-function PlaceWithoutMouse({ kinds, doors, onPlace }) {
+export function PlaceWithoutMouse({ kinds, doors, onPlace, upAxis = "y" }) {
   const [kind, setKind] = useState(kinds[0]);
   const [xyz, setXyz] = useState(["", "", ""]);
   const id = useId();
@@ -2313,7 +2308,7 @@ function PlaceWithoutMouse({ kinds, doors, onPlace }) {
           {["x", "y", "z"].map((axis, i) => (
             <NumberField
               key={axis}
-              label={axis}
+              label={axis === upAxis ? `${axis} (height)` : axis}
               value={xyz[i] === "" ? null : Number(xyz[i])}
               optional
               step={0.1}
@@ -2329,7 +2324,7 @@ function PlaceWithoutMouse({ kinds, doors, onPlace }) {
   );
 }
 
-function PickRow({ name, color, point, active, disabled, onPick, shortcut }) {
+export function PickRow({ name, color, point, active, disabled, onPick, shortcut }) {
   return (
     <div className="picker" data-active={active}>
       <span className="picker__dot" style={{ background: color }} />
@@ -2383,7 +2378,7 @@ const FLAMESCAPES_MODELS = [
 ];
 
 /** What the Flamescapes solver leaves out, shown with its controls (Methods has more). */
-const FLAMESCAPES_LIMITS =
+export const FLAMESCAPES_LIMITS =
   "A browser version of a graphics fire solver: grid cells of 0.2 to 0.45 m, not centimetres, so flames and " +
   "thin walls are coarse; room contents are a statistical fire load, not the model's furniture; walls and slabs " +
   "do not burn; doors and windows as set above. Heated gas expands and the transport keeps its mass and heat; " +
@@ -2393,21 +2388,6 @@ const FLAMESCAPES_LIMITS =
   validationSummary() +
   " The tests had their own walls, conducted in layers; the app's walls are stone.";
 
-const ZONE_GROWTH = [
-  { value: "slow", label: "Slow (1 MW in 600 s)" },
-  { value: "medium", label: "Medium (1 MW in 300 s)" },
-  { value: "fast", label: "Fast (1 MW in 150 s)" },
-  { value: "ultra-fast", label: "Ultra-fast (1 MW in 75 s)" },
-];
-
-/** How the Flamescapes first item grows (fireClasses.js designFireFor). */
-const itemGrowthOptions = (cls) => [
-  { value: "class", label: `As its fire class (${cls.growth?.class ?? "its own burning"})` },
-  ...ZONE_GROWTH,
-  { value: "solver", label: "As the solver burns it (before 2026-11-08)" },
-];
-
-/** A design-fire first item on the run card: its curve, then what water or agent did to it. */
 /** What grid a run was built on, for its card's note (flamescapes.worker.js describe). */
 function gridNote(c) {
   if (c.policy === "speed") return " A finer grid sized to this GPU's speed: its fire differs from the standard grid's, the default.";
@@ -2444,31 +2424,6 @@ function itemLine(design, summary, horizon) {
   return `${base}; ${what}; it released ${(summary.released / 1e6).toFixed(1)} MJ`;
 }
 
-/** What the first item does, for the growth choice's hint. */
-function itemGrowthHint(clsKey, growth) {
-  const cls = FIRE_CLASSES[clsKey] || FIRE_CLASSES.A;
-  const fire = designFireFor(clsKey, growth);
-  if (growth === "solver") return "The solver lights and burns the item itself: about 500 kW within 15 s in the examples, faster than any design fire, so sprinklers open when the fire is already large.";
-  if (!fire) return `A class ${cls.short} item keeps its own burning (a metal or a battery pack is not a t-squared item).`;
-  const energy = cls.item.mass * cls.fuel.heatOfCombustion;
-  const a = fire.alpha * 1000;
-  const liquid = cls.fuel.liquid;
-  // A pool grows only to its large-pool burning rate (flamescapesRun.js itemBurner, Babrauskas 1983).
-  const cap = liquid ? liquid.mInf * (1 - Math.exp(-liquid.kBeta * Math.sqrt((4 * cls.item.area) / Math.PI))) * cls.item.area * cls.fuel.heatOfCombustion : Infinity;
-  const grow = Math.min(Math.cbrt((3 * energy) / a), Math.sqrt(cap / a));
-  const peak = a * grow * grow;
-  const end = grow + (energy - (a * grow ** 3) / 3) / peak;
-  const held = end > grow + 1;
-  const water = waterResponse(cls.fuel).wets ? "Sprinkler water over it decays it as Evans measured" : "Sprinkler water does not act on it (on oil it boils and throws the oil out, which is not modelled)";
-  return (
-    `${/^[aeiou]/i.test(fire.growth) ? "An" : "A"} ${fire.growth} t-squared fire, ${fire.alpha} kW/s²: the ${cls.item.mass} kg item (${Math.round(energy / 1e6)} MJ) ` +
-    (held
-      ? `grows in ${Math.round(grow)} s to ${Math.round(peak / 1000)} kW, the pool's steady burning rate (Babrauskas), and burns at it until spent at ${Math.round(end)} s. `
-      : `would reach ${Math.round(peak / 1000)} kW when it burns out at ${Math.round(end)} s. `) +
-    `The room's contents catch from it. ${water}; clean agent at the ${liquid ? "heptane" : "class A"} concentration puts it out.`
-  );
-}
-
 /** What the two-zone model leaves out (specification section 8), shown with every result. */
 const ZONE_LIMITS =
   "Pre-flashover correlations (MQH) for rooms of ordinary size; one fire; doors open; no ceiling jet, radiant heat, " +
@@ -2476,7 +2431,7 @@ const ZONE_LIMITS =
   "lower layers at ambient. It ranks routes and deadlines under these assumptions, and is not a substitute for CFAST, " +
   "FDS or an engineer's assessment.";
 
-function RerouteResult({ dynamicPath, step }) {
+export function RerouteResult({ dynamicPath, step }) {
   const unsafe = dynamicPath.found === false;
   return (
     <section className="result" aria-live="polite" aria-label="Route during the fire">
@@ -2732,15 +2687,7 @@ function planStatus(plan) {
   return `${heading.text}. Leave within ${leaveWithin(plan.result.leaveBy)}.`;
 }
 
-/** Where the exit doors came from, in words. */
-function exitSourceText(source) {
-  if (!source) return "nowhere";
-  if (source.startsWith("Pset_DoorCommon")) return `the model's ${source.split(".")[1]} flags`;
-  if (source.startsWith("IfcRelSpaceBoundary")) return "the model's external space boundaries";
-  return source;
-}
-
-function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
+export function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
   const { graph, points, settings, setSettings, forecastPlan, fire, modelInfo, semantics } = studio;
   const modelExits = settings.forecastExits === "model" && exits?.final.length > 0;
   const ready = Boolean(graph && points.start && points.fire && (modelExits || points.exit));
@@ -2816,22 +2763,17 @@ function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
               step={30}
               onChange={(v) => setSettings({ zoneHorizon: v ?? 600 })}
             />
-          ) : (
+          ) : !flamescapes ? (
             <NumberField
               label="Seconds per fire step"
               value={settings.forecastSecondsPerStep}
               min={0.5}
               max={60}
               step={0.5}
-              disabled={flamescapes}
               onChange={(v) => setSettings({ forecastSecondsPerStep: v ?? 5 })}
-              hint={
-                flamescapes
-                  ? "Not used with Flamescapes: the plan keeps the run's own clock, its simulated time over its frames."
-                  : "The fire models count steps; this sets the clock."
-              }
+              hint="The graph fire models count steps; this sets the clock."
             />
-          )}
+          ) : null}
           <NumberField
             label="Walking speed (m/s)"
             value={settings.walkSpeed}
@@ -2849,22 +2791,16 @@ function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
               step={5}
               onChange={(v) => setSettings({ zoneUntenableC: v ?? 60 })}
             />
-          ) : (
+          ) : !flamescapes ? (
             <NumberField
               label="Untenable from (model °C)"
               value={settings.untenableAbove}
               min={25}
               max={120}
               step={5}
-              disabled={flamescapes}
               onChange={(v) => setSettings({ untenableAbove: v ?? 80 })}
-              hint={
-                flamescapes
-                  ? "Not used with Flamescapes: the plan takes Untenable from (gas °C) and the visibility limit under Flamescapes settings."
-                  : undefined
-              }
             />
-          )}
+          ) : null}
           <NumberField
             label="Leave after (s)"
             value={settings.departAfter}
@@ -2928,7 +2864,7 @@ function returnVsBest(r) {
  * request), and whether it is the integrated one; how to use a laptop's
  * faster card is a link on the run card, printed once (FasterGpuLink).
  */
-function GpuNote() {
+export function GpuNote() {
   const [gpu, setGpu] = useState(undefined);
   useEffect(() => {
     let live = true;
@@ -2955,7 +2891,7 @@ function GpuNote() {
  * here on the same backend and grid; else, on the standard grid, at least the
  * GPU's kept speed allows (measured on a larger grid); else not known.
  */
-function ServiceRunNote({ settings, pace, gpuSpeed }) {
+export function ServiceRunNote({ settings, pace, gpuSpeed }) {
   const { detection, response, arrival, horizon, capped, beyondTested } = serviceArrival(settings.perfDetection, serviceResponse(settings));
   // Where the response comes from: the preset's standard, or nothing for the user's own.
   const preset = SERVICE_PRESETS.find((p) => p.id === settings.flamescapesServicePreset && p.source);
@@ -3008,7 +2944,7 @@ function FasterGpuLink() {
  * the openings, embers, measures, first item, grid, the full statement and
  * the backend's notes are under More (the card was 1,600 px long).
  */
-function CombustionStatus({ combustion, running }) {
+export function CombustionStatus({ combustion, running }) {
   if (!combustion) return null;
   const done = combustion.time >= (combustion.horizon ?? Infinity) - 1e-6;
   // A run the health guard stopped (core/flamescapes.js HEALTH) says why and when.
@@ -3163,7 +3099,7 @@ function CombustionStatus({ combustion, running }) {
 
 
 /** Likely ignition points: the review's scenarios matched in this model, ranked. */
-function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
+export function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
   const { busy, candidates, occupancy, context } = ignition || {};
   const pct = (x) => (x == null ? "unknown" : `${(x * 100).toFixed(x < 0.01 ? 1 : 0)}%`);
   return (
@@ -3221,7 +3157,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
 }
 
 /** The sprinkler layout in brief: how many heads and from where, and the rooms whose rules fail or cannot be told. */
-function SprinklerLayout({ plan, busy, onRedo }) {
+export function SprinklerLayout({ plan, busy, onRedo }) {
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell", required: "Required", "not required": "Not required" };
   const tone = { pass: "ok", fail: "warn", required: "warn" };
   if (busy) return <p className="field__hint">Laying out the sprinklers…</p>;
@@ -3297,7 +3233,7 @@ const SYSTEM_WORDS = { water: "Water", "clean-agent": "Clean agent", foam: "Foam
 const UNIT_WORDS = { "co2-2": "carbon dioxide", "foam-9.5": "class B foam", "wet-chemical-6": "class K wet chemical" };
 
 /** Suppression systems by room use in brief: the counts, the clean-agent and foam rooms and why, and their own extinguishers. */
-function SystemsPlan({ plan, busy, onRedo }) {
+export function SystemsPlan({ plan, busy, onRedo }) {
   if (busy) return <p className="field__hint">Assigning the systems…</p>;
   if (!plan) return null;
   if (plan.noRooms) {
@@ -3374,7 +3310,7 @@ export function SimulatePanel({
   gpuSpeed = null,
   guided = false,
 }) {
-  const { graph, points, pickMode, settings, setSettings, fire, dynamicPath, rl, modelInfo, semantics } = studio;
+  const { graph, points, pickMode, settings, setSettings, fire, dynamicPath, modelInfo, semantics } = studio;
   // Running, or starting: the two-zone model computes its frames first.
   const fireBusy = fire.running || Boolean(fire.starting);
   const doorsNow = doorsLabel(settings.flamescapesDoors, { seed: settings.flamescapesDoorSeed, share: settings.flamescapesDoorShare });
@@ -3384,7 +3320,6 @@ export function SimulatePanel({
   const fireModel = fireModelIn(settings, modelInfo);
   // Heat diffusion, the two-zone model and Flamescapes give temperatures to reroute on.
   const flamescapes = isFlamescapes(fireModel);
-  const shielded = settings.rlMethod !== "qlearning";
   const heat = fireModel === "temperature" || fireModel === "zone" || flamescapes;
   const fireClass = FIRE_CLASSES[settings.flamescapesClass] || FIRE_CLASSES.A;
   const models = [...FIRE_MODELS, ...(rooms ? [ZONE_MODEL] : []), ...FLAMESCAPES_MODELS];
@@ -3689,6 +3624,7 @@ export function SimulatePanel({
                   ? "Beams, and a second model's ducts and cable trays (step 1), as solids under the ceilings: they hold back the ceiling jet a sprinkler reads."
                   : `${overheadCount} beams, ducts and cable trays found; they hold back the ceiling jet a sprinkler reads.`
               }
+              hintAbout={overheadCount === null}
             />
             {settings.flamescapesVentilation === "running" && (
               <NumberField
@@ -4050,36 +3986,41 @@ export function SimulatePanel({
                   }`
             }
           />
-          <div className="grid-2">
-            <NumberField
-              label="Steps"
-              value={settings.fireMaxSteps}
-              min={1}
-              max={2000}
-              onChange={(fireMaxSteps) => setSettings({ fireMaxSteps: fireMaxSteps ?? 60 })}
-              hint={
-                flamescapes
-                  ? "Also the frames a Flamescapes run keeps, at most 120 and at most one a second; a kept run is replayed only for the same Steps, so changing it starts a new run."
-                  : fireModel === "zone"
-                    ? "The two-zone fire plays its forecast length in this many frames."
-                    : undefined
-              }
-            />
-            <NumberField
-              label="Step delay (ms)"
-              value={settings.fireDelayMs}
-              min={0}
-              max={2000}
-              step={10}
-              onChange={(fireDelayMs) => setSettings({ fireDelayMs: fireDelayMs ?? DEFAULT_SETTINGS.fireDelayMs })}
-            />
-          </div>
+          {!flamescapes && (
+            <div className="grid-2">
+              <NumberField
+                label="Steps"
+                value={settings.fireMaxSteps}
+                min={1}
+                max={2000}
+                onChange={(fireMaxSteps) => setSettings({ fireMaxSteps: fireMaxSteps ?? 60 })}
+                hint={fireModel === "zone" ? "The two-zone fire plays its forecast length in this many frames." : undefined}
+              />
+              <NumberField
+                label="Step delay (ms)"
+                value={settings.fireDelayMs}
+                min={0}
+                max={2000}
+                step={10}
+                onChange={(fireDelayMs) => setSettings({ fireDelayMs: fireDelayMs ?? DEFAULT_SETTINGS.fireDelayMs })}
+              />
+            </div>
+          )}
         </Disclosure>
       </div>
 
       <ForecastSection studio={studio} exits={exits} onPlan={onPlanForecast} deadlinesShown={deadlinesShown} />
+      <RlAgentSection studio={studio} onTrainRl={onTrainRl} />
+    </>
+  );
+}
 
-      <Section title="Train an agent against this fire" guide="fire-and-smoke.html#learned" badge="research" defaultOpen={false}>
+export function RlAgentSection({ studio, onTrainRl }) {
+  const { graph, points, settings, setSettings, rl } = studio;
+  const ready = Boolean(graph);
+  const shielded = settings.rlMethod !== "qlearning";
+  return (
+    <Section title="Train an agent against this fire" guide="fire-and-smoke.html#learned" badge="research" defaultOpen={false}>
         <div className="field">
           <div className="field__label">
             <span>Method</span>
@@ -4219,6 +4160,5 @@ export function SimulatePanel({
           </p>
         )}
       </Section>
-    </>
   );
 }

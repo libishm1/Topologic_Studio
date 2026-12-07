@@ -15,6 +15,7 @@ import { migrateSettings, withoutSessionOnly } from "../core/settingsMigration.j
 import { DEFAULT_SERVICE_PRESET, DEFAULT_SERVICE_RESPONSE } from "../core/fireService.js";
 import { reportMemoryProblem } from "../core/memoryNotice.js";
 import { STALE_SITE_MESSAGE, effectiveEngine as engineFor, isStaleSite } from "../core/session.js";
+import { syncSprinklerSettings } from "../core/workflowMode.js";
 
 const THEME_KEY = "ts.theme";
 const SETTINGS_KEY = "ts.settings";
@@ -47,7 +48,7 @@ export const DEFAULT_SETTINGS = {
   navSpacing: 0.5,
   showNavGraph: true,
 
-  fireModel: "temperature",
+  fireModel: "flamescapes",
   fireMaxSteps: 60,
   fireDelayMs: 120,
   reroute: true,
@@ -176,10 +177,10 @@ export const DEFAULT_SETTINGS = {
   zoneSmoke: true,
   zoneHorizon: 600,
 
-  // The optional Flamescapes solver (src/core/flamescapes.js): off until
-  // switched on, then two more fire models, "flamescapes" (fire and smoke)
-  // and "flamescapes-embers" (with embers).
-  flamescapes: false,
+  // The Flamescapes solver (src/core/flamescapes.js): default engine in Basic
+  // mode (Q2), using the validated configuration (snapHoles + burnerVapour,
+  // conserveMass kept off).
+  flamescapes: true,
   flamescapesClass: "A", // fire class of the first item (src/core/fireClasses.js)
   // How the first item grows (fireClasses.js designFireFor): "class", its fire
   // class's t-squared growth (medium for A and C); a growth class; or
@@ -237,8 +238,10 @@ export const DEFAULT_SETTINGS = {
   // grid (ViewerManager.overheadMeshes); off, the ceilings are as the walls
   // and slabs make them.
   flamescapesOverhead: false,
-  // Open doors snapped to the nearest cell plane, as FDS snaps a hole (voxelize.js snapHoles); off keeps the seal rule.
-  flamescapesSnapDoors: false,
+  // Open doors snapped to the nearest cell plane, as FDS snaps a hole (voxelize.js snapHoles); on in validated baseline (Q2).
+  flamescapesSnapDoors: true,
+  // Vapour burner formulation (burnerVapour: 1); on in validated baseline (Q2), while conserveMass stays off.
+  flamescapesVapourBurner: true,
   // Sprinklers (core/sprinklers.js, core/suppression.js), off by default and
   // costing nothing off. The heads come from the IFC ("ifc"), are placed per
   // room by NFPA 13 ("placed"), or the IFC's when it has any ("auto"); the
@@ -336,6 +339,8 @@ export const PLAN_SETTINGS = [
   "flamescapesGridPolicy",
   "flamescapesCalibratedGrid",
   "flamescapesSolver",
+  "flamescapesSnapDoors",
+  "flamescapesVapourBurner",
 ];
 
 export const planSettings = (settings) => Object.fromEntries(PLAN_SETTINGS.map((key) => [key, settings[key]]));
@@ -365,6 +370,7 @@ export const RUN_SETTINGS = [
   "flamescapesMeasures",
   "flamescapesOverhead",
   "flamescapesSnapDoors",
+  "flamescapesVapourBurner",
   "sprinklers",
   "sprinklerSource",
   "sprinklerHazard",
@@ -385,10 +391,10 @@ export function hasRooms(modelInfo) {
 export const isFlamescapes = (model) => model === "flamescapes" || model === "flamescapes-embers";
 
 /** The fire model in use: a saved choice of the two-zone model falls back to
- *  heat diffusion on a model without rooms, and of a Flamescapes model when
- *  the solver is switched off. */
+ *  Flamescapes (when enabled, else heat diffusion) on a model without rooms,
+ *  and of a Flamescapes model when the solver is switched off. */
 export function fireModelIn(settings, modelInfo) {
-  if (settings.fireModel === "zone" && !hasRooms(modelInfo)) return "temperature";
+  if (settings.fireModel === "zone" && !hasRooms(modelInfo)) return settings.flamescapes ? "flamescapes" : "temperature";
   if (isFlamescapes(settings.fireModel) && !settings.flamescapes) return "temperature";
   return settings.fireModel;
 }
@@ -533,7 +539,7 @@ export function useStudio() {
 
   const setSettings = useCallback((patch) => {
     setSettingsState((current) => {
-      const next = typeof patch === "function" ? patch(current) : { ...current, ...patch };
+      const next = typeof patch === "function" ? patch(current) : { ...current, ...syncSprinklerSettings(patch) };
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(withoutSessionOnly(next)));
       } catch {

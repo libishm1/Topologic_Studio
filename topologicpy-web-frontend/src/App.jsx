@@ -28,7 +28,6 @@ import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
 import { healthReason } from "./core/runHealth.js";
-import { solverOptionsFor } from "./core/solverVersions.js";
 import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
@@ -60,7 +59,8 @@ import { useFieldNotes } from "./state/useFieldNotes.js";
 import { FieldNotesButton, FieldNotesDialog, HintCard } from "./ui/FieldNotes.jsx";
 import { CLOUD_URL, describeInCloud, describeOnDevice, onDeviceStatus } from "./lib/describe.js";
 import { humanToken } from "./lib/turnstile.js";
-import { GraphPanel, ModelPanel, RoutePanel, SimulatePanel } from "./ui/Panels.jsx";
+import { LoadPanel, ResultsPanel, RunPanel } from "./ui/WorkflowPanels.jsx";
+import { PREVIEW_PRESET, WORKFLOW_TABS, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
 import { SECTION_ABOVE_FLOOR } from "./viewer/sectionConstants.js";
 import { Stepper } from "./ui/Stepper.jsx";
 import { TopologyPanel } from "./ui/TopologyPanel.jsx";
@@ -68,7 +68,7 @@ import { Viewport } from "./ui/Viewport.jsx";
 import { MemoryNotice } from "./ui/MemoryNotice.jsx";
 import { revealSections } from "./ui/reveal.js";
 
-import { Badge, Button, FileButton, Icon, Segmented } from "./ui/primitives.jsx";
+import { Badge, Button, FileButton, Icon, Segmented, Toggle } from "./ui/primitives.jsx";
 import { ErrorBoundary } from "./ui/ErrorBoundary.jsx";
 import logo from "./assets/topologicStudio-white-logo400x400.png";
 
@@ -158,14 +158,9 @@ const loadMethods = () => lazy(() => import("./ui/MethodsDialog.jsx").then((m) =
 // are small and already on the page with the panel.
 const loadPerf = () => import("./core/performanceCheck.js").then((check) => [check, rsetPresets, reportPages]);
 
-// The inspector is the workflow, one step per panel (src/ui/Panels.jsx).
+// The inspector is the three-step workflow: Load, Run, Results (Dr Jabi item 7).
 // Methods (what was proved, the limits, the server) opens from the header.
-const IFC_TABS = [
-  { id: "model", label: "Model" },
-  { id: "graph", label: "Graph" },
-  { id: "route", label: "Route" },
-  { id: "simulate", label: "Simulate" },
-];
+const IFC_TABS = WORKFLOW_TABS;
 
 const TOPOLOGY_TABS = [{ id: "topology", label: "Topology" }];
 
@@ -284,8 +279,65 @@ export default function App() {
   // identity changes mid-simulation.
   const burningRef = useRef(new Set());
   const temperatureRef = useRef(new Map());
-  const [tab, setTab] = useState("model");
+  const [tab, setTabState] = useState("load");
+  const setTab = useCallback((next) => setTabState(resolveWorkflowTab(next)), []);
   const [panelOpen, setPanelOpen] = useState(true);
+  // One Advanced switch per step (Load, Run, Results), remembered per browser.
+  const [advanced, setAdvanced] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("studio.advanced.v1") || "{}");
+      return { load: Boolean(saved.load), run: Boolean(saved.run), results: Boolean(saved.results) };
+    } catch {
+      return { load: false, run: false, results: false };
+    }
+  });
+  const setStepAdvanced = useCallback((step, on) => {
+    setAdvanced((cur) => {
+      const next = { ...cur, [step]: Boolean(on) };
+      try {
+        localStorage.setItem("studio.advanced.v1", JSON.stringify(next));
+      } catch {
+        /* storage blocked */
+      }
+      return next;
+    });
+  }, []);
+  // Research mode in Settings: off by default, remembered per browser.
+  const [research, setResearch] = useState(() => {
+    try {
+      return localStorage.getItem("studio.research") === "on";
+    } catch {
+      return false;
+    }
+  });
+  const setResearchMode = useCallback((on) => {
+    const val = Boolean(on);
+    setResearch(val);
+    try {
+      localStorage.setItem("studio.research", val ? "on" : "off");
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef(null);
+  useEffect(() => {
+    if (!settingsOpen) return undefined;
+    const onPointer = (event) => {
+      if (settingsRef.current && !settingsRef.current.contains(event.target)) setSettingsOpen(false);
+    };
+    const onKey = (event) => {
+      if (event.key === "Escape") setSettingsOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [settingsOpen]);
+  const [runBusy, setRunBusy] = useState(false);
+  const [runPreview, setRunPreview] = useState(false);
   // Explanations (static hints, "How it works" notes) hidden unless asked for
   // (Dr Jabi, 2026-11-25: "It's not like a lecture"). Remembered per browser;
   // the browser checks' expand-all flag shows them.
@@ -583,7 +635,7 @@ export default function App() {
         reportError(error, "Could not open the rooms model");
       }
     },
-    [colours, dropPlan, reportError, setSettings, settings.modelAppearance, settings.upAxis, studio, toast, endFireStart],
+    [colours, dropPlan, reportError, setSettings, settings.modelAppearance, settings.upAxis, studio, toast, endFireStart, setTab],
   );
 
   // JSON files chosen or dropped together: the TopologicPy CellComplex with
@@ -783,7 +835,7 @@ export default function App() {
         if (latest()) studio.setLoadState({ busy: false, stage: null, detail: null });
       }
     },
-    [reportError, settings.modelAppearance, settings.upAxis, studio, toast, dropPlan, colours, openLod1Files, endFireStart],
+    [reportError, settings.modelAppearance, settings.upAxis, studio, toast, dropPlan, colours, openLod1Files, endFireStart, setTab],
   );
 
   // --------------------------------------------------------------- examples
@@ -855,18 +907,18 @@ export default function App() {
 
   // ------------------------------------------------------------ graph build
 
-  const buildGraph = useCallback(async () => {
+  const buildGraph = useCallback(async ({ stay = false } = {}) => {
     const viewer = viewerRef.current;
     if (!viewer?.model && !viewer?.lod1) {
       toast("Load an IFC model first.", { variant: "warning" });
-      return;
+      return null;
     }
     // One build at a time for a model: the "b" key started one per key
     // repeat. And the build is for the model it started on: one still running
     // when another model was opened set its graph on the new model
     // (wiki/architecture/state-machines.md, SM-7).
     const seq = loadSeqRef.current;
-    if (buildingRef.current === seq) return;
+    if (buildingRef.current === seq) return null;
     buildingRef.current = seq;
     const latest = () => seq === loadSeqRef.current;
 
@@ -1032,7 +1084,7 @@ export default function App() {
       // graph (Panels.jsx) and flagged on the stepper; a toast would vanish.
       // With no graph the Graph step stays on screen, since the Route step
       // has nothing to offer (review m7).
-      if (!response.stats.nodes) return;
+      if (!response.stats.nodes) return null;
       if (!graphIsSplit(response.stats)) {
         toast(
           `${response.stats.nodes.toLocaleString()} nodes, ` +
@@ -1041,10 +1093,12 @@ export default function App() {
         );
       }
       checkHeap("after building the graph");
-      setTab("route");
+      if (!stay) setTab("run");
+      return response;
     } catch (error) {
       // Ended because another model was opened: nothing to report.
       if (latest() && !isCancelled(error)) reportError(error, "Could not build the navigation graph");
+      return null;
     } finally {
       // A newer build, or the newer model's load, owns the busy flags now.
       if (buildingRef.current === seq) {
@@ -1053,7 +1107,7 @@ export default function App() {
       }
       if (latest()) studio.setLoadState({ busy: false, stage: null, detail: null });
     }
-  }, [reportError, sample, setSettings, settings, studio, toast, dropPlan, colours, markFound, endFireStart]);
+  }, [reportError, sample, setSettings, settings, studio, toast, dropPlan, colours, markFound, endFireStart, setTab]);
 
   /**
    * Server-backed actions need the backend up. They always name the graph on
@@ -1191,11 +1245,11 @@ export default function App() {
   const requestPick = useCallback(
     (mode) => {
       studio.setPickMode((current) => (current === mode ? null : mode));
-      // Show the row being set: start and exit live in Route, the fire in
-      // Simulate (a shortcut can arm either from any step).
-      setTab(mode === "fire" ? "simulate" : "route");
+      // Start, exit and fire pickers live in Run -> Advanced.
+      setTab("run");
+      setStepAdvanced("run", true);
     },
-    [studio],
+    [studio, setTab, setStepAdvanced],
   );
 
   const clearPoints = useCallback(() => {
@@ -1701,205 +1755,188 @@ export default function App() {
   // What the Flamescapes solver needs (src/core/flamescapesRun.js): the
   // IFC's walls, slabs, roofs, stairs and obstacles, the graph's nodes, the
   // fire and the first item's fire class (src/core/fireClasses.js).
-  const combustionInputs = useCallback(() => {
-    const geometry = geometryRef.current;
-    if (!geometry) throw new Error("Build the walkable graph first.");
-    const clone = (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice() }));
-    // Openings for the smoke: open windows leave the obstacles (their walls
-    // are cut round them), closed doors join the solids.
-    const ids = viewerRef.current?.categoryIds || {};
-    const windowIds = new Set(ids.windows || []);
-    const windowsOpen = settings.flamescapesWindows === "open";
-    // The doors this run closes (core/doorStates.js); a rooms model's
-    // openings (doorways with no leaf) stay open.
-    const leaves = (geometry.doors || []).filter((m) => m.kind !== "opening");
-    const shut = closedDoorIds(
-      leaves.map((m) => m.itemId),
-      settings.flamescapesDoors,
-      {
-        selfClosing: new Set((studio.semantics?.doors || []).filter((d) => d.selfClosing).map((d) => d.id)),
-        seed: settings.flamescapesDoorSeed,
-        share: settings.flamescapesDoorShare,
-      },
-    );
-    const closedLeaves = leaves.filter((m) => shut.has(m.itemId));
-    const doorCount = new Set((geometry.doors || []).map((m) => m.itemId)).size;
-    const doorWords =
-      settings.flamescapesDoors === "asbuilt"
-        ? `as built (${shut.size} closed)`
-        : settings.flamescapesDoors === "random"
-          ? `random (${shut.size} closed, seed ${settings.flamescapesDoorSeed})`
-          : settings.flamescapesDoors;
-    // Spaces named as voids ("open to below"): no floor, and an atrium over a
-    // fire under one, which the grid then reaches the top of (flamescapesRun.js).
-    const spaceNames = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
-    const isVoid = (m) => VOID_NAME.test(spaceNames.get(m.itemId) || "");
-    const geo = {
-      walls: clone(geometry.walls),
-      // A model whose floors are its spaces' bottoms (no slabs) gets them as
-      // floor slabs, or the fire would have no floor to stand its contents on;
-      // a void's would seal its atrium (the NIBS Clinic's smoke stopped there).
-      floors: [
-        ...clone(geometry.floors),
-        ...(geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis: graph.upAxis || "y" })
-          ? floorsFromSpaces(geometry.spaces.filter((m) => !isVoid(m)), { upAxis: graph.upAxis || "y" })
+  const combustionInputs = useCallback(
+    ({ preview = false, graphOverride = null, firePointOverride = null } = {}) => {
+      const activeGraph = graphOverride || graph;
+      const firePoint = firePointOverride || points.fire;
+      const geometry = geometryRef.current;
+      if (!geometry || !activeGraph) throw new Error("Build the walkable graph first.");
+      const clone = (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice() }));
+      // Openings for the smoke: open windows leave the obstacles (their walls
+      // are cut round them), closed doors join the solids.
+      const ids = viewerRef.current?.categoryIds || {};
+      const windowIds = new Set(ids.windows || []);
+      const windowsOpen = settings.flamescapesWindows === "open";
+      // The doors this run closes (core/doorStates.js); a rooms model's
+      // openings (doorways with no leaf) stay open.
+      const leaves = (geometry.doors || []).filter((m) => m.kind !== "opening");
+      const shut = closedDoorIds(
+        leaves.map((m) => m.itemId),
+        settings.flamescapesDoors,
+        {
+          selfClosing: new Set((studio.semantics?.doors || []).filter((d) => d.selfClosing).map((d) => d.id)),
+          seed: settings.flamescapesDoorSeed,
+          share: settings.flamescapesDoorShare,
+        },
+      );
+      const closedLeaves = leaves.filter((m) => shut.has(m.itemId));
+      const doorCount = new Set((geometry.doors || []).map((m) => m.itemId)).size;
+      const doorWords =
+        settings.flamescapesDoors === "asbuilt"
+          ? `as built (${shut.size} closed)`
+          : settings.flamescapesDoors === "random"
+            ? `random (${shut.size} closed, seed ${settings.flamescapesDoorSeed})`
+            : settings.flamescapesDoors;
+      // Spaces named as voids ("open to below"): no floor, and an atrium over a
+      // fire under one, which the grid then reaches the top of (flamescapesRun.js).
+      const spaceNames = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
+      const isVoid = (m) => VOID_NAME.test(spaceNames.get(m.itemId) || "");
+      const geo = {
+        walls: clone(geometry.walls),
+        // A model whose floors are its spaces' bottoms (no slabs) gets them as
+        // floor slabs, or the fire would have no floor to stand its contents on;
+        // a void's would seal its atrium (the NIBS Clinic's smoke stopped there).
+        floors: [
+          ...clone(geometry.floors),
+          ...(geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis: activeGraph.upAxis || "y" })
+            ? floorsFromSpaces(geometry.spaces.filter((m) => !isVoid(m)), { upAxis: activeGraph.upAxis || "y" })
+            : []),
+        ],
+        voids: clone((geometry.spaces || []).filter(isVoid)),
+        roofs: clone(geometry.roofMeshes),
+        ceilings: clone(geometry.ceilings),
+        stairs: clone(geometry.stairs),
+        obstacles: [
+          ...clone(windowsOpen ? (geometry.obstacles || []).filter((m) => !windowIds.has(m.itemId)) : geometry.obstacles),
+          // Beams, ducts and cable trays under the ceilings, when asked.
+          ...(settings.flamescapesOverhead && overheadMeshes?.length ? clone(overheadMeshes) : []),
+        ],
+        ...(closedLeaves.length ? { doors: clone(closedLeaves) } : {}),
+        // Open doors at their width as FDS gives it (voxelize.js snapHoles), on in validated baseline.
+        ...(settings.flamescapesSnapDoors ? { openings: (geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId)).map((m) => ({ ...clone([m])[0], itemId: m.itemId })) } : {}),
+      };
+      const transfers = Object.values(geo).flatMap((list) => list.flatMap((m) => [m.positions.buffer, m.indices.buffer]));
+      const { contentsFuel, ignitionFuel, item } = fuelsFor(settings.flamescapesClass);
+      // Preview uses the fast 60 s coarse grid budget; normal runs use runHorizon.
+      const horizon = preview ? PREVIEW_PRESET.horizon : runHorizon(settings);
+      const stepCap = preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps;
+      const frames = Math.max(1, Math.min(120, stepCap, Math.floor(horizon)));
+      const systemRooms = settings.suppressionSystems && systemsPlan?.special?.length ? systemsPlan.special : null;
+      const noHeads = new Set((systemRooms || []).filter((r) => r.system === "foam" || settings.systemsAgentOnly).map((r) => r.id));
+      const heads = settings.sprinklers && sprinklerPlan?.heads?.length ? sprinklerPlan.heads.filter((h) => h.room === null || !noHeads.has(h.room)) : null;
+      const solverOptions = solverOptionsWithRun(settings);
+      const gridPolicy = preview ? PREVIEW_PRESET.grid : settings.flamescapesCalibratedGrid ? "calibrated" : settings.flamescapesGridPolicy;
+      const payload = {
+        geometry: geo,
+        upAxis: activeGraph.upAxis,
+        fire: firePoint,
+        nodes: activeGraph.nodes.slice(),
+        agentHeight: activeGraph.agentHeight,
+        headHeight: 1.8,
+        horizon,
+        frameSeconds: horizon / frames,
+        embers: fireModel === "flamescapes-embers",
+        extras: settings.flamescapesMeasures && ((activeGraph.nodes.length / 3) * frames * 12) <= 64 * 2 ** 20,
+        extrasWanted: settings.flamescapesMeasures,
+        openings: {
+          doors: doorWords,
+          doorCount,
+          windows: windowsOpen ? "open" : "closed",
+          windowCount: windowIds.size,
+          terminals: (geometry.terminals || []).length,
+          ventilation: settings.flamescapesVentilation,
+        },
+        ventilation:
+          settings.flamescapesVentilation === "running" && geometry.terminals?.length
+            ? { terminals: geometry.terminals, flow: settings.flamescapesTerminalFlow / 1000 }
+            : null,
+        contentsFuel,
+        ignitionFuel,
+        item,
+        designFire: designFireFor(settings.flamescapesClass, settings.flamescapesGrowth),
+        sprinklers: heads?.length ? { heads, mode: settings.sprinklerMode, openOn: settings.sprinklerOpenOn, source: sprinklerPlan.source } : null,
+        systems: systemRooms ? { rooms: systemRooms } : null,
+        detectorEntryLag: Boolean(settings.detectorEntryLag),
+        fireLoad: settings.flamescapesFireLoad * 1e6,
+        backend: settings.flamescapesBackend,
+        grid: gridPolicy,
+        ...(preview ? { maxCells: PREVIEW_PRESET.maxCells } : {}),
+        snapDoors: Boolean(settings.flamescapesSnapDoors),
+        solver: settings.flamescapesSolver,
+        solverOptions,
+        gpuRate: gpuRateRef.current?.rate ?? null,
+        gpuName: gpuRateRef.current?.name ?? null,
+      };
+      transfers.push(payload.nodes.buffer);
+      const key = JSON.stringify([
+        firePoint,
+        fireModel,
+        settings.flamescapesClass,
+        settings.flamescapesGrowth,
+        horizon,
+        stepCap,
+        settings.flamescapesFireLoad,
+        settings.flamescapesBackend,
+        gridPolicy,
+        ...(preview ? [["preview", PREVIEW_PRESET.maxCells]] : []),
+        ...(settings.flamescapesCalibratedGrid && !preview ? [["grid", "calibrated"]] : []),
+        ...(settings.flamescapesSolver && settings.flamescapesSolver !== "validated" ? [["solver", settings.flamescapesSolver]] : []),
+        ...switchesKey(payload.solverOptions),
+        settings.flamescapesDoors,
+        [...shut].sort((a, b) => a - b).join(","),
+        settings.flamescapesWindows,
+        settings.flamescapesVentilation,
+        settings.flamescapesTerminalFlow,
+        settings.flamescapesMeasures,
+        ...(settings.flamescapesSnapDoors ? [["snapDoors"]] : []),
+        ...(settings.flamescapesOverhead && overheadMeshes?.length ? [["overhead", overheadMeshes.length, overheadMeshes.reduce((n, m) => n + m.indices.length, 0)]] : []),
+        ...(payload.sprinklers
+          ? [["sprinklers", settings.sprinklerMode, settings.sprinklerOpenOn, payload.sprinklers.heads.map((h) => [h.id, ...h.position.map((x) => Math.round(x * 100)), h.rti, h.c, h.activationC, h.flowLpm]).join(";")]]
           : []),
-      ],
-      voids: clone((geometry.spaces || []).filter(isVoid)),
-      roofs: clone(geometry.roofMeshes),
-      ceilings: clone(geometry.ceilings),
-      stairs: clone(geometry.stairs),
-      obstacles: [
-        ...clone(windowsOpen ? (geometry.obstacles || []).filter((m) => !windowIds.has(m.itemId)) : geometry.obstacles),
-        // Beams, ducts and cable trays under the ceilings, when asked.
-        ...(settings.flamescapesOverhead && overheadMeshes?.length ? clone(overheadMeshes) : []),
-      ],
-      ...(closedLeaves.length ? { doors: clone(closedLeaves) } : {}),
-      // Open doors at their width as FDS gives it (voxelize.js snapHoles), when asked.
-      ...(settings.flamescapesSnapDoors ? { openings: (geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId)).map((m) => ({ ...clone([m])[0], itemId: m.itemId })) } : {}),
-    };
-    const transfers = Object.values(geo).flatMap((list) => list.flatMap((m) => [m.positions.buffer, m.indices.buffer]));
-    const { contentsFuel, ignitionFuel, item } = fuelsFor(settings.flamescapesClass);
-    // The time set, or until the fire service arrives (core/fireService.js).
-    const horizon = runHorizon(settings);
-    // At most 120 frames of at least 1 s: memory is frames x nodes x 12 bytes
-    // (review 6), and a frame shorter than the solver's step means nothing.
-    const frames = Math.max(1, Math.min(120, settings.fireMaxSteps, Math.floor(horizon)));
-    // Suppression systems by room use: the rooms the run floods or foams, and
-    // the heads it leaves out there (a foam room's ordinary heads; an agent
-    // room's too when agent only).
-    const systemRooms = settings.suppressionSystems && systemsPlan?.special?.length ? systemsPlan.special : null;
-    const noHeads = new Set((systemRooms || []).filter((r) => r.system === "foam" || settings.systemsAgentOnly).map((r) => r.id));
-    const heads = settings.sprinklers && sprinklerPlan?.heads?.length ? sprinklerPlan.heads.filter((h) => h.room === null || !noHeads.has(h.room)) : null;
-    const payload = {
-      geometry: geo,
-      upAxis: graph.upAxis,
-      fire: points.fire,
-      nodes: graph.nodes.slice(),
-      agentHeight: graph.agentHeight,
-      headHeight: 1.8,
-      horizon,
-      frameSeconds: horizon / frames,
-      embers: fireModel === "flamescapes-embers",
-      // Soot, CO2 and O2 too, unless switched off or past 64 MB of stored frames
-      // (12 bytes a node a frame): the run then keeps the basic three.
-      extras: settings.flamescapesMeasures && ((graph.nodes.length / 3) * frames * 12) <= 64 * 2 ** 20,
-      extrasWanted: settings.flamescapesMeasures,
-      openings: {
-        doors: doorWords,
-        doorCount,
-        windows: windowsOpen ? "open" : "closed",
-        windowCount: windowIds.size,
-        terminals: (geometry.terminals || []).length,
-        ventilation: settings.flamescapesVentilation,
-      },
-      // The model's air terminals, when the ventilation runs (flamescapesRun.js ductsFor).
-      ventilation:
-        settings.flamescapesVentilation === "running" && geometry.terminals?.length
-          ? { terminals: geometry.terminals, flow: settings.flamescapesTerminalFlow / 1000 }
-          : null,
-      contentsFuel,
-      ignitionFuel,
-      item,
-      // The first item as a t-squared design fire (fireClasses.js designFireFor), or null for the solver's own burning.
-      designFire: designFireFor(settings.flamescapesClass, settings.flamescapesGrowth),
-      // The heads, when the sprinklers are on (core/suppression.js).
-      sprinklers: heads?.length ? { heads, mode: settings.sprinklerMode, openOn: settings.sprinklerOpenOn, source: sprinklerPlan.source } : null,
-      // The clean-agent and foam rooms (core/suppressionSystems.js systemsSetup).
-      systems: systemRooms ? { rooms: systemRooms } : null,
-      // Smoke detectors read their chamber's smoke (core/tenability.js chamberStep); off by default.
-      detectorEntryLag: Boolean(settings.detectorEntryLag),
-      fireLoad: settings.flamescapesFireLoad * 1e6,
-      backend: settings.flamescapesBackend,
-      // The grid: "standard" (the same on every device), "speed" (sized to this GPU's measured speed, cells a ms),
-      // "finest", or "calibrated" (0.27 m cells, kept under its own setting so a version without it reads "standard").
-      grid: settings.flamescapesCalibratedGrid ? "calibrated" : settings.flamescapesGridPolicy,
-      // The solver (core/solverVersions.js): the validated one, or the previous one for comparison.
-      solver: settings.flamescapesSolver,
-      solverOptions: solverOptionsFor(settings.flamescapesSolver),
-      gpuRate: gpuRateRef.current?.rate ?? null,
-      gpuName: gpuRateRef.current?.name ?? null,
-    };
-    transfers.push(payload.nodes.buffer);
-    const key = JSON.stringify([
-      points.fire,
-      fireModel,
-      settings.flamescapesClass,
-      settings.flamescapesGrowth,
-      // The length it comes out at: the time set, so kept runs keep their
-      // keys, or detection plus the response; a kept run of the same length
-      // plays again whichever way the length was set.
-      horizon,
-      settings.fireMaxSteps,
-      settings.flamescapesFireLoad,
-      settings.flamescapesBackend,
-      settings.flamescapesGridPolicy,
-      // Only when not the defaults, so a run with them keeps its kept-run key.
-      ...(settings.flamescapesCalibratedGrid ? [["grid", "calibrated"]] : []),
-      ...(settings.flamescapesSolver && settings.flamescapesSolver !== "validated" ? [["solver", settings.flamescapesSolver]] : []),
-      // The solver's switches set off their defaults (core/runCache.js switchesKey).
-      ...switchesKey(payload.solverOptions),
-      settings.flamescapesDoors,
-      // The doors closed, so a random or as-built set is part of the run.
-      [...shut].sort((a, b) => a - b).join(","),
-      settings.flamescapesWindows,
-      settings.flamescapesVentilation,
-      settings.flamescapesTerminalFlow,
-      settings.flamescapesMeasures,
-      // Only a run with them adds the beams and ducts, and the sprinklers, so
-      // a run without keeps its kept-run key.
-      ...(settings.flamescapesSnapDoors ? [["snapDoors"]] : []),
-      ...(settings.flamescapesOverhead && overheadMeshes?.length ? [["overhead", overheadMeshes.length, overheadMeshes.reduce((n, m) => n + m.indices.length, 0)]] : []),
-      ...(payload.sprinklers
-        ? [["sprinklers", settings.sprinklerMode, settings.sprinklerOpenOn, payload.sprinklers.heads.map((h) => [h.id, ...h.position.map((x) => Math.round(x * 100)), h.rti, h.c, h.activationC, h.flowLpm]).join(";")]]
-        : []),
-      ...(payload.systems ? [["systems", payload.systems.rooms.map((r) => [r.id, r.system, Math.round(r.floor * 100), Math.round(r.ceiling * 100)].join(":")).join(";")]] : []),
-      // Only when on, so a run without it keeps its kept-run key.
-      ...(payload.detectorEntryLag ? [["detectorEntryLag"]] : []),
-    ]);
-    return { payload, transfers, key };
-  }, [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes]);
+        ...(payload.systems ? [["systems", payload.systems.rooms.map((r) => [r.id, r.system, Math.round(r.floor * 100), Math.round(r.ceiling * 100)].join(":")).join(";")]] : []),
+        ...(payload.detectorEntryLag ? [["detectorEntryLag"]] : []),
+      ]);
+      return { payload, transfers, key };
+    },
+    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes],
+  );
 
   // Start the Flamescapes solver, or return the run already made for the
   // same graph and inputs. Its frames collect in run.frames as they arrive;
   // run.promise settles with the stacked frames.
-  const runCombustion = useCallback(() => {
-    const { payload, transfers, key: inputsKey } = combustionInputs();
-    // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
-    const fdsName = settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
-    const key = fdsName ? `${inputsKey}|fds:${fdsName}` : inputsKey;
-    const current = combustionRef.current;
-    if (current && current.key === key && current.graph === graph && !current.failed) return current;
-    flamescapesRef.current?.cancel();
-    // The model this run is built from: its repeat runs start only on it.
-    const geometryAtStart = geometryRef.current;
-    const sprinklerPoints = payload.sprinklers?.heads.map((h) => h.position) ?? null;
-    // How far each head's spray falls: to the highest floor at least 1 m below it.
-    const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"] ?? 1;
-    const sprinklerDrops = sprinklerPoints?.map((p) => {
-      const below = levels.filter((l) => l <= p[up] - 1);
-      return below.length ? Math.min(12, p[up] - Math.max(...below)) : 2.4;
-    }) ?? null;
-    const run = {
-      key, graph, frames: [], done: false, failed: false, result: null, info: null, sprinklerPoints, sprinklerDrops,
-      systemRooms: payload.systems?.rooms ?? null,
-      systemUnits: payload.systems ? (systemsPlan?.units ?? null) : null,
-    };
-    // The last run's open heads, spray and flooded rooms go now, not when
-    // this run's first frame arrives (building its grid takes seconds).
-    if (sprinklerPoints) viewerRef.current?.setSprinklers?.(sprinklerPoints, new Set(), sprinklerDrops);
-    if (run.systemRooms) viewerRef.current?.setSystemRooms?.(run.systemRooms, null, run.systemUnits);
-    // Where this run is kept in the browser (core/runCache.js): the graph,
-    // the scene's geometry (every 16th word) and the run's inputs.
-    const storeKey = settings.flamescapesKeepRuns
-      ? [
-          RUN_CACHE_VERSION,
-          CONVERTER,
-          fingerprint([graph.nodes, graph.edges, graph.blocked]),
-          fingerprint(Object.values(payload.geometry).flatMap((list) => list.map((m) => m.positions)), 16),
-          key,
-        ].join("|")
-      : null;
+  const runCombustion = useCallback(
+    ({ preview = false, graphOverride = null, firePointOverride = null } = {}) => {
+      const activeGraph = graphOverride || graph;
+      const { payload, transfers, key: inputsKey } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride });
+      // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
+      const fdsName = !preview && settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
+      const key = fdsName ? `${inputsKey}|fds:${fdsName}` : inputsKey;
+      const current = combustionRef.current;
+      if (current && current.key === key && current.graph === activeGraph && !current.failed) return current;
+      flamescapesRef.current?.cancel();
+      const geometryAtStart = geometryRef.current;
+      const sprinklerPoints = payload.sprinklers?.heads.map((h) => h.position) ?? null;
+      const up = { x: 0, y: 1, z: 2 }[activeGraph.upAxis || "y"] ?? 1;
+      const sprinklerDrops = sprinklerPoints?.map((p) => {
+        const below = levels.filter((l) => l <= p[up] - 1);
+        return below.length ? Math.min(12, p[up] - Math.max(...below)) : 2.4;
+      }) ?? null;
+      const run = {
+        key, graph: activeGraph, frames: [], done: false, failed: false, result: null, info: null, sprinklerPoints, sprinklerDrops,
+        systemRooms: payload.systems?.rooms ?? null,
+        systemUnits: payload.systems ? (systemsPlan?.units ?? null) : null,
+      };
+      if (sprinklerPoints) viewerRef.current?.setSprinklers?.(sprinklerPoints, new Set(), sprinklerDrops);
+      if (run.systemRooms) viewerRef.current?.setSystemRooms?.(run.systemRooms, null, run.systemUnits);
+      const storeKey = settings.flamescapesKeepRuns
+        ? [
+            RUN_CACHE_VERSION,
+            CONVERTER,
+            fingerprint([activeGraph.nodes, activeGraph.edges, activeGraph.blocked]),
+            fingerprint(Object.values(payload.geometry).flatMap((list) => list.map((m) => m.positions)), 16),
+            key,
+          ].join("|")
+        : null;
     // A kept run: its frames at once, and its card as it ended.
     const replay = (stored) => {
       run.info = stored.info;
@@ -2053,7 +2090,7 @@ export default function App() {
       if (!(count > 0) || run.info?.backend?.kind !== "gpu" || !run.info.budget || !result?.hrr) return;
       if (combustionRef.current !== run || geometryRef.current !== geometryAtStart) return;
       const tenability = { threshold: settings.flamescapesUntenableC, smoke: settings.flamescapesSmoke, visibilityLimit: settings.flamescapesVisibility, fedCrit: settings.doseLimit, doseForm: settings.doseForm };
-      const frames = { ...stackFrames(run.frames, graph.nodes.length / 3), frameSeconds: result.frameSeconds, hrr: result.hrr, stats: result.stats };
+      const frames = { ...stackFrames(run.frames, activeGraph.nodes.length / 3), frameSeconds: result.frameSeconds, hrr: result.hrr, stats: result.stats };
       const members = [{ k: 0, ...runSummary(frames, tenability) }];
       let stopped = 0;
       const show = (status) => {
@@ -2063,7 +2100,7 @@ export default function App() {
       };
       show("running");
       // This run's own inputs again (the callback of its start), on its grid.
-      const again = combustionInputs();
+      const again = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride });
       // While they run the worker is busy though the run is done: Stop and a
       // new graph end them too (SM-1).
       run.repeating = true;
@@ -2093,7 +2130,7 @@ export default function App() {
         })
         .then((json) => {
           // Carried to this graph's nodes by position; most must find one (core/fdsReplay.js matchNodes).
-          const stored = storedRunFromReplay(json, graph.nodes);
+          const stored = storedRunFromReplay(json, activeGraph.nodes);
           if (stored.matched < 0.9) throw new Error(`Only ${Math.round(stored.matched * 100)} % of this graph's nodes lie where the FDS results were read. Use the default graph settings.`);
           return stored;
         });
@@ -2386,11 +2423,13 @@ export default function App() {
     viewerRef.current?.setExitDoors(shown?.map((v) => [graph.nodes[v * 3], graph.nodes[v * 3 + 1], graph.nodes[v * 3 + 2]]) ?? null);
   }, [graph, exits]);
 
-  const startFire = useCallback(async () => {
-    if (!graph || !points.fire) return;
+  const startFire = useCallback(async (opts = {}) => {
+    const preview = Boolean(opts?.preview);
+    const activeGraph = opts?.graphOverride || graph;
+    const activePoints = opts?.pointsOverride || points;
+    const activeExits = opts?.exitsOverride || exits;
+    if (!activeGraph || !activePoints?.fire) return;
     markUsed("fire");
-    // A plan still running would land mid-fire and clear its route. Its
-    // Flamescapes run is the one this fire plays, if the inputs match.
     if (planRunningRef.current) dropPlan({ keepRun: isFlamescapes(fireModel) });
     studio.stopFire();
     studio.setDynamicPath(null);
@@ -2398,9 +2437,6 @@ export default function App() {
     const start = ++fireStartRef.current;
     fireStoppedRef.current = false;
 
-    // The two-zone model is run first, in the forecast worker; the simulation
-    // then plays its node temperatures, one frame per step over its horizon.
-    // Until they come the fire is starting: Start and Plan wait, Stop ends it.
     let zoneFrames = null;
     if (fireModel === "zone") {
       studio.setFire((current) => ({ ...current, starting: true }));
@@ -2410,8 +2446,8 @@ export default function App() {
         const table = await forecastJob(
           {
             kind: "zoneFrames",
-            graph: { nodes: graph.nodes, edges: graph.edges, blocked: graph.blocked },
-            seed: snap(graph, points.fire),
+            graph: { nodes: activeGraph.nodes, edges: activeGraph.edges, blocked: activeGraph.blocked },
+            seed: snap(activeGraph, activePoints.fire),
             zone,
             frames,
             frameSeconds: settings.zoneHorizon / frames,
@@ -2421,7 +2457,6 @@ export default function App() {
         );
         zoneFrames = zoneNodeFrames(table.nodeRoom, table.table, table.rooms, table.frames);
       } catch (error) {
-        // Cancelled: Stop, or the page closing.
         if (start === fireStartRef.current) studio.setFire((current) => ({ ...current, starting: false }));
         if (!isCancelled(error)) reportError(error, "The two-zone fire model");
         return;
@@ -2429,15 +2464,12 @@ export default function App() {
       if (start !== fireStartRef.current) return;
     }
 
-    // Flames, embers and smoke of an earlier run go (review 7).
     viewerRef.current?.setParticles(null);
     viewerRef.current?.setSmokeCloud(null);
-    // The Flamescapes solver streams its frames from its worker; the
-    // simulation plays each as it arrives, waiting while the next is computed.
     let combustion = null;
     if (isFlamescapes(fireModel)) {
       try {
-        combustion = runCombustion();
+        combustion = runCombustion({ preview, graphOverride: activeGraph, firePointOverride: activePoints.fire });
       } catch (error) {
         reportError(error, "The Flamescapes fire model");
         return;
@@ -2466,38 +2498,29 @@ export default function App() {
       running: true,
       step: 0,
       model: fireModel,
+      preview,
       combustion: combustion ? current.combustion : null,
-      // The doors this Flamescapes run was started with: the switch may change
-      // while it plays, for the next run (SimulatePanel offers a restart).
       doors: combustion ? doorsLabel(settings.flamescapesDoors, { seed: settings.flamescapesDoorSeed, share: settings.flamescapesDoorShare }) : null,
-      // What it was started with, so Run again in the view can say when the next run differs.
-      started: combustion ? { settings, fire: points.fire } : null,
+      started: combustion ? { settings, fire: activePoints.fire } : null,
     }));
 
-    // Every model reroutes now: temperature by hazard cost, flood and radial by
-    // treating burning nodes as impassable.
-    const wantsReroute = settings.reroute && Boolean(points.start && points.exit);
-    // The route the fire first gives; a later one that differs is the fire's doing.
+    const wantsReroute = settings.reroute && Boolean(activePoints.start && activePoints.exit);
     let firstRoute = null;
-    // The step it first left that route, and the step it was back on it (the fire's heat gone from it).
     let firstChange = null;
     let backOnFirst = null;
-    // With "any exit", the route may leave by another exit out of the building.
-    const otherExits = settings.rerouteExits === "any" && exits?.final.length ? exits.final : null;
-    const pickedExit = points.exit ? snap(graph, points.exit) : -1;
+    const otherExits = settings.rerouteExits === "any" && activeExits?.final.length ? activeExits.final : null;
+    const pickedExit = activePoints.exit ? snap(activeGraph, activePoints.exit) : -1;
 
-    // Runs in the browser (src/core/fire.js), emitting the messages the
-    // server's stream did, so no round trip per step and no backend needed.
     const handle = runFire(
-      graph,
+      activeGraph,
       {
         model: fireModel,
         zoneFrames,
-        firePoint: points.fire,
-        startPoint: points.start,
-        exitPoint: points.exit,
+        firePoint: activePoints.fire,
+        startPoint: activePoints.start,
+        exitPoint: activePoints.exit,
         exits: otherExits,
-        maxSteps: settings.fireMaxSteps,
+        maxSteps: preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps,
         delayMs: settings.fireDelayMs,
         useWalls: settings.useWalls,
         reroute: wantsReroute,
@@ -2521,9 +2544,6 @@ export default function App() {
               temperatures.set(Number(key), value);
             }
             studio.setFire((current) => ({ ...current, step: message.step }));
-            // Gas temperatures run far past heat diffusion's 120-degree index.
-            // The Flamescapes frames can show the smoke instead, and their
-            // flames and embers.
             const frame = combustion?.frames[message.step];
             if (frame) paintCombustion(viewer, combustion, message.step);
             else viewer?.setTemperatures(temperatures, fireModel === "zone" || combustion ? { peak: ZONE_COLOUR_PEAK } : undefined);
@@ -2538,27 +2558,22 @@ export default function App() {
               if (firstChange === null) firstChange = message.step;
               backOnFirst = null;
             } else if (firstChange !== null && key === firstRoute && backOnFirst === null) backOnFirst = message.step;
-            // The first change is kept: the card read only the latest update,
-            // and said "still clear" after a route that changed and came back.
             studio.setDynamicPath({ ...message, otherExit, firstChange, clearBy: backOnFirst });
-            // Straight runs keep clear of burning or heated nodes.
             const shown =
               settings.straightenRoutes && message.node_ids?.length > 2
-                ? straightenRoute(graph, message.node_ids, { useWalls: settings.useWalls, avoid: message.avoid }).points
+                ? straightenRoute(activeGraph, message.node_ids, { useWalls: settings.useWalls, avoid: message.avoid }).points
                 : message.path;
             viewer?.setPath(shown, { color: 0x00d5ff, dynamic: true });
           }
         },
         onDone: () => {
           studio.setFire((current) => ({ ...current, running: false }));
-          // A Flamescapes run that failed has said so already (review 9).
           if (combustion?.failed) return;
           if (combustion) {
             if (settings.flamescapesDoors === "closed") markFound("closed-doors");
             const spots = combustion.frames[combustion.frames.length - 1]?.spots || 0;
             if (spots > 0) markFound("embers", { spots });
           }
-          // No toast: the playback bar goes and the cards say the run is complete.
         },
         onError: (error) => {
           studio.setFire((current) => ({ ...current, running: false }));
@@ -2813,6 +2828,100 @@ export default function App() {
     crowdGraphRef.current = graphNodes;
     if (settings.crowd) setSettings({ crowd: false });
   }, [graphNodes, settings.crowd, setSettings]);
+
+  // ------------------------------------------------------- one-click Run analysis
+
+  const runAnalysis = useCallback(
+    async ({ preview = false } = {}) => {
+      if (!modelInfo || runBusy || studio.graphBusy) return;
+      setRunBusy(true);
+      setRunPreview(Boolean(preview));
+      try {
+        let activeGraph = graph;
+        if (!activeGraph) {
+          activeGraph = await buildGraph({ stay: true });
+        }
+        if (!activeGraph?.stats?.nodes) return;
+
+        const activeExits = activeGraph.doors ? exitDoors(activeGraph.doors, studio.semantics, activeGraph) : null;
+        const activePoints = pickAutoPoints(activeGraph, activeExits, {
+          existing: points,
+          candidates: ignition.candidates || [],
+          useWalls: settings.useWalls,
+        });
+        studio.setPoints(activePoints);
+        for (const name of ["start", "exit", "fire"]) {
+          viewerRef.current?.setMarker(name, activePoints[name]);
+        }
+
+        // Route on activeGraph
+        if (activePoints.start && activePoints.exit) {
+          const rawRoute = findRoute(activeGraph, activePoints.start, activePoints.exit, { useWalls: settings.useWalls });
+          const shownRoute = settings.straightenRoutes ? withStraight(activeGraph, rawRoute, { useWalls: settings.useWalls }) : rawRoute;
+          studio.setPath(shownRoute);
+          viewerRef.current?.setPath(drawn(shownRoute));
+          if (rawRoute.found && shownRoute.length > 0) markFound("walk-out", { length: shownRoute.length });
+        }
+
+        // Automatic travel-distance code check with unified Sprinklers flag (Q1)
+        try {
+          const out = new Set(activeExits?.final || []);
+          const outItems = new Set((activeGraph.doors || []).filter((d) => out.has(d.node)).map((d) => d.itemId));
+          const activeLevels = levels.length ? levels : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis);
+          const codeResult = codeCheck(activeGraph, {
+            exits: activeExits?.final || [],
+            levels: activeLevels,
+            exitDoors: (studio.semantics?.doors || []).filter((d) => outItems.has(d.id)),
+            sprinklered: Boolean(settings.sprinklers),
+            useWalls: settings.useWalls,
+          });
+          setCodeState({ result: codeResult, graph: activeGraph, shown: false });
+          markUsed("codeCheck");
+        } catch (error) {
+          console.warn("Automatic code check skipped", error);
+        }
+
+        // Enable crowd automatically on this graph without the graph-change effect resetting it.
+        crowdGraphRef.current = activeGraph.nodes;
+        setSettings({ crowd: true, crowdWithFire: false });
+
+        // Switch immediately to Step 3: Results and start the fire simulation.
+        setTab("results");
+        if (activePoints.fire) {
+          await startFire({
+            preview,
+            graphOverride: activeGraph,
+            pointsOverride: activePoints,
+            exitsOverride: activeExits,
+          });
+        }
+      } catch (error) {
+        reportError(error, preview ? "Quick preview failed" : "Run analysis failed");
+      } finally {
+        setRunBusy(false);
+      }
+    },
+    [
+      modelInfo,
+      runBusy,
+      studio,
+      graph,
+      buildGraph,
+      points,
+      ignition.candidates,
+      settings.useWalls,
+      settings.straightenRoutes,
+      settings.sprinklers,
+      settings.upAxis,
+      levels,
+      markFound,
+      markUsed,
+      setSettings,
+      setTab,
+      startFire,
+      reportError,
+    ],
+  );
   const crowdShelter = settings.crowdShelterOn ? settings.crowdShelterArea : 0;
   // Egress with the fire: where and when it makes each place untenable, by
   // the planners' rule (core/forecast.js): a finished Flamescapes run's
@@ -3303,11 +3412,9 @@ export default function App() {
     };
   }, [egress.fine, settings.egressFine, settings.accessOverlay]);
 
-  // ------------------------------------------------------- heat map figure
+  // ------------------------------------------------------- heat map figure (split SVG / PNG)
 
-  // The heat map on screen saved alone, as SVG and as a 300 dpi PNG
-  // (viewer/heatFigure.js; Dr Jabi, 2026-11-25).
-  const exportHeatFigure = useCallback(() => {
+  const buildHeatFigure = useCallback(() => {
     const caption = [
       "Topologic Studio",
       file?.name,
@@ -3324,17 +3431,28 @@ export default function App() {
     const figure = viewerRef.current?.heatFigure(caption, { measureLabel });
     if (!figure) {
       toast("Run a fire first: the figure is the heat map on screen.", { variant: "warning" });
-      return;
+      return null;
     }
-    const save = (blob, name) => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    };
+    return figure;
+  }, [file?.name, fire.model, fire.step, toast]);
+
+  const exportHeatSvg = useCallback(() => {
+    const figure = buildHeatFigure();
+    if (!figure) return;
     const svg = new Blob([figure.svg], { type: "image/svg+xml" });
-    save(svg, "heat-map.svg");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(svg);
+    a.download = "heat-map.svg";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, [buildHeatFigure]);
+
+  const exportHeatPng = useCallback(() => {
+    const figure = buildHeatFigure();
+    if (!figure) return;
+    const svg = new Blob([figure.svg], { type: "image/svg+xml" });
     const img = new Image();
     const imgUrl = URL.createObjectURL(svg);
     img.onload = () => {
@@ -3346,14 +3464,23 @@ export default function App() {
       const ctx = canvas.getContext("2d");
       ctx.scale(scale, scale);
       ctx.drawImage(img, 0, 0);
-      canvas.toBlob((png) => png && save(png, "heat-map.png"), "image/png");
+      canvas.toBlob((png) => {
+        if (!png) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(png);
+        a.download = "heat-map.png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }, "image/png");
     };
     img.onerror = () => {
       URL.revokeObjectURL(imgUrl);
-      toast("Saved SVG; PNG rendering failed in this browser.", { variant: "warning" });
+      toast("PNG rendering failed in this browser. Try exporting SVG instead.", { variant: "warning" });
     };
     img.src = imgUrl;
-  }, [file?.name, fire.model, fire.step, toast]);
+  }, [buildHeatFigure, toast]);
 
   // ------------------------------------------------------- recording
 
@@ -4171,7 +4298,7 @@ export default function App() {
       clearTimeout(timer);
       revealSections(null);
     };
-  }, [guidedDone]);
+  }, [guidedDone, setTab]);
   // And the card leads with its one or two numbers (core/guided.js).
   const guidedResult = useMemo(() => {
     if (!guidedDone) return null;
@@ -4250,7 +4377,7 @@ export default function App() {
     viewerRef.current?.unloadModel?.();
     colours.set(null);
     setTab("model");
-  }, [endGuided, fire.running, fire.starting, stopFire, toggleRecording, endFireStart, dropPlan, stopPerfFires, studio, colours]);
+  }, [endGuided, fire.running, fire.starting, stopFire, toggleRecording, endFireStart, dropPlan, stopPerfFires, studio, colours, setTab]);
 
   // ------------------------------------------------- run again, in the view
 
@@ -4313,7 +4440,7 @@ export default function App() {
       if (h.action?.settings) setSettings(h.action.settings);
       notes.dismiss(h.id);
     },
-    [notes, setSettings],
+    [notes, setSettings, setTab],
   );
   const closeNotes = useCallback(() => setNotesOpen(false), []);
 
@@ -4757,12 +4884,11 @@ export default function App() {
 
   const stepStatus = useMemo(
     () => ({
-      model: modelInfo ? "done" : "todo",
-      graph: graph ? (!graph.stats.nodes || graphIsSplit(graph.stats) ? "warning" : "done") : "todo",
-      route: path?.found ? "done" : "todo",
-      simulate: fire.step > 0 || rl.result ? "done" : "todo",
+      load: modelInfo ? "done" : "todo",
+      run: graph ? (!graph.stats.nodes || graphIsSplit(graph.stats) ? "warning" : "done") : "todo",
+      results: fire.step > 0 || path?.found || code.result ? "done" : "todo",
     }),
-    [modelInfo, graph, path, fire.step, rl.result],
+    [modelInfo, graph, fire.step, path, code.result],
   );
 
   // ----------------------------------------------------------------- legend
@@ -4855,17 +4981,6 @@ export default function App() {
 
         <div className="header__divider" />
 
-        <div className="header__mode">
-          <Segmented
-            value={mode}
-            onChange={switchMode}
-            options={MODES}
-            label="Viewer mode"
-          />
-        </div>
-
-        <div className="header__divider" />
-
         <div className="header__group">
           {mode === "ifc" ? (
             <>
@@ -4911,17 +5026,14 @@ export default function App() {
         <div className="header__group header__group--wide">
           {studio.serverStatus === "waking" && (
             <Badge variant="warning" pulse>
-              Waking backend…
+              Waking backend...
             </Badge>
           )}
-          {studio.serverStatus === "offline" && (
-            <Badge variant="danger">Backend offline</Badge>
-          )}
+          {research && <Badge variant="accent">Research</Badge>}
           {modelInfo?.cached && <Badge variant="success">cached</Badge>}
         </div>
 
         <div className="header__group">
-          <FieldNotesButton found={notes.found} onOpen={() => setNotesOpen(true)} />
           <Button variant="ghost" onClick={toggleExplain} aria-label="Explain" aria-pressed={explain} title={explain ? "Hide the explanations" : "Show the explanations beside each setting"}>
             <Icon name="info" size={18} />
             <span className="header__label">Explain</span>
@@ -4930,18 +5042,66 @@ export default function App() {
             <Icon name="book" size={18} />
             <span className="header__label">Methods</span>
           </Button>
-          {/* The guide (public/docs/), named in full: Vite's dev server answers docs/ with the app.
-              header__group--wide hides it at 900 px and below, where the header has no room. */}
-          <a
-            className="btn btn--ghost header__group--wide"
-            href={`${import.meta.env.BASE_URL}docs/index.html`}
-            target="_blank"
-            rel="noopener"
-            title="The guide to Studio, in a new tab"
-            style={{ textDecoration: "none" }}
-          >
-            Docs
-          </a>
+          <div className="settings-anchor" ref={settingsRef}>
+            <Button
+              variant="ghost"
+              onClick={() => setSettingsOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={settingsOpen}
+              aria-label="Settings"
+              title="Research mode, viewer mode, field notes, and docs"
+            >
+              <Icon name="sliders" size={18} />
+              <span className="header__label">Settings</span>
+            </Button>
+            {settingsOpen && (
+              <div className="card settings-menu" role="menu" aria-label="Settings">
+                <Toggle
+                  label="Research mode"
+                  checked={research}
+                  onChange={setResearchMode}
+                  hint="Reveals research fire models, solver switches, TopologicPy tools, slime mould, and RL agent. Tagged with research."
+                  hintAbout={false}
+                />
+                <div className="settings-menu__divider" />
+                <div className="field">
+                  <div className="field__label">
+                    <span>Viewer mode</span>
+                  </div>
+                  <Segmented
+                    value={mode}
+                    onChange={(next) => {
+                      switchMode(next);
+                      setSettingsOpen(false);
+                    }}
+                    options={MODES}
+                    label="Viewer mode"
+                  />
+                </div>
+                <div className="settings-menu__divider" />
+                <div className="settings-menu__links">
+                  <FieldNotesButton
+                    found={notes.found}
+                    onOpen={() => {
+                      setSettingsOpen(false);
+                      setNotesOpen(true);
+                    }}
+                  />
+                  <a
+                    className="btn btn--ghost"
+                    href={`${import.meta.env.BASE_URL}docs/index.html`}
+                    target="_blank"
+                    rel="noopener"
+                    title="The guide to Studio, in a new tab"
+                    style={{ textDecoration: "none", justifyContent: "flex-start" }}
+                    onClick={() => setSettingsOpen(false)}
+                  >
+                    Docs
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
           <Button
             icon
             variant="ghost"
@@ -4985,7 +5145,7 @@ export default function App() {
               // A cut is read in solid: ghosted, the cut walls show no section.
               if (index !== null && settings.modelAppearance !== "solid") setSettings({ modelAppearance: "solid" });
             }}
-            fireSteps={settings.fireMaxSteps}
+            fireSteps={fire.preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps}
             // The legends follow the layer colouring the graph, which a fire
             // keeps after it ends (review M6).
             heatLegend={
@@ -5053,10 +5213,7 @@ export default function App() {
             onStopGuided={stopGuided}
             onHome={backToWelcome}
             replay={replay}
-            onReplay={startFire}
-            recording={recording}
-            onRecord={toggleRecording}
-            onHeatFigure={exportHeatFigure}
+            onReplay={() => void startFire({ preview: Boolean(fire.preview) })}
           />
         ) : (
           <div className="viewport">
@@ -5163,11 +5320,14 @@ export default function App() {
                   onFit={() => setFitRequest((v) => v + 1)}
                 />
               )}
-              {activeTab === "model" && (
-                <ModelPanel
+              {activeTab === "load" && (
+                <LoadPanel
                   studio={studio}
                   examples={examples}
+                  onFile={handleFile}
+                  onIntent={warmImport}
                   onExample={openExample}
+                  onContinue={() => setTab("run")}
                   onClearCache={studio.purgeCache}
                   identification={identification}
                   onIdentify={identifyElements}
@@ -5183,25 +5343,73 @@ export default function App() {
                   onAddLinked={addLinkedModel}
                   onAlignLinked={alignLinkedModel}
                   onRemoveLinked={removeLinkedModel}
+                  advanced={advanced.load}
+                  onAdvanced={(on) => setStepAdvanced("load", on)}
+                  research={research}
                 />
               )}
-              {activeTab === "graph" && (
-                <GraphPanel studio={studio} onBuildGraph={buildGraph} onNavigationCheck={runNavigationCheck} onExportTopologic={exportTopologic} />
-              )}
-              {activeTab === "route" && (
-                <RoutePanel
+              {activeTab === "run" && (
+                <RunPanel
                   studio={studio}
+                  exits={exits}
+                  doors={doorList}
+                  onGoTo={setTab}
+                  onRunAnalysis={() => void runAnalysis({ preview: false })}
+                  onQuickPreview={() => void runAnalysis({ preview: true })}
+                  onStopFire={stopFire}
+                  onBuildGraph={() => void buildGraph({ stay: true })}
                   onPick={requestPick}
+                  onPlace={handlePick}
+                  onNearestExit={nearestExit}
                   onClearPoints={clearPoints}
                   onFindPath={findPath}
                   onCompare={comparePath}
-                  onAlternatives={findAlternatives}
-                  onPlace={handlePick}
-                  doors={doorList}
+                  onNavigationCheck={runNavigationCheck}
+                  onExportTopologic={exportTopologic}
+                  onTrainRl={trainRl}
+                  ignition={ignition}
+                  onFindIgnition={findIgnition}
+                  onUseIgnition={useIgnition}
+                  sprinklerPlan={settings.sprinklers ? sprinklerPlan : null}
+                  sprinklerBusy={sprinklerState.busy}
+                  onLayOutSprinklers={layOutSprinklers}
+                  overheadCount={overheadMeshes ? new Set(overheadMeshes.map((m) => `${m.source}:${m.itemId}`)).size : null}
+                  extinguisherPlan={settings.extinguishers ? extinguisherPlan : null}
+                  extinguisherBusy={extinguisherState.busy}
+                  onLayOutExtinguishers={layOutExtinguishers}
+                  extinguisherAttempt={settings.extinguishers ? extinguisherAttempt : null}
+                  onExtinguisherAttempt={runExtinguisherAttempt}
+                  systemsPlan={settings.suppressionSystems ? systemsPlan : null}
+                  systemsBusy={systemsState.busy}
+                  onLayOutSystems={layOutSystems}
+                  slime={slime}
+                  slimeCompare={slimeCompare}
+                  slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(combustionRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
+                  onGrowSlime={growSlime}
+                  onClearSlime={clearSlime}
+                  pace={lastPace}
+                  gpuSpeed={gpuRateRef.current || null}
+                  onForgetRuns={forgetRuns}
+                  runBusy={runBusy}
+                  guided={guidedPlaying}
+                  advanced={advanced.run}
+                  onAdvanced={(on) => setStepAdvanced("run", on)}
+                  research={research}
+                />
+              )}
+              {activeTab === "results" && (
+                <ResultsPanel
+                  studio={studio}
                   exits={exits}
-                  onNearestExit={nearestExit}
                   nearerExit={nearerExit}
+                  fireFrames={playingRunRef.current?.frames || null}
+                  runPreview={runPreview}
                   onGoTo={setTab}
+                  onStopFire={stopFire}
+                  onNearestExit={nearestExit}
+                  onAlternatives={findAlternatives}
+                  onPlanForecast={planForecast}
+                  deadlinesShown={graphColours === "deadlines"}
                   code={{ ...code, shown: code.shown && graphColours === "travel" }}
                   onCodeCheck={runCodeCheck}
                   onShowTravel={showTravel}
@@ -5221,7 +5429,6 @@ export default function App() {
                     runner: crowdResult ? crowdState.runner : null,
                     gpu: crowdResult ? viewerRef.current?.gpuName?.() : null,
                     fireActive: fire.running || fire.step > 0,
-                    // Only a Flamescapes fire has smoke of its own to slow people (crowdSmokeSpeed).
                     smokeModel: isFlamescapes(fire.model),
                     avoiding: crowdAvoiding,
                     runnerKind: crowdRunnerKind,
@@ -5233,50 +5440,24 @@ export default function App() {
                   }}
                   onPlayCrowd={playCrowd}
                   onRestartCrowd={restartCrowd}
+                  egress={egress}
+                  onMapEgress={() => runEgress("map")}
+                  onMeasureFinely={() => runEgress("fine")}
+                  onClearEgress={clearEgress}
                   slime={slime}
                   slimeCompare={slimeCompare}
                   slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(combustionRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
                   onGrowSlime={growSlime}
                   onClearSlime={clearSlime}
-                  egress={egress}
-                  onMapEgress={() => runEgress("map")}
-                  onMeasureFinely={() => runEgress("fine")}
-                  onClearEgress={clearEgress}
-                />
-              )}
-              {activeTab === "simulate" && (
-                <SimulatePanel
-                  studio={studio}
-                  onPick={requestPick}
-                  onPlace={handlePick}
-                  ignition={ignition}
-                  onFindIgnition={findIgnition}
-                  onUseIgnition={useIgnition}
-                  onStartFire={startFire}
-                  onStopFire={stopFire}
-                  onTrainRl={trainRl}
-                  onPlanForecast={planForecast}
-                  deadlinesShown={graphColours === "deadlines"}
-                  exits={exits}
-                  onGoTo={setTab}
+                  onExportHeatSvg={exportHeatSvg}
+                  onExportHeatPng={exportHeatPng}
                   onExportTopologic={exportTopologic}
                   onExportTable={exportTable}
-                  onForgetRuns={forgetRuns}
-                  sprinklerPlan={settings.sprinklers ? sprinklerPlan : null}
-                  sprinklerBusy={sprinklerState.busy}
-                  onLayOutSprinklers={layOutSprinklers}
-                  overheadCount={overheadMeshes ? new Set(overheadMeshes.map((m) => `${m.source}:${m.itemId}`)).size : null}
-                  extinguisherPlan={settings.extinguishers ? extinguisherPlan : null}
-                  systemsPlan={settings.suppressionSystems ? systemsPlan : null}
-                  systemsBusy={systemsState.busy}
-                  onLayOutSystems={layOutSystems}
-                  extinguisherBusy={extinguisherState.busy}
-                  onLayOutExtinguishers={layOutExtinguishers}
-                  extinguisherAttempt={settings.extinguishers ? extinguisherAttempt : null}
-                  onExtinguisherAttempt={runExtinguisherAttempt}
-                  pace={lastPace}
-                  gpuSpeed={gpuRateRef.current || null}
-                  guided={guidedPlaying}
+                  recording={recording}
+                  onRecord={toggleRecording}
+                  advanced={advanced.results}
+                  onAdvanced={(on) => setStepAdvanced("results", on)}
+                  research={research}
                 />
               )}
             </div>

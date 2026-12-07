@@ -357,6 +357,9 @@
 
 /* "In the guide": the guide's page for this section, one quiet line at its top. */
 .section__guide {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   align-self: flex-end;
   margin-bottom: calc(-1 * var(--space-2));
   font-size: 12px;
