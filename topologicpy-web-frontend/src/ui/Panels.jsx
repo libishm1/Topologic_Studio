@@ -742,10 +742,10 @@ function NavigationCheckSection({ studio, onRun }) {
         {navBusy ? "Building TopologicPy's graph" : "Run Navigation cross-check"}
       </Button>
       {!available && (
-        <p className="field__hint field__hint--about">The server cannot run this: it needs topologicpy 0.9.86+ and IfcOpenShell.</p>
+        <p className="field__hint">The server cannot run this: it needs topologicpy 0.9.86+ and IfcOpenShell.</p>
       )}
       {available && graph && !(points.start && points.exit) && !navCheck && (
-        <p className="field__hint field__hint--about">Set a start and exit first to compare a route on each graph as well.</p>
+        <p className="field__hint">Set a start and exit first to compare a route on each graph as well.</p>
       )}
 
       {navCheck && (
@@ -879,7 +879,7 @@ const kwText = (x) => (x >= 1000 ? `${(x / 1000).toFixed(2)} MW` : `${Math.round
 
 /** The extinguishers placed or read, and the placement check (core/extinguishers.js). */
 function ExtinguisherLayout({ plan, busy, onRedo }) {
-  if (busy) return <p className="field__hint field__hint--about">Placing the extinguishers…</p>;
+  if (busy) return <p className="field__hint">Placing the extinguishers…</p>;
   if (!plan) return null;
   const check = plan.check;
   const where = plan.source === "ifc" ? "read from the IFC" : plan.source === "placed" ? "placed on the walk by the travel rule" : "none found in the IFC";
@@ -1374,7 +1374,7 @@ function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, r
             </ul>
           )}
           {perf.blockedAsked && !perf.cases?.some((c) => c.id === "exit-blocked") && (
-            <p className="field__hint field__hint--about">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
+            <p className="field__hint">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
           )}
           <Notes summary="How the times are worked out">
             ASET from the forecast (ISO 13571 dose against the limit set under Clock, speed and limits), RSET as detection, alarm,
@@ -1626,7 +1626,7 @@ function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart, ready,
             />
           )}
           </Disclosure>
-          {crowd?.busy && <p className="field__hint field__hint--about">Working out everyone&apos;s walk…</p>}
+          {crowd?.busy && <p className="field__hint">Working out everyone&apos;s walk…</p>}
           {crowd?.error && <Notice tone="warning">{crowd.error}</Notice>}
           {result && (
             <>
@@ -2940,7 +2940,7 @@ function GpuNote() {
     };
   }, []);
   if (gpu === undefined) return null;
-  if (gpu === null) return <p className="field__hint field__hint--about">This browser offers no WebGPU here, so the fire runs on the CPU.</p>;
+  if (gpu === null) return <p className="field__hint">This browser offers no WebGPU here, so the fire runs on the CPU.</p>;
   return (
     <p className="field__hint">
       This browser&apos;s WebGPU device: {gpu}{integratedGpu(gpu) ? ", the integrated graphics" : ""}.
@@ -3193,7 +3193,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
         Find in this model
       </Button>
       {candidates && !candidates.length && (
-        <p className="field__hint field__hint--about">
+        <p className="field__hint">
           No appliance, furniture, heater or named room was found to suggest an origin. Pick one on the graph.
         </p>
       )}
@@ -3224,7 +3224,7 @@ function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
 function SprinklerLayout({ plan, busy, onRedo }) {
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell", required: "Required", "not required": "Not required" };
   const tone = { pass: "ok", fail: "warn", required: "warn" };
-  if (busy) return <p className="field__hint field__hint--about">Laying out the sprinklers…</p>;
+  if (busy) return <p className="field__hint">Laying out the sprinklers…</p>;
   if (!plan) return null;
   // Rooms laid out, judged by their placement rules; obstructions (beams,
   // ducts) only when a structural or MEP model gave them (step 1), else the
@@ -3298,7 +3298,7 @@ const UNIT_WORDS = { "co2-2": "carbon dioxide", "foam-9.5": "class B foam", "wet
 
 /** Suppression systems by room use in brief: the counts, the clean-agent and foam rooms and why, and their own extinguishers. */
 function SystemsPlan({ plan, busy, onRedo }) {
-  if (busy) return <p className="field__hint field__hint--about">Assigning the systems…</p>;
+  if (busy) return <p className="field__hint">Assigning the systems…</p>;
   if (!plan) return null;
   if (plan.noRooms) {
     return <Notice tone="warning">The model has no rooms (IfcSpace). Systems are assigned by room name, so none can be given here.</Notice>;
@@ -3418,7 +3418,7 @@ export function SimulatePanel({
           hint={models.find((m) => m.value === fireModel)?.description}
           disabled={fireBusy}
         />
-        {fireBusy && <p className="field__hint field__hint--about">Stop the fire to change how it spreads.</p>}
+        {fireBusy && <p className="field__hint">Stop the fire to change how it spreads.</p>}
         {flamescapes && (
           <>
             <SelectField
@@ -3508,7 +3508,7 @@ export function SimulatePanel({
           </>
         )}
         {modelInfo && !rooms && (
-          <p className="field__hint field__hint--about">
+          <p className="field__hint">
             Two-zone rooms (degrees C) needs rooms: the model must have IfcSpace elements, and this one has none.
           </p>
         )}
@@ -3522,7 +3522,7 @@ export function SimulatePanel({
         {/* A guided run starts and stops its own fire: its card's Stop is the one Stop then. */}
         {/* Start and Stop stay at the panel's foot while the settings above them are read (workflow.css .fire-actions). */}
         {guided ? (
-          <p className="field__hint field__hint--about">A guided run is playing: the Stop in its card over the model ends it.</p>
+          <p className="field__hint">A guided run is playing: the Stop in its card over the model ends it.</p>
         ) : (
           <div className="row fire-actions">
             <Button
@@ -3539,9 +3539,9 @@ export function SimulatePanel({
             </Button>
           </div>
         )}
-        {ready && !points.fire && <p className="field__hint field__hint--about">Set a fire origin to start the simulation.</p>}
+        {ready && !points.fire && <p className="field__hint">Set a fire origin to start the simulation.</p>}
         {ready && points.fire && settings.reroute && !(points.start && points.exit) && (
-          <p className="field__hint field__hint--about">Set a start and exit in the Route step to see the route react.</p>
+          <p className="field__hint">Set a start and exit in the Route step to see the route react.</p>
         )}
 
         {flamescapes && <CombustionStatus combustion={fire.combustion} running={fire.running} />}

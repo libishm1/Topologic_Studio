@@ -114,7 +114,7 @@ export function TopologyPanel({
           Re-extract floors
         </Button>
         {!canReprocess && (
-          <p className="field__hint field__hint--about">
+          <p className="field__hint">
             Load an IFC file through &ldquo;Process on server&rdquo; to enable this.
           </p>
         )}
@@ -140,7 +140,7 @@ export function TopologyPanel({
                 a.localeCompare(b),
               );
               if (!entries.length) {
-                return <p className="field__hint field__hint--about">No dictionary entries on this entity.</p>;
+                return <p className="field__hint">No dictionary entries on this entity.</p>;
               }
               return <KeyValue entries={entries.map(([k, v]) => [k, formatValue(v)])} />;
             })()}
