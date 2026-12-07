@@ -72,7 +72,55 @@ test("the input: mesh IJK and XB from the grid, open sides, the burner's ramp an
   assert.match(text, /HEAT_OF_COMBUSTION=20000, SOOT_YIELD=0.02, CO_YIELD=0.004/);
   assert.equal((text.match(/SURF_ID='OPEN'/g) || []).length, 5);
   assert.match(text, /&OBST XB=1,4.5,-5,-2,-0.5,0 \//);  // the slab as one box
-  assert.match(text, /&OBST XB=2,3,-4,-3,0,0, SURF_IDS='BURNER','INERT','INERT' \//);  // the burner: a thin plate on the slab, burning on top
+  assert.match(text, /&VENT XB=2,3,-4,-3,0,0, SURF_ID='BURNER' \//);  // the burner: a VENT on the slab's top face
+  assert.doesNotMatch(text, /&OBST[^/\n]*SURF_IDS='BURNER'/);
   assert.match(text, /&DEVC ID='T1', XYZ=2,-3,1, QUANTITY='TEMPERATURE' \//);
   assert.ok(text.trim().endsWith("&TAIL /"));
+});
+
+test("floor burner exports as VENT with non-zero gas-facing area; floating burner keeps thin OBST", () => {
+  const xbArea = (line) => {
+    const m = line.match(/XB=([^,\s]+),([^,\s]+),([^,\s]+),([^,\s]+),([^,\s]+),([^,\s]+)/);
+    assert.ok(m, `missing XB in ${line}`);
+    const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number);
+    assert.equal(z0, z1, `burner patch must be planar in Z: ${line}`);
+    return (x1 - x0) * (y1 - y0);
+  };
+  const hrr = [[0, 0], [100, 500000]];
+  const fuel = { heatOfCombustion: 20e6, yields: { soot: 0.02, co: 0.004 } };
+
+  // 1. Burner sitting on the domain bottom (j = 0, no slab needed) -> VENT on ZMIN.
+  const empty = new Uint8Array(N);
+  const floorBase = [at(2, 0, 2), at(3, 0, 2)];
+  const floorText = fdsInput({ grid, solid: empty, burner: { hrr, layers: [floorBase], fuel } });
+  const floorVents = floorText.split("\n").filter((l) => l.includes("&VENT") && l.includes("SURF_ID='BURNER'"));
+  const floorObsts = floorText.split("\n").filter((l) => l.includes("&OBST") && l.includes("'BURNER'"));
+  assert.equal(floorVents.length, 1);
+  assert.equal(floorObsts.length, 0);
+  const floorArea = floorVents.reduce((a, l) => a + xbArea(l), 0);
+  assert.ok(floorArea > 0 && Math.abs(floorArea - floorBase.length * grid.h * grid.h) < 1e-9);
+
+  // 2. Burner floating over open gas (j = 2, solid only at j = 0) -> thin OBST.
+  const withSlab = new Uint8Array(N);
+  for (let i = 0; i < grid.nx; i += 1) for (let k = 0; k < grid.nz; k += 1) withSlab[at(i, 0, k)] = 1;
+  const floatBase = [at(2, 2, 2), at(3, 2, 2)];
+  const floatText = fdsInput({ grid, solid: withSlab, burner: { hrr, layers: [floatBase], fuel } });
+  const floatVents = floatText.split("\n").filter((l) => l.includes("&VENT") && l.includes("SURF_ID='BURNER'"));
+  const floatObsts = floatText.split("\n").filter((l) => l.includes("&OBST") && l.includes("SURF_IDS='BURNER','INERT','INERT'"));
+  assert.equal(floatVents.length, 0);
+  assert.equal(floatObsts.length, 1);
+  const floatArea = floatObsts.reduce((a, l) => a + xbArea(l), 0);
+  assert.ok(Math.abs(floatArea - floatBase.length * grid.h * grid.h) < 1e-9);
+
+  // 3. Mixed base: one cell over a partial slab, one cell over gas -> split into VENT + thin OBST, total area preserved.
+  const partial = new Uint8Array(N);
+  partial[at(2, 0, 2)] = 1;
+  const mixBase = [at(2, 1, 2), at(3, 1, 2)];
+  const mixText = fdsInput({ grid, solid: partial, burner: { hrr, layers: [mixBase], fuel } });
+  const mixVents = mixText.split("\n").filter((l) => l.includes("&VENT") && l.includes("SURF_ID='BURNER'"));
+  const mixObsts = mixText.split("\n").filter((l) => l.includes("&OBST") && l.includes("SURF_IDS='BURNER','INERT','INERT'"));
+  assert.equal(mixVents.length, 1);
+  assert.equal(mixObsts.length, 1);
+  const mixArea = [...mixVents, ...mixObsts].reduce((a, l) => a + xbArea(l), 0);
+  assert.ok(Math.abs(mixArea - mixBase.length * grid.h * grid.h) < 1e-9);
 });

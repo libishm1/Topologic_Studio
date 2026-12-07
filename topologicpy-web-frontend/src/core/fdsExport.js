@@ -9,8 +9,10 @@
  *   - solid cells, merged into as few OBST boxes as a greedy sweep finds;
  *   - the domain's sides open (VENT ... SURF_ID='OPEN'), the floor closed, as
  *     the solver's boundaries are;
- *   - the burner: a thin OBST under its base cells, burning on top, its heat release
- *     the scene's prescribed table (HRRPUA at the peak, RAMP_Q of the rest);
+ *   - the burner: a VENT on the slab or floor where its base rests on solid
+ *     (or domain bottom), and a thin OBST burning on top where it floats over
+ *     gas, its heat release the scene's prescribed table (HRRPUA at the peak,
+ *     RAMP_Q of the rest);
  *   - the fuel: FDS's simple chemistry with the scene fuel's heat of
  *     combustion and yields (FUEL='PROPANE' carries them; its own formula only
  *     sets the stoichiometry);
@@ -90,9 +92,20 @@ export function fdsInput(scene, { chid = "flamescapes", title = "Flamescapes sce
     if (peak > 0 && area > 0) {
       add(`&SURF ID='BURNER', HRRPUA=${num(peak / 1000 / area)}, RAMP_Q='fire', COLOR='RED' /`);
       for (const [t, q] of burner.hrr) add(`&RAMP ID='fire', T=${num(t)}, F=${num(q / peak)} /`);
-      const mask = new Uint8Array(grid.nx * grid.ny * grid.nz);
-      for (const c of base) mask[c] = 1;
-      for (const box of solidBoxes(grid, mask)) {
+      const onSolid = new Uint8Array(grid.nx * grid.ny * grid.nz);
+      const floating = new Uint8Array(grid.nx * grid.ny * grid.nz);
+      for (const c of base) {
+        const j = Math.floor(c / grid.nx) % grid.ny;
+        // A burner base resting on the domain floor or a solid slab must be a VENT on that face;
+        // FDS overwrites a zero-thickness OBST coplanar with a solid face as INERT (0 kW released).
+        if (j === 0 || solid[c - grid.nx]) onSolid[c] = 1;
+        else floating[c] = 1;
+      }
+      for (const box of solidBoxes(grid, onSolid)) {
+        const v = boxXB(grid, box);
+        add(`&VENT XB=${xb([v[0], v[1], v[2], v[3], v[4], v[4]])}, SURF_ID='BURNER' /`);
+      }
+      for (const box of solidBoxes(grid, floating)) {
         const v = boxXB(grid, box);
         add(`&OBST XB=${xb([v[0], v[1], v[2], v[3], v[4], v[4]])}, SURF_IDS='BURNER','INERT','INERT' /`);
       }
