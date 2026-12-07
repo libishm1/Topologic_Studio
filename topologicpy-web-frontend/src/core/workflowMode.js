@@ -7,6 +7,7 @@
 import { findRoute, snap } from "./route.js";
 import { farthestFromExits, guidedOrigin } from "./guided.js";
 import { graphIsSplit, reachablePct } from "./graph.js";
+import { describeExcludedSpaces } from "./outdoorSpaces.js";
 import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
 
@@ -368,8 +369,8 @@ export function summarizeResults({
   // Spaces explicitly marked "not simulated" (Section 22).
   const notSimulated = [];
   if (graph?.outdoorSpaces?.length) {
-    const names = graph.outdoorSpaces.map((s) => s.name || "Exterior space").slice(0, 4).join(", ");
-    notSimulated.push(`${graph.outdoorSpaces.length} exterior/roof space${graph.outdoorSpaces.length === 1 ? "" : "s"} not simulated (${names})`);
+    const { parts } = describeExcludedSpaces(graph.outdoorSpaces);
+    if (parts.length) notSimulated.push(`${parts.join("; ")} not simulated`);
   }
   if (graph?.stats && graphIsSplit(graph.stats)) {
     const pct = reachablePct(graph.stats);

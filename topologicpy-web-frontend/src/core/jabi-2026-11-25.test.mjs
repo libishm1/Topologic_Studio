@@ -9,6 +9,7 @@
 // work offline without Navigation.ByIFC; keep windingFallback.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -17,10 +18,16 @@ import { KIND_FLOOR, KIND_STAIR, buildLatticeGraph } from "./lattice.js";
 import { outdoorSpaces } from "./outdoorSpaces.js";
 import { exitDoors } from "./ifcSemantics.js";
 import { componentLabels, distancesFrom } from "./route.js";
+import { simulateCrowd } from "./crowd.js";
+import { SurfaceHeightGrid } from "./walkableFilter.js";
+import { summarizeResults } from "./workflowMode.js";
+import { heatMapSVG, storeysOf } from "../viewer/heatFigure.js";
 import { extract } from "../../../tools/ifc-extract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SRC = path.resolve(HERE, "..");
 const EXAMPLES = path.resolve(HERE, "../../public/examples");
+const EXAMPLE_CACHE = new Map();
 
 /** Horizontal rectangle at height y in [x0, x1] x [z0, z1] (y-up, upward normal). */
 function rectY(x0, z0, x1, z1, y, extra = {}) {
@@ -48,8 +55,9 @@ function boxY(x0, y0, z0, x1, y1, z1, extra = {}) {
   return { positions: Float32Array.from(p), indices: Uint32Array.from(ix), ...extra };
 }
 
-/** Extract an example IFC offline and run the full walkable-graph pipeline. */
+/** Extract an example IFC offline and run the full walkable-graph pipeline (cached per filename). */
 async function buildExample(filename) {
+  if (EXAMPLE_CACHE.has(filename)) return EXAMPLE_CACHE.get(filename);
   const ifcPath = path.join(EXAMPLES, filename);
   const g = await extract(ifcPath, { withDoorFlags: true });
   const names = new Map((g.semantics?.spaces || []).map((s) => [s.id, [s.name, s.longName].filter(Boolean).join(" ") || s.name]));
@@ -81,7 +89,17 @@ async function buildExample(filename) {
     ceilings: g.ceilings || [],
     storeys,
   });
-  const gr = { nodes: graph.points, edges: graph.edges, blocked: graph.blocked, upAxis: "y" };
+  const gr = {
+    nodes: graph.points,
+    edges: graph.edges,
+    kinds: graph.kinds,
+    widths: graph.widths,
+    exterior: graph.exterior,
+    blocked: graph.blocked,
+    spacing: graph.spacing,
+    agentHeight: 0.75,
+    upAxis: "y",
+  };
   const exits = exitDoors(graph.doorReport, g.semantics, gr);
   const { labels, sizes } = componentLabels(gr);
   const n = graph.points.length / 3;
@@ -92,7 +110,9 @@ async function buildExample(filename) {
   }
   let reachable = 0;
   for (let i = 0; i < n; i += 1) if (Number.isFinite(dist[i])) reachable += 1;
-  return { g, graph, storeys, exits, labels, sizes, reachable, n };
+  const result = { g, out, spaces, graph, gr, storeys, exits, labels, sizes, reachable, n };
+  EXAMPLE_CACHE.set(filename, result);
+  return result;
 }
 
 describe("jabi-2026-11-25", () => {
@@ -263,5 +283,349 @@ describe("jabi-2026-11-25", () => {
     assert.equal(canopy130362Nodes, 0, `Vienna off-storey canopy ledge (#130362) must have 0 nodes, got ${canopy130362Nodes}`);
     assert.equal(roofPlateNodes, 0, `Vienna roof plates (Dach-002/003) must have 0 nodes, got ${roofPlateNodes}`);
     assert.ok(n >= 6500, `Vienna walkable floors preserved (${n} nodes)`);
+  });
+
+  test('J2 ("the evacuation of the people... half the circle goes inside the building again, which is wrong"): no exterior starters, agents leave at exits, and no post-exit re-entry', async () => {
+    const checkModel = async (filename, { minExterior = 0 } = {}) => {
+      const { spaces, graph, gr, exits, reachable, n } = await buildExample(filename);
+      const sg = new SurfaceHeightGrid(spaces, { up: 1, h0: 0, h1: 2 });
+      const inIndoorSpace = (x, z, h) =>
+        sg.containsSpaceFloor(x, z, h) ||
+        sg.containsSpaceFloor(x + 0.2, z, h) ||
+        sg.containsSpaceFloor(x - 0.2, z, h) ||
+        sg.containsSpaceFloor(x, z + 0.2, h) ||
+        sg.containsSpaceFloor(x, z - 0.2, h);
+
+      // Exterior slabs stay in the walkable graph for routing, but are flagged so crowd does not start there.
+      assert.ok(graph.exterior instanceof Uint8Array && graph.exterior.length === n, `${filename}: graph.exterior must be a Uint8Array(${n})`);
+      let exteriorFlagged = 0;
+      for (let i = 0; i < n; i += 1) if (graph.exterior[i]) exteriorFlagged += 1;
+      assert.ok(exteriorFlagged >= minExterior, `${filename}: expected >= ${minExterior} exterior slab nodes flagged, got ${exteriorFlagged}`);
+      if (filename === "duplex-apartment.ifc") {
+        assert.equal(reachable, n, "Duplex exterior patios must stay walkable as routes (100% reachable)");
+      }
+
+      // 1) App default (leaveAtExit: true): agents leave cleanly at exits with no exterior circle or re-entry.
+      const leaving = simulateCrowd(gr, {
+        exits: exits.final,
+        occupantArea: 9,
+        blocked: graph.blocked,
+        passageFlow: true,
+        leaveAtExit: true,
+      });
+      assert.ok(leaving.people > 0, `${filename}: crowd must have occupants`);
+      assert.equal(leaving.inside, 0, `${filename}: all occupants must evacuate`);
+      assert.equal(leaving.points.length, n * 3, `${filename}: leaveAtExit must not append exterior gathering ring points`);
+      const crossingTotal = leaving.exits.reduce((sum, e) => sum + e.people, 0);
+      assert.equal(crossingTotal, leaving.people - leaving.inside, `${filename}: count crossing exits must equal count out`);
+
+      let startOutside = 0;
+      let reEntered = 0;
+      let notGoneAtExit = 0;
+      for (let i = 0; i < leaving.people; i += 1) {
+        const f = leaving.first[i];
+        const c = leaving.count[i];
+        const v0 = Math.round(leaving.segments[f * 4 + 2]);
+        if (v0 < n && graph.kinds[v0] === KIND_FLOOR) {
+          const x0 = graph.points[v0 * 3];
+          const h0 = graph.points[v0 * 3 + 1] - 0.75;
+          const z0 = graph.points[v0 * 3 + 2];
+          if (!inIndoorSpace(x0, z0, h0)) startOutside += 1;
+        }
+        if (!(Math.abs(leaving.goneAt[i] - leaving.outAt[i]) < 1e-4)) notGoneAtExit += 1;
+        let exited = false;
+        let steppedExterior = false;
+        for (let k = 0; k < c; k += 1) {
+          const b = Math.round(leaving.segments[(f + k) * 4 + 3]);
+          if (exited) {
+            reEntered += 1;
+            break;
+          }
+          if (b === leaving.exitOf[i]) {
+            exited = true;
+          } else if (b < n && graph.exterior[b]) {
+            steppedExterior = true;
+          } else if (steppedExterior && b < n && graph.kinds[b] === KIND_FLOOR && !graph.exterior[b]) {
+            reEntered += 1;
+            break;
+          }
+        }
+      }
+      assert.equal(startOutside, 0, `${filename}: 0 agents may start outside indoor spaces, got ${startOutside}`);
+      assert.equal(notGoneAtExit, 0, `${filename}: every exited agent must leave at its exit (goneAt === outAt), got ${notGoneAtExit} lingering`);
+      assert.equal(reEntered, 0, `${filename}: 0 agents may cross back inside after passing an exit or exterior slab, got ${reEntered}`);
+
+      // 2) Gathering mode (leaveAtExit: false): no gathering spot inside spaces and no exit-to-gather chord through indoor spaces
+      //    (for perimeter exits that have at least one unobstructed outward ray past the doorway threshold).
+      const gathering = simulateCrowd(gr, {
+        exits: exits.final,
+        occupantArea: 9,
+        blocked: graph.blocked,
+        passageFlow: true,
+        leaveAtExit: false,
+      });
+      const hasOpenRay = (ux, uy, uz) => {
+        for (let k = 0; k < 16; k += 1) {
+          const a = (k * Math.PI) / 8;
+          let clear = true;
+          for (let r = 0.5; r <= 8.0; r += 0.5) {
+            if (sg.containsSpaceFloor(ux + Math.cos(a) * r, uz + Math.sin(a) * r, uy)) {
+              clear = false;
+              break;
+            }
+          }
+          if (clear) return true;
+        }
+        return false;
+      };
+      let gatherInside = 0;
+      let gatherCrossesIndoor = 0;
+      for (let i = 0; i < gathering.people; i += 1) {
+        const f = gathering.first[i];
+        const c = gathering.count[i];
+        const last = f + c - 1;
+        const u = Math.round(gathering.segments[last * 4 + 2]);
+        const p = Math.round(gathering.segments[last * 4 + 3]);
+        if (p < n) continue;
+        const ux = gathering.points[u * 3];
+        const uy = gathering.points[u * 3 + 1];
+        const uz = gathering.points[u * 3 + 2];
+        const px = gathering.points[p * 3];
+        const py = gathering.points[p * 3 + 1];
+        const pz = gathering.points[p * 3 + 2];
+        if (sg.containsSpaceFloor(px, pz, py)) gatherInside += 1;
+        if (!hasOpenRay(ux, uy, uz)) continue;
+        const len = Math.hypot(px - ux, pz - uz);
+        const steps = Math.max(4, Math.ceil(len / 0.35));
+        const minClearR = filename === "duplex-apartment.ifc" || filename === "kit-ac20-institute.ifc" ? 1.0 : 2.0;
+        for (let s = 1; s < steps; s += 1) {
+          const frac = s / steps;
+          if (len * frac < minClearR) continue;
+          const mx = ux + (px - ux) * frac;
+          const mz = uz + (pz - uz) * frac;
+          if (sg.containsSpaceFloor(mx, mz, uy)) {
+            gatherCrossesIndoor += 1;
+            break;
+          }
+        }
+      }
+      assert.equal(gatherInside, 0, `${filename}: 0 gathering spots may sit inside an indoor space, got ${gatherInside}`);
+      assert.equal(gatherCrossesIndoor, 0, `${filename}: 0 perimeter exit-to-gather segments may cross through indoor spaces, got ${gatherCrossesIndoor}`);
+    };
+
+    await checkModel("duplex-apartment.ifc", { minExterior: 200 });
+    await checkModel("kit-ac20-institute.ifc", { minExterior: 40 });
+    await checkModel("nibs-clinic.ifc", { minExterior: 0 });
+    await checkModel("vienna-escape-route-model.ifc", { minExterior: 100 });
+
+    const studioSrc = fs.readFileSync(path.join(SRC, "state/useStudio.js"), "utf8");
+    const appSrc = fs.readFileSync(path.join(SRC, "App.jsx"), "utf8");
+    assert.match(studioSrc, /crowdLeaveAtExit:\s*true/, "Default app setting must let exited agents leave at exits");
+    assert.match(appSrc, /leaveAtExit:/, "App crowd simulation must wire leaveAtExit to simulateCrowd");
+  });
+
+  test('J3 ("that grid with the X\'s, it just looked disjointed"): drawn edges omit diagonals while routing keeps them', async () => {
+    const vmSrc = fs.readFileSync(path.join(SRC, "viewer/ViewerManager.js"), "utf8");
+    const fnMatch = vmSrc.match(/export function diagonalLinks\(nodes, edges, kinds\) \{[\s\S]*?\r?\n\}/);
+    assert.ok(fnMatch, "ViewerManager.js must export diagonalLinks");
+    assert.match(vmSrc, /const hidden = diagonalLinks\(nodes, edges, kinds\);/, "ViewerManager.setGraph must call diagonalLinks");
+    assert.match(vmSrc, /hidden\[e\]\s*\?\s*a\s*:\s*edges\[e \* 2 \+ 1\]/, "ViewerManager.setGraph must collapse hidden diagonal links to zero length when drawing");
+    const diagonalLinks = new Function(`${fnMatch[0].replace(/^export /, "")}\nreturn diagonalLinks;`)();
+
+    // Synthetic 5 m x 5 m square lattice (8-connected): routing uses diagonals, drawn set has zero diagonals.
+    const floor = rectY(0, 0, 5, 5, 0, { itemId: 1, type: "IFCSLAB", predefinedType: "FLOOR" });
+    const g = buildLatticeGraph({ floors: [floor], upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
+    const hidden = diagonalLinks(g.points, g.edges, g.kinds);
+    const m = g.edges.length / 2;
+    let drawnDiagonals = 0;
+    let hiddenDiagonals = 0;
+    const axisOnlyEdges = [];
+    for (let e = 0; e < m; e += 1) {
+      const a = g.edges[e * 2];
+      const b = g.edges[e * 2 + 1];
+      const d = Math.hypot(g.points[a * 3] - g.points[b * 3], g.points[a * 3 + 2] - g.points[b * 3 + 2]);
+      if (hidden[e]) {
+        hiddenDiagonals += 1;
+      } else {
+        axisOnlyEdges.push(a, b);
+        if (d > 0.6) drawnDiagonals += 1;
+      }
+    }
+    assert.ok(hiddenDiagonals > 0, "8-connected grid must have diagonal links hidden from drawing");
+    assert.equal(drawnDiagonals, 0, `Drawn edge set must have 0 diagonals, got ${drawnDiagonals}`);
+
+    // Corner-to-corner routing distance with diagonals must be shorter than Manhattan axis-only routing.
+    const n = g.points.length / 3;
+    let lo = 0;
+    let hi = 0;
+    for (let i = 0; i < n; i += 1) {
+      if (g.points[i * 3] + g.points[i * 3 + 2] < g.points[lo * 3] + g.points[lo * 3 + 2]) lo = i;
+      if (g.points[i * 3] + g.points[i * 3 + 2] > g.points[hi * 3] + g.points[hi * 3 + 2]) hi = i;
+    }
+    const dFull = distancesFrom({ nodes: g.points, edges: g.edges, upAxis: "y" }, lo)[hi];
+    const dAxis = distancesFrom({ nodes: g.points, edges: Uint32Array.from(axisOnlyEdges), upAxis: "y" }, lo)[hi];
+    assert.ok(dFull < dAxis - 1.5, `Routing with diagonals (${dFull.toFixed(2)} m) must stay shorter than axis-only (${dAxis.toFixed(2)} m)`);
+
+    // Real Duplex model: zero diagonal floor links remain in the drawn set.
+    const { graph: dup } = await buildExample("duplex-apartment.ifc");
+    const dupHidden = diagonalLinks(dup.points, dup.edges, dup.kinds);
+    let dupHiddenCount = 0;
+    let dupDrawnDiag = 0;
+    const step = dup.spacing;
+    for (let e = 0; e < dup.edges.length / 2; e += 1) {
+      const a = dup.edges[e * 2];
+      const b = dup.edges[e * 2 + 1];
+      if (dup.kinds[a] !== KIND_FLOOR || dup.kinds[b] !== KIND_FLOOR) continue;
+      const planLen = Math.hypot(dup.points[a * 3] - dup.points[b * 3], dup.points[a * 3 + 2] - dup.points[b * 3 + 2]);
+      if (dupHidden[e]) dupHiddenCount += 1;
+      else if (planLen > 1.2 * step) dupDrawnDiag += 1;
+    }
+    assert.ok(dupHiddenCount > 500, `Duplex must hide diagonal floor links (hid ${dupHiddenCount})`);
+    assert.equal(dupDrawnDiag, 0, `Duplex drawn graph must contain 0 diagonal floor links, got ${dupDrawnDiag}`);
+  });
+
+  test('J4 ("the paths are too thick"): route width is in fixed screen pixels and does not scale with zoom', () => {
+    const vmSrc = fs.readFileSync(path.join(SRC, "viewer/ViewerManager.js"), "utf8");
+    const pxMatch = vmSrc.match(/const ROUTE_PX = (\d+(?:\.\d+)?);/);
+    assert.ok(pxMatch, "ViewerManager.js must define ROUTE_PX in screen pixels");
+    const routePx = Number(pxMatch[1]);
+    assert.ok(routePx > 0 && routePx <= 4, `ROUTE_PX must be thin (<= 4 px), got ${routePx}`);
+
+    const setPathMatch = vmSrc.match(/setPath\(points[\s\S]*?\n  \}/);
+    assert.ok(setPathMatch, "ViewerManager.js must define setPath");
+    const body = setPathMatch[0];
+    assert.match(body, /width = ROUTE_PX/, "setPath default width must use ROUTE_PX");
+    assert.match(body, /new LineGeometry\(\)/, "setPath must use three.js LineGeometry");
+    assert.match(body, /new LineMaterial\(\{[^}]*linewidth:\s*w/, "setPath must set screen-space LineMaterial linewidth");
+    assert.match(body, /new Line2\(geometry,\s*material\)/, "setPath must render screen-space Line2");
+    assert.doesNotMatch(body, /worldUnits:\s*true/, "Route LineMaterial must stay in screen pixels (not worldUnits)");
+    assert.doesNotMatch(body, /TubeGeometry/, "setPath must not use world-space TubeGeometry that scales with model extent/zoom");
+  });
+
+  test('J5 ("your interface is really heavy... lots of text... just three buttons"): Explain off hides static hints and each workflow step has at most one lead sentence', () => {
+    const css = fs.readFileSync(path.join(SRC, "styles/app.css"), "utf8");
+    const appSrc = fs.readFileSync(path.join(SRC, "App.jsx"), "utf8");
+    const primSrc = fs.readFileSync(path.join(SRC, "ui/primitives.jsx"), "utf8");
+    const wfSrc = fs.readFileSync(path.join(SRC, "ui/WorkflowPanels.jsx"), "utf8");
+
+    assert.match(css, /\.app\[data-explain="off"\]\s+\.field__hint--about\s*\{\s*display:\s*none;/, "CSS must hide static hints when Explain is off");
+    assert.match(appSrc, /data-explain=\{explain \? "on" : "off"\}/, "App root must bind data-explain attribute");
+    assert.match(appSrc, /localStorage\.getItem\("studio\.explain"\)\s*===\s*"on"/, "Explain must default to off");
+    assert.match(primSrc, /export function Hint\(\{[^}]*about = true/, "Hint must default to about=true so static copy hides when Explain is off");
+
+    const leads = [...wfSrc.matchAll(/<StepHeading[\s\S]*?lead="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(leads.length, 3, `Three-step workflow must have 3 StepHeadings (Load, Run, Results), got ${leads.length}`);
+    for (const lead of leads) {
+      const sentences = lead
+        .split(/[.!?]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      assert.ok(sentences.length <= 1, `Step lead must be at most one sentence, got ${sentences.length}: "${lead}"`);
+    }
+  });
+
+  test('J6 ("I just want the heat map, like as a scientific figure"): isolated figure without one-storey clipping and no stale heat map across model switches', () => {
+    // 1) Multi-storey separation and clean SVG output.
+    const twoStoreyNodes = [0, 0, 0, 10, 0, 0, 10, 0, -4, 0, 3, 0, 10, 3, 0];
+    const twoStoreyEdges = [0, 1, 1, 2, 3, 4, 0, 3];
+    assert.deepEqual(storeysOf(twoStoreyNodes), [{ min: 0, max: 0 }, { min: 3, max: 3 }]);
+    const multi = heatMapSVG({
+      nodes: twoStoreyNodes,
+      edges: twoStoreyEdges,
+      temperatures: new Map([[1, 100], [2, 100]]),
+      ambient: 20,
+      peak: 120,
+      caption: "test",
+    });
+    assert.equal(multi.storeys, 2);
+    assert.ok(!/NaN|undefined|Infinity/.test(multi.svg));
+    assert.equal(heatMapSVG({ nodes: twoStoreyNodes, edges: twoStoreyEdges, temperatures: new Map() }), null);
+
+    // 2) Single-storey building: wide enough that legend and custom measureLabel never clip, and peak <= ambient does not hang.
+    const oneNodes = [0, 0, 0, 10, 0, 0, 10, 0, -4];
+    const oneEdges = [0, 1, 1, 2];
+    const one = heatMapSVG({
+      nodes: oneNodes,
+      edges: oneEdges,
+      temperatures: new Map([[1, 80]]),
+      ambient: 20,
+      peak: 120,
+      measureLabel: "Model temperature index (not physical °C)",
+    });
+    assert.equal(one.storeys, 1);
+    assert.ok(one.width >= 460, `Single-storey figure width (${one.width}) must stay >= 460 to avoid legend clipping`);
+    assert.match(one.svg, /Model temperature index \(not physical °C\)/);
+    const flat = heatMapSVG({ nodes: oneNodes, edges: oneEdges, temperatures: new Map([[1, 20]]), ambient: 20, peak: 20 });
+    assert.ok(flat && flat.svg.length > 0 && !/NaN|undefined|Infinity/.test(flat.svg));
+
+    // 3) Model switch and graph rebuild clear stale heat state so no previous model's heat map can be exported.
+    const vmSrc = fs.readFileSync(path.join(SRC, "viewer/ViewerManager.js"), "utf8").replace(/\r\n/g, "\n");
+    const clearOverlays = vmSrc.match(/clearOverlays\(\)\s*\{[\s\S]*?\n  \}/);
+    assert.ok(clearOverlays && /this\._lastHeat = null;/.test(clearOverlays[0]), "clearOverlays() must clear this._lastHeat on model switch");
+    const setGraph = vmSrc.match(/setGraph\([\s\S]*?\n  \}\n\n  \/\*\* The heat ramp/);
+    assert.ok(setGraph && (setGraph[0].match(/this\._lastHeat = null;/g) || []).length >= 2, "setGraph() must clear this._lastHeat on graph clear and rebuild");
+    const heatFigFn = vmSrc.match(/heatFigure\([\s\S]*?\n  \}/);
+    assert.ok(heatFigFn && /if \(!this\._lastHeat/.test(heatFigFn[0]), "heatFigure() must return null when no heat map is active for the current model");
+  });
+
+  test('J7 ("you have to put a disclaimer on your app... I would always put a disclaimer"): standing disclaimer on welcome screen, every step, and Topology JSON mode', () => {
+    const viewportSrc = fs.readFileSync(path.join(SRC, "ui/Viewport.jsx"), "utf8");
+    const appSrc = fs.readFileSync(path.join(SRC, "App.jsx"), "utf8");
+    const css = fs.readFileSync(path.join(SRC, "styles/app.css"), "utf8");
+
+    // 1) Viewport.jsx renders the standing disclaimer outside modelInfo branches (welcome + all IFC steps).
+    const vpMatch = viewportSrc.match(/<p className="disclaimer"[^>]*>([\s\S]*?)<\/p>\s*<\/main>/);
+    assert.ok(vpMatch, "Viewport.jsx must render <p className=\"disclaimer\"> unconditionally at the bottom of <main>");
+    assert.match(vpMatch[1], /Experimental research tool/i);
+    assert.match(vpMatch[1], /life-safety/i);
+
+    // 2) App.jsx renders the standing disclaimer inside the Topology JSON mode viewport branch.
+    const topoStart = appSrc.indexOf("Topology JSON viewer");
+    assert.ok(topoStart > 0, "App.jsx must include the Topology JSON mode branch");
+    const topoTail = appSrc.slice(topoStart, topoStart + 1200);
+    const topoDisc = topoTail.match(/<p className="disclaimer"[^>]*>([\s\S]*?)<\/p>/);
+    assert.ok(topoDisc, "App.jsx must render <p className=\"disclaimer\"> in Topology JSON mode");
+    assert.match(topoDisc[1], /Experimental research tool/i);
+    assert.match(topoDisc[1], /life-safety/i);
+
+    // 3) CSS positions .disclaimer over .viewport.
+    assert.match(css, /\.viewport\s*\{[^}]*position:\s*relative;/);
+    assert.match(css, /\.disclaimer\s*\{[^}]*position:\s*absolute;/);
+  });
+
+  test("J1/J7 excluded-spaces notice (Claude 17:50 check): KIT 402/403 Dachboden and Vienna shafts report attic/low-headroom/shaft reasons instead of outside the building", async () => {
+    const { out: kitOut } = await buildExample("kit-ac20-institute.ifc");
+    const { out: viennaOut } = await buildExample("vienna-escape-route-model.ifc");
+    const { out: nibsOut } = await buildExample("nibs-clinic.ifc");
+
+    // 1) Results summary (workflowMode.js) must not label KIT Dachboden attic voids as "exterior/roof".
+    const kitSummary = summarizeResults({ graph: { outdoorSpaces: kitOut }, settings: {} });
+    const kitLine = kitSummary.notSimulated.find((s) => /Dachboden/i.test(s));
+    assert.ok(kitLine, `KIT notSimulated must list 402/403 Dachboden, got: ${JSON.stringify(kitSummary.notSimulated)}`);
+    assert.doesNotMatch(kitLine, /exterior\/roof|outside the building/i, `KIT Dachboden must not be called exterior/roof: "${kitLine}"`);
+    assert.match(kitLine, /attic|low-headroom/i, `KIT Dachboden must give the attic/low-headroom reason: "${kitLine}"`);
+
+    const viennaSummary = summarizeResults({ graph: { outdoorSpaces: viennaOut }, settings: {} });
+    const viennaLine = viennaSummary.notSimulated.join(" | ");
+    assert.doesNotMatch(viennaLine, /exterior\/roof|outside the building/i, `Vienna shafts/low-headroom voids must not be called exterior/roof: "${viennaLine}"`);
+
+    const nibsSummary = summarizeResults({ graph: { outdoorSpaces: nibsOut }, settings: {} });
+    const nibsLine = nibsSummary.notSimulated.join(" | ");
+    assert.match(nibsLine, /outside|exterior|roof/i, `NIBS 3R01..3R04 ROOF spaces must still report exterior/roof reason: "${nibsLine}"`);
+
+    // 2) Graph panel OutdoorNotice (Panels.jsx) must distinguish attic/low-headroom voids and service shafts from spaces outside the building.
+    const panelsSrc = fs.readFileSync(path.join(SRC, "ui/Panels.jsx"), "utf8").replace(/\r\n/g, "\n");
+    const noticeMatch = panelsSrc.match(/export function OutdoorNotice[\s\S]*?\n\}/);
+    assert.ok(noticeMatch, "Panels.jsx must export OutdoorNotice");
+    assert.doesNotMatch(
+      noticeMatch[0],
+      /const roofs = spaces\.filter\(\(s\) => !s\.why\.startsWith\("named as a void"\)\)/,
+      "OutdoorNotice must not lump attic/low-headroom/shaft spaces into 'spaces outside the building'",
+    );
+    assert.match(
+      noticeMatch[0],
+      /describeExcludedSpaces|attic|low-headroom/i,
+      "OutdoorNotice must surface accurate attic/low-headroom categories",
+    );
   });
 });

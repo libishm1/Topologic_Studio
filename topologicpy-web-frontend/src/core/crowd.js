@@ -688,6 +688,8 @@ export function simulateCrowd(graph, opts = {}) {
     blocked = null,
     stairGap = 0.9,
     shelterArea = Infinity,
+    leaveAtExit = false,
+    excludeStart = null,
     closes = null,
     replan = 2,
     choice = "quickest",
@@ -741,13 +743,15 @@ export function simulateCrowd(graph, opts = {}) {
   const isExit = new Uint8Array(n);
   for (const e of exits) if (e >= 0) isExit[e] = 1;
 
-  // Where people are: walkable nodes that reach an exit (not doors, stairs
-  // or lifts), as many as the floor's area holds at the occupant area.
+  // Where people are: indoor walkable nodes that reach an exit (not doors,
+  // stairs, lifts or exterior slabs), as many as the floor's area holds at the
+  // occupant area. Exterior slabs stay walkable as routes in the graph.
+  const exterior = excludeStart ?? graph.exterior ?? null;
   const rand = random(seed);
   const places = [];
   let unreached = 0;
   for (let v = 0; v < n; v += 1) {
-    if (kinds[v] === KIND_DOOR || kinds[v] === KIND_STAIR || kinds[v] === KIND_LIFT || isExit[v]) continue;
+    if (kinds[v] === KIND_DOOR || kinds[v] === KIND_STAIR || kinds[v] === KIND_LIFT || isExit[v] || exterior?.[v]) continue;
     if (Number.isFinite(dist[v])) places.push(v);
     else unreached += 1;
   }
@@ -820,15 +824,44 @@ export function simulateCrowd(graph, opts = {}) {
   const planKey = (a, b) => `${Math.round(a / step)},${Math.round(b / step)}`;
   const building = new Set();
   for (let v = 0; v < n; v += 1) {
+    // Exterior slabs (patios, entrance aprons) are already outside the building.
+    if (exterior?.[v]) continue;
     const a = Math.round(graph.nodes[v * 3 + h1] / step), b = Math.round(graph.nodes[v * 3 + h2] / step);
     for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) building.add(`${a + i},${b + j}`);
   }
+  // Indoor footprint at a given exit's storey height (so upper overhangs do not block ground-level exits).
+  const levelFootprints = new Map();
+  const levelBuilding = (y) => {
+    const bucket = Math.round(y * 2);
+    let cells = levelFootprints.get(bucket);
+    if (cells) return cells;
+    cells = new Set();
+    for (let v = 0; v < n; v += 1) {
+      if (exterior?.[v]) continue;
+      if (Math.abs(pointOf(v)[up] - y) > 2.2) continue;
+      const a = Math.round(graph.nodes[v * 3 + h1] / step), b = Math.round(graph.nodes[v * 3 + h2] / step);
+      for (let i = -1; i <= 1; i += 1) for (let j = -1; j <= 1; j += 1) cells.add(`${a + i},${b + j}`);
+    }
+    levelFootprints.set(bucket, cells);
+    return cells;
+  };
   const indoors = (q) => building.has(planKey(q[h1], q[h2]));
+  // Whether a straight line from an exit p to gathering point q stays off indoor spaces at p's level past the doorway.
+  const segmentClear = (p, q, cells, startR = Math.max(step * 2, 1.0)) => {
+    const len = Math.hypot(q[h1] - p[h1], q[h2] - p[h2]);
+    const inc = step * 0.5;
+    for (let r = startR; r < len; r += inc) {
+      const f = r / len;
+      if (cells.has(planKey(p[h1] + (q[h1] - p[h1]) * f, p[h2] + (q[h2] - p[h2]) * f))) return false;
+    }
+    return true;
+  };
   // How much of the building a gathering place `reach` m from p along `dir` meets: on the
-  // way to it (past the doorway's own cells) and where its first people stand.
-  const meets = (p, dir, reach) => {
+  // way to it (at the exit's level, past the doorway's own cells) and where its first people stand.
+  const meets = (p, dir, reach, cells) => {
     let hits = 0;
-    for (let r = 1.5; r < reach; r += step) if (building.has(planKey(p[h1] + dir[h1] * r, p[h2] + dir[h2] * r))) hits += 1;
+    const inc = step * 0.5;
+    for (let r = Math.max(step * 2, 1.0); r < reach; r += inc) if (cells.has(planKey(p[h1] + dir[h1] * r, p[h2] + dir[h2] * r))) hits += 1;
     const c1 = p[h1] + dir[h1] * reach, c2 = p[h2] + dir[h2] * reach;
     for (let a = -GATHER_CLEAR; a <= GATHER_CLEAR + 1e-9; a += step)
       for (let b = -GATHER_CLEAR; b <= GATHER_CLEAR + 1e-9; b += step) if (a * a + b * b <= GATHER_CLEAR * GATHER_CLEAR && building.has(planKey(c1 + a, c2 + b))) hits += 1;
@@ -837,10 +870,22 @@ export function simulateCrowd(graph, opts = {}) {
   const outward = (e) => {
     if (gather.has(e)) return gather.get(e);
     const p = pointOf(e);
+    const cells = levelBuilding(p[up]);
     const d = [0, 0, 0];
+    // Prefer indoor neighbours when estimating the outward normal so a porch or patio beyond the door does not cancel it.
+    let usedIndoor = false;
     for (let k = indptr[e]; k < indptr[e + 1]; k += 1) {
-      const q = pointOf(neighbours[k]);
+      const nb = neighbours[k];
+      if (exterior?.[nb]) continue;
+      usedIndoor = true;
+      const q = pointOf(nb);
       for (let c = 0; c < 3; c += 1) if (c !== up) d[c] += p[c] - q[c];
+    }
+    if (!usedIndoor) {
+      for (let k = indptr[e]; k < indptr[e + 1]; k += 1) {
+        const q = pointOf(neighbours[k]);
+        for (let c = 0; c < 3; c += 1) if (c !== up) d[c] += p[c] - q[c];
+      }
     }
     let norm = Math.hypot(d[0], d[1], d[2]);
     if (norm < 1e-9) {
@@ -862,7 +907,7 @@ export function simulateCrowd(graph, opts = {}) {
     let dir = first, reach = GATHER_REACH[0], least = Infinity;
     search: for (const r of GATHER_REACH)
       for (const w of ways) {
-        const hits = meets(p, w, r);
+        const hits = meets(p, w, r, cells);
         if (hits < least) [dir, reach, least] = [w, r, hits];
         if (hits === 0) break search;
       }
@@ -870,7 +915,7 @@ export function simulateCrowd(graph, opts = {}) {
     // The horizontal perpendicular: dir rotated a quarter turn about up.
     side[h1] = -dir[h2];
     side[h2] = dir[h1];
-    const g = { centre: p.map((x, c) => (c === up ? x : x + dir[c] * reach)), above: p[up] - ground, dir, side, people: 0, last: 0, spots: [], here: [], next: 0 };
+    const g = { door: p, cells, centre: p.map((x, c) => (c === up ? x : x + dir[c] * reach)), reach, clear: least === 0, above: p[up] - ground, dir, side, people: 0, last: 0, spots: [], here: [], next: 0 };
     gather.set(e, g);
     return g;
   };
@@ -886,17 +931,33 @@ export function simulateCrowd(graph, opts = {}) {
     if (j >= shelter) goneAt[g.here[j - shelter]] = t;
     const k = j % shelter;
     if (g.spots[k] === undefined) {
-      // The sunflower's places that fall on the building are passed over, so a large
-      // crowd spreads along the outside of the wall and not back through it.
+      // Pass over places on the building or whose straight walk from the exit crosses back over indoor spaces.
       let place = null;
-      for (let tries = 0; tries < 4000; tries += 1) {
-        const m = g.next;
-        g.next += 1;
+      let fallback = null;
+      let fallbackNext = g.next + 1;
+      let cursor = g.next;
+      const minForward = Math.min(1.5, g.reach * 0.5);
+      for (let tries = 0; tries < 2000; tries += 1) {
+        const m = cursor;
+        cursor += 1;
         const r = 0.45 * Math.sqrt(m + 0.5), a = m * 2.399963;
-        place = g.centre.map((x, c) => x + r * (Math.cos(a) * g.dir[c] + Math.sin(a) * g.side[c]));
-        if (!indoors(place)) break;
+        const cand = g.centre.map((x, c) => x + r * (Math.cos(a) * g.dir[c] + Math.sin(a) * g.side[c]));
+        if (indoors(cand)) continue;
+        const fwd = (cand[h1] - g.door[h1]) * g.dir[h1] + (cand[h2] - g.door[h2]) * g.dir[h2];
+        const lat = Math.abs((cand[h1] - g.door[h1]) * g.side[h1] + (cand[h2] - g.door[h2]) * g.side[h2]);
+        if (fwd < minForward || lat > 0.7 * fwd) continue;
+        if (!fallback) {
+          fallback = cand;
+          fallbackNext = cursor;
+        }
+        if (segmentClear(g.door, cand, g.cells)) {
+          place = cand;
+          g.next = cursor;
+          break;
+        }
       }
-      extra.push(place);
+      if (!place) g.next = fallbackNext;
+      extra.push(place || fallback || g.centre);
       g.spots[k] = n + extra.length - 1;
     }
     return g.spots[k];
@@ -1335,12 +1396,18 @@ export function simulateCrowd(graph, opts = {}) {
       leftAt[v] = t0;
       load[v] -= 1;
       if (isExit[u]) {
-        // Out: on to the gathering place, and the exit is free at once.
         const g = outward(u);
-        const p = spot(g, i, arrive);
-        const q = extra[p - n], e = pointOf(u);
-        const walk = Math.hypot(q[0] - e[0], q[1] - e[1], q[2] - e[2]);
-        segs[i].push(arrive, arrive + walk / vmax[i], u, p);
+        if (leaveAtExit) {
+          // Out: person leaves the scene at the exit door without gathering in a ring outside.
+          g.people += 1;
+          goneAt[i] = arrive;
+        } else {
+          // Out: on to the gathering place, and the exit is free at once.
+          const p = spot(g, i, arrive);
+          const q = extra[p - n], e = pointOf(u);
+          const walk = Math.hypot(q[0] - e[0], q[1] - e[1], q[2] - e[2]);
+          segs[i].push(arrive, arrive + walk / vmax[i], u, p);
+        }
         exitOf[i] = u;
         outAt[i] = arrive;
         if (trees) passed[exitIndex.get(u)] += 1;

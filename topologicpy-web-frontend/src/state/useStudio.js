@@ -163,6 +163,9 @@ export const DEFAULT_SETTINGS = {
   // The wheelchair audit (core/accessAudit.js): its profile, and its map on the floors once run.
   accessProfile: "icc",
   accessOverlay: true,
+  // Agents leave the scene once they pass an exit door (Dr Jabi, 2026-11-25, J2);
+  // turn off to gather outside each exit instead.
+  crowdLeaveAtExit: true,
   // Gathering places hold crowdShelterArea m^2 of people when on; once full,
   // the earliest there fade as newcomers arrive.
   crowdShelterOn: false,

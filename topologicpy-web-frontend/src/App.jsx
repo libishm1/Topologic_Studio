@@ -1041,6 +1041,8 @@ export default function App() {
         kinds: local.kinds,
         // Each stair node's real width (core/lattice.js), for the crowd's stair capacity (core/crowd.js passageFlow).
         widths: local.widths,
+        // Exterior floor slabs (patios, entrance aprons): walkable as routes, excluded from crowd start places (J2).
+        exterior: local.exterior,
         blocked: local.blocked,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
@@ -2961,6 +2963,7 @@ export default function App() {
           settings.useWalls,
           settings.departAfter,
           crowdShelter,
+          settings.crowdLeaveAtExit,
           crowdFireKey,
           settings.crowdChoice,
           settings.crowdFluctuate,
@@ -2993,6 +2996,7 @@ export default function App() {
     useWalls: settings.useWalls,
     departAfter: settings.departAfter,
     shelter: crowdShelter,
+    leaveAtExit: settings.crowdLeaveAtExit !== false,
     choice: settings.crowdChoice,
     // Randomness in how people move (core/crowd.js; off by default) and how many seeds to run with it.
     motion: { fluctuate: settings.crowdFluctuate, steps: settings.crowdSteps },
@@ -3039,7 +3043,7 @@ export default function App() {
       setCrowdState(done.state);
       return undefined;
     }
-    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf } = crowdInputsRef.current;
+    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, leaveAtExit, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf } = crowdInputsRef.current;
     let live = true;
     const finish = (state) => {
       if (!live) return;
@@ -3070,6 +3074,7 @@ export default function App() {
             blocked: useWalls ? graph.blocked : null,
             start: [departAfter, departAfter + 10],
             shelterArea: shelter > 0 ? shelter : Infinity,
+            leaveAtExit: Boolean(leaveAtExit),
             closes: fire,
             smoke,
             smokeSpeed: smoke ? "frantzichNilsson" : null,

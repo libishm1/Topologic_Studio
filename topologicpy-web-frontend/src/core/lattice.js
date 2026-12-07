@@ -1199,6 +1199,33 @@ export function buildLatticeGraph({
     }
   }
 
+  // Exterior floor slabs (patios, entrance aprons, exterior overhangs):
+  // when the model carries indoor IfcSpaces, floor nodes outside every kept
+  // space footprint (allowing a 0.2 m wall-face margin) stay walkable for
+  // routing, but are flagged so crowd simulations do not start occupants
+  // outside the building (Dr Jabi, 2026-11-25, J2).
+  const exterior = new Uint8Array(total);
+  let exteriorNodes = 0;
+  if (spaceGrid) {
+    const margin = 0.2;
+    for (let n = 0; n < total; n += 1) {
+      if (kinds[n] !== KIND_FLOOR) continue;
+      const pu = points[n * 3 + h0];
+      const pv = points[n * 3 + h1];
+      const fh = heights[n];
+      const inside =
+        spaceGrid.containsSpaceFloor(pu, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu + margin, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu - margin, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu, pv + margin, fh) ||
+        spaceGrid.containsSpaceFloor(pu, pv - margin, fh);
+      if (!inside) {
+        exterior[n] = 1;
+        exteriorNodes += 1;
+      }
+    }
+  }
+
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   let stairNodes = 0, doorNodes = 0, liftNodes = 0, blockedCount = 0;
   for (let n = 0; n < total; n += 1) {
@@ -1213,6 +1240,8 @@ export function buildLatticeGraph({
     kinds: kinds.slice(0, total),
     // Each stair node's real width, m (0 elsewhere).
     widths: widths.slice(0, total),
+    // 1 on exterior floor nodes (patios, entrance aprons) kept walkable as routes but excluded from crowd start places.
+    exterior,
     blocked: outBlocked,
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of
@@ -1231,6 +1260,7 @@ export function buildLatticeGraph({
       nodes: total,
       edges: outEdges.length / 2,
       prunedNodes: pruned,
+      exteriorNodes,
       wallFaceNodes: hugged,
       stairNodes,
       stairEnds,

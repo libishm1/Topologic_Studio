@@ -10,6 +10,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 
 import { graphIsSplit, reachablePct } from "../core/graph.js";
+import { describeExcludedSpaces } from "../core/outdoorSpaces.js";
 import { RL_MAX_STEPS } from "../core/rl.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
@@ -98,20 +99,15 @@ export function PartsNotice({ stats, brief = false }) {
 }
 
 /**
- * The spaces left out of the walkable floors (core/outdoorSpaces.js): roofs
- * drawn as rooms that no door opens onto, and voids.
+ * The spaces left out of the walkable floors (core/outdoorSpaces.js): exterior
+ * spaces with no door onto them, attic/low-headroom voids, service shafts, and voids.
  */
 export function OutdoorNotice({ spaces }) {
-  if (!spaces?.length) return null;
-  const voids = spaces.filter((s) => s.why.startsWith("named as a void"));
-  const roofs = spaces.filter((s) => !s.why.startsWith("named as a void"));
-  const names = (list) => [...new Set(list.map((s) => s.name).filter(Boolean))].slice(0, 3).join(", ");
-  const parts = [];
-  if (roofs.length) parts.push(`${roofs.length} space${roofs.length === 1 ? "" : "s"} outside the building that no door opens onto${names(roofs) ? ` (${names(roofs)})` : ""}`);
-  if (voids.length) parts.push(`${voids.length} void${voids.length === 1 ? "" : "s"}${names(voids) ? ` (${names(voids)})` : ""}`);
+  const { parts, hasOutside } = describeExcludedSpaces(spaces);
+  if (!parts.length) return null;
   return (
     <p className="field__hint">
-      Not walked on: {parts.join(", and ")}. A roof, terrace or balcony with a door onto it stays walkable.
+      Not walked on: {parts.join(", and ")}.{hasOutside ? " A roof, terrace or balcony with a door onto it stays walkable." : ""}
     </p>
   );
 }
@@ -1460,9 +1456,9 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
         checked={settings.crowd}
         disabled={!ready}
         onChange={(on) => setSettings({ crowd: on })}
-        hint={`Everyone on the floors walks out by ${
+        hint={`Everyone inside walks out by ${
           settings.crowdChoice === "nearest" ? "the nearest exit" : "the exit that gets them out soonest"
-        } and gathers outside it${settings.crowdRate > 1 ? ", played faster than real time" : ""}.`}
+        }${settings.crowdLeaveAtExit !== false ? " and leaves at the exit" : " and gathers outside it"}${settings.crowdRate > 1 ? ", played faster than real time" : ""}.`}
       />
       {settings.crowd && (
         <>
@@ -1606,18 +1602,28 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
             />
           )}
           <Toggle
-            label="Full gathering places clear"
-            checked={settings.crowdShelterOn}
-            onChange={(crowdShelterOn) => setSettings({ crowdShelterOn })}
-            hint="A gathering place holds only what its area takes, about 0.64 m² a person standing; once it is full, the earliest there fade away as newcomers arrive."
+            label="Agents leave at exits"
+            checked={settings.crowdLeaveAtExit !== false}
+            onChange={(crowdLeaveAtExit) => setSettings({ crowdLeaveAtExit })}
+            hint="People fade out once they pass an exit door instead of standing in a gathering circle outside. Turn off to show gathering places outside each exit."
           />
-          {settings.crowdShelterOn && (
-            <SelectField
-              label="Each gathering place"
-              value={String(settings.crowdShelterArea)}
-              onChange={(value) => setSettings({ crowdShelterArea: Number(value) })}
-              options={[10, 25, 50, 100].map((a) => ({ value: String(a), label: `${a} m², about ${Math.floor(a / 0.636)} people` }))}
-            />
+          {settings.crowdLeaveAtExit === false && (
+            <>
+              <Toggle
+                label="Full gathering places clear"
+                checked={settings.crowdShelterOn}
+                onChange={(crowdShelterOn) => setSettings({ crowdShelterOn })}
+                hint="A gathering place holds only what its area takes, about 0.64 m² a person standing; once it is full, the earliest there fade away as newcomers arrive."
+              />
+              {settings.crowdShelterOn && (
+                <SelectField
+                  label="Each gathering place"
+                  value={String(settings.crowdShelterArea)}
+                  onChange={(value) => setSettings({ crowdShelterArea: Number(value) })}
+                  options={[10, 25, 50, 100].map((a) => ({ value: String(a), label: `${a} m², about ${Math.floor(a / 0.636)} people` }))}
+                />
+              )}
+            </>
           )}
           </Disclosure>
           {crowd?.busy && <p className="field__hint">Working out everyone&apos;s walk…</p>}
@@ -1637,7 +1643,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               <p className="field__hint" aria-live="off">
                 {/* The playback runs on a little past the last one out, for their walk to the gathering place: the clock stops at the total, and both are rounded as the notice below is. */}
                 {Math.min(Math.round(crowd.time), Math.round(result.lastOut))} s of {Math.round(result.lastOut)} s
-                {crowd.time > result.lastOut ? " (the last is out; they walk on to where they gather)" : ""}
+                {crowd.time > result.lastOut ? (settings.crowdLeaveAtExit !== false ? " (everyone is out)" : " (the last is out; they walk on to where they gather)") : ""}
                 {settings.crowdWithFire ? ", on the fire's clock" : settings.crowdRate > 1 ? `, at ${settings.crowdRate} times real time` : ""}.
               </p>
               <p className="field__hint">
