@@ -32,6 +32,7 @@ import { heatMapSVG } from "./heatFigure.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
+import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { crowdObject } from "./crowd.js";
 
 /** Categories that are not building elements: the spatial structure, openings, annotations. */
@@ -1300,12 +1301,30 @@ export class ViewerManager {
     // them as ceilings (without them a plume rose past the heads to the slab).
     const ceilingIds = await withPredefinedType(this.model, ids.coverings || [], "CEILING").catch(() => []);
 
-    // Slabs typed ROOF are walkable surfaces but not floors: 7% of C20's
-    // graph and 14% of ISSUE_159's, and two of C20's separate parts
-    // (wiki/research/ifc-handling-survey-2026-10-27.md, item 2). Untyped roofs
-    // are still caught by the height rule in lattice.js.
-    const roofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF").catch(() => []));
-    const floorIds = roofs.size ? ids.floors.filter((id) => !roofs.has(id)) : ids.floors;
+    // Walkable surface classification (J1, core/walkableFilter.js): drop IfcRoof,
+    // slabs typed ROOF, slabs/plates named as roofs or canopies, non-flooring
+    // coverings and glazed curtain panels. Slabs typed LANDING stay walkable and
+    // bypass the storey-elevation cut; roof-named slabs still join roofMeshes so
+    // the fire solver keeps them as ceilings.
+    const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF").catch(() => []));
+    const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
+    const floorRecById = new Map(floorRecords.map((r) => [r.itemId, r]));
+    const roofs = new Set(explicitRoofs);
+    const trueRoofIds = new Set([...explicitRoofs, ...(ids.roofElements || [])]);
+    const landingIds = new Set();
+    const floorIds = [];
+    for (const id of ids.floors) {
+      if (explicitRoofs.has(id)) continue;
+      const rec = floorRecById.get(id);
+      const cls = classifyWalkableElement(rec ? { type: rec.type, predefined: rec.predefined, name: rec.name } : {});
+      if (cls.walkable) {
+        floorIds.push(id);
+        if (cls.landing) landingIds.add(id);
+      } else if (cls.bucket === "roof") {
+        roofs.add(id);
+        if (cls.trueRoof) trueRoofIds.add(id);
+      }
+    }
 
     // Parts aggregated into stairs and ramps (IfcRelAggregates) are stair
     // geometry: S_Office's IfcStairs have none of their own, only proxies for
@@ -1364,6 +1383,9 @@ export class ViewerManager {
     const slabsWithMeshes = new Set(floors.map((m) => m.itemId));
     const floorParts = await layersOf(floorIds.filter((id) => !slabsWithMeshes.has(id)));
     if (floorParts.length) floors.push(...(await extractMeshes(this.model, floorParts, world)));
+    for (const m of floors) if (landingIds.has(m.itemId)) m.landing = true;
+    const trueRoofParts = new Set(await layersOf([...trueRoofIds]));
+    for (const m of roofMeshes) m.trueRoof = trueRoofIds.has(m.itemId) || trueRoofParts.has(m.itemId);
 
     done({
       ceilings: ceilings.length,

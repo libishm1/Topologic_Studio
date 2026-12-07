@@ -944,12 +944,18 @@ export default function App() {
       studio.setLoadState({ busy: true, stage: "sampling", detail: null });
 
       // Spaces outside the building that no door opens onto (roofs drawn as
-      // rooms) and voids are not floor to walk on (core/outdoorSpaces.js).
+      // rooms), voids, service shafts and low-headroom attic voids are not
+      // floor to walk on (core/outdoorSpaces.js).
       let outdoor = [];
       if (geometry.spaces?.length) {
         const { outdoorSpaces } = await import("./core/outdoorSpaces.js");
         if (!latest()) return;
-        const names = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
+        const names = new Map(
+          (studio.semantics?.spaces || []).map((sp) => [
+            sp.id,
+            [sp.name, sp.longName].filter(Boolean).join(" ") || sp.longName || sp.name,
+          ]),
+        );
         outdoor = await timer.run("outdoor", async () =>
           outdoorSpaces(geometry.spaces, {
             names,
@@ -963,6 +969,12 @@ export default function App() {
         if (!latest()) return;
       }
       const leftOut = new Set(outdoor.map((s) => s.id));
+      const shift = levelShift || ((await viewer.getCoordinationMatrix?.())?.[13] ?? 0);
+      if (!latest()) return;
+      const storeys = (studio.semantics?.storeys || []).map((s) => ({
+        name: s.name || "",
+        elevation: s.elevation + shift,
+      }));
 
       // The worker receives copies so the cached geometry survives transfer.
       const clone = (meshes) =>
@@ -970,6 +982,8 @@ export default function App() {
           // itemId must survive: the worker groups door meshes by it, and
           // without it a single door yields a waypoint per sub-mesh.
           itemId: mesh.itemId,
+          ...(mesh.landing ? { landing: true } : {}),
+          ...(mesh.trueRoof === false ? { trueRoof: false } : {}),
           positions: mesh.positions.slice(),
           indices: mesh.indices.slice(),
         }));
@@ -983,6 +997,10 @@ export default function App() {
         // Lifts, escalators and stair cores (src/core/cores.js).
         coreMeshes: clone(geometry.coreMeshes || []),
         cores: geometry.cores || [],
+        // Overhead roofs, ceilings and shifted storeys for J1 walkable-surface filtering.
+        roofMeshes: clone(geometry.roofMeshes || []),
+        ceilings: clone(geometry.ceilings || []),
+        storeys,
         useLifts: settings.useLifts,
         upAxis: settings.upAxis,
         floorSpacing: settings.floorSpacing,
@@ -993,7 +1011,7 @@ export default function App() {
         columnGap: settings.columnGap,
       };
       const transfers = [];
-      for (const key of ["floors", "stairs", "doors", "walls", "spaces", "obstacles", "coreMeshes"]) {
+      for (const key of ["floors", "stairs", "doors", "walls", "spaces", "obstacles", "coreMeshes", "roofMeshes", "ceilings"]) {
         for (const mesh of payload[key]) {
           transfers.push(mesh.positions.buffer, mesh.indices.buffer);
         }
@@ -1107,7 +1125,7 @@ export default function App() {
       }
       if (latest()) studio.setLoadState({ busy: false, stage: null, detail: null });
     }
-  }, [reportError, sample, setSettings, settings, studio, toast, dropPlan, colours, markFound, endFireStart, setTab]);
+  }, [reportError, sample, setSettings, settings, studio, toast, dropPlan, colours, markFound, endFireStart, setTab, levelShift]);
 
   /**
    * Server-backed actions need the backend up. They always name the graph on

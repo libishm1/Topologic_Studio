@@ -4,6 +4,7 @@
  */
 import { coreItems } from "../topologicpy-web-frontend/src/core/cores.js";
 import { ifcSemantics } from "../topologicpy-web-frontend/src/core/ifcSemantics.js";
+import { classifyWalkableElement } from "../topologicpy-web-frontend/src/core/walkableFilter.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -23,10 +24,6 @@ const GROUPS = {
   spaces: ["IFCSPACE"],
   // Solid at walking height besides walls: cut with them (see lattice.js).
   obstacles: ["IFCWINDOW", "IFCRAILING", "IFCCOLUMN", "IFCCURTAINWALL", "IFCMEMBER", "IFCPLATE"],
-};
-const isWalkableCovering = (api, model, id) => {
-  const value = api.GetLine(model, id)?.PredefinedType?.value;
-  return value === "FLOORING";
 };
 
 /**
@@ -229,7 +226,7 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
   const extracted = new Set([...stairIds, ...stairPartIds, ...idsOf(api, model, GROUPS.spaces)]);
   const coreMeshIds = out.cores.map((core) => core.itemId).filter((id) => !extracted.has(id));
 
-  const meshesOf = (mesh, meshes) => {
+  const meshesOf = (mesh, meshes, extra = null) => {
     const placed = mesh.geometries;
     for (let g = 0; g < placed.size(); g += 1) {
       const pg = placed.get(g);
@@ -246,32 +243,39 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
         positions[v * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
       }
       const type = api.GetNameFromTypeCode(api.GetLineType(model, mesh.expressID));
-      meshes.push({ positions, indices: Uint32Array.from(index), itemId: mesh.expressID, type });
+      meshes.push({ positions, indices: Uint32Array.from(index), itemId: mesh.expressID, type, ...(extra || {}) });
       geom.delete?.();
     }
   };
+
+  const classifyId = (id) => {
+    const line = api.GetLine(model, id);
+    const type = api.GetNameFromTypeCode(api.GetLineType(model, id));
+    return classifyWalkableElement({
+      type,
+      predefinedType: value(line?.PredefinedType) ?? "",
+      name: value(line?.Name) ?? "",
+      objectType: value(line?.ObjectType) ?? "",
+    });
+  };
+  const roofNamedIds = new Set();
 
   for (const [group, names] of Object.entries(GROUPS)) {
     const types = names.map((n) => WebIFC[n]).filter((t) => typeof t === "number");
     const meshes = [];
     api.StreamAllMeshesWithTypes(model, types, (mesh) => {
-      // Slabs typed ROOF are not floors (as the site does, ViewerManager.js);
-      // the fire solver takes them as roofs.
-      if (
-        group === "floors" &&
-        api.GetLineType(model, mesh.expressID) === WebIFC.IFCSLAB &&
-        api.GetLine(model, mesh.expressID)?.PredefinedType?.value === "ROOF"
-      ) {
-        meshesOf(mesh, (out.roofs ||= []));
-        return;
-      }
-      if (
-        api.GetLineType(model, mesh.expressID) === WebIFC.IFCCOVERING &&
-        !isWalkableCovering(api, model, mesh.expressID)
-      ) {
-        // Suspended ceilings: not floors, but the ceilings the heads hang
-        // from and the fire's gas meets (as the site does, ViewerManager.js).
-        if (api.GetLine(model, mesh.expressID)?.PredefinedType?.value === "CEILING") meshesOf(mesh, (out.ceilings ||= []));
+      if (group === "floors") {
+        const cls = classifyId(mesh.expressID);
+        if (!cls.walkable) {
+          if (cls.bucket === "roof") {
+            roofNamedIds.add(mesh.expressID);
+            meshesOf(mesh, (out.roofs ||= []), { trueRoof: cls.trueRoof });
+          } else if (cls.bucket === "ceiling") {
+            meshesOf(mesh, (out.ceilings ||= []));
+          }
+          return;
+        }
+        meshesOf(mesh, meshes, cls.landing ? { landing: true } : null);
         return;
       }
       meshesOf(mesh, meshes);
@@ -280,22 +284,32 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
     out[group] = meshes;
   }
   // Layered elements, as the site reads them (ViewerManager.extractEgressGeometry):
-  // walls and roofs (slabs typed ROOF and IfcRoof elements, which the site
-  // takes as roofs) take their IfcRelAggregates parts; a slab takes its parts
-  // only when it has no geometry of its own.
+  // walls and roofs (slabs typed ROOF, roof-named slabs and IfcRoof elements)
+  // take their IfcRelAggregates parts; a slab takes its parts only when it has
+  // no geometry of its own.
   const skipParts = new Set([...own, ...idsOf(api, model, [...GROUPS.obstacles, ...GROUPS.spaces])]);
   const layersOf = (parents) => [...new Set([...aggregatedParts(api, model, parents).values()].flat())].filter((id) => !skipParts.has(id));
-  const roofSlabs = idsOf(api, model, ["IFCSLAB"]).filter((id) => api.GetLine(model, id)?.PredefinedType?.value === "ROOF");
+  const roofSlabs = idsOf(api, model, ["IFCSLAB"]).filter((id) => !classifyId(id).walkable);
+  const trueRoofSlabs = roofSlabs.filter((id) => classifyId(id).trueRoof);
   const roofElements = idsOf(api, model, ["IFCROOF"]);
   const wallParts = layersOf(idsOf(api, model, GROUPS.walls));
   if (wallParts.length) api.StreamMeshes(model, wallParts, (mesh) => meshesOf(mesh, out.walls));
   const roofParts = layersOf([...roofSlabs, ...roofElements]);
+  const trueRoofParts = new Set(layersOf([...trueRoofSlabs, ...roofElements]));
   const roofOwn = roofElements.filter((id) => !skipParts.has(id));
-  if (roofOwn.length || roofParts.length) api.StreamMeshes(model, [...roofOwn, ...roofParts], (mesh) => meshesOf(mesh, (out.roofs ||= [])));
+  const trueRoofSet = new Set([...roofOwn, ...trueRoofParts]);
+  if (roofOwn.length || roofParts.length) {
+    api.StreamMeshes(model, [...roofOwn, ...roofParts], (mesh) =>
+      meshesOf(mesh, (out.roofs ||= []), { trueRoof: trueRoofSet.has(mesh.expressID) }),
+    );
+  }
   const slabsWithMeshes = new Set((out.floors || []).map((m) => m.itemId));
-  const bareSlabs = idsOf(api, model, ["IFCSLAB"]).filter((id) => !slabsWithMeshes.has(id) && !roofSlabs.includes(id));
+  const bareSlabs = idsOf(api, model, ["IFCSLAB"]).filter((id) => !slabsWithMeshes.has(id) && !roofSlabs.includes(id) && !roofNamedIds.has(id));
   const floorParts = layersOf(bareSlabs);
   if (floorParts.length) api.StreamMeshes(model, floorParts, (mesh) => meshesOf(mesh, out.floors));
+  out.roofHeadroom = (out.roofs || []).filter((m) => m.trueRoof !== false);
+  const coordMat = api.GetCoordinationMatrix(model);
+  out.coordShiftY = Array.isArray(coordMat) && Number.isFinite(coordMat[13]) ? coordMat[13] : 0;
   out.layers = { wallParts: wallParts.length, roofParts: roofParts.length, roofElements: roofOwn.length, floorParts: floorParts.length };
   out.coreMeshes = [];
   if (coreMeshIds.length) api.StreamMeshes(model, coreMeshIds, (mesh) => meshesOf(mesh, out.coreMeshes));

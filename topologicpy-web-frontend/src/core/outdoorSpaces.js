@@ -20,6 +20,7 @@
  */
 import { roomsFromSpaces } from "./sprinklers.js";
 import { VOID_NAME } from "./spaceFloors.js";
+import { ALWAYS_NON_WALKABLE_SPACE_NAME, DEFAULT_MIN_HEADROOM, NON_WALKABLE_SPACE_NAME } from "./walkableFilter.js";
 
 /** A name for a void drawn as a space: its bottom is no floor (spaceFloors.js, which the fire grid and the sprinklers share). */
 export { VOID_NAME };
@@ -58,30 +59,20 @@ function boxes(meshes) {
  *                       meshes; ceilings, walls, doors: meshes; upAxis
  * @returns {Array<{id, name: string|null, why: string}>}
  */
-export function outdoorSpaces(spaces, { names = null, overhead = [], ceilings = [], walls = [], doors = [], upAxis = "y" } = {}) {
+export function outdoorSpaces(
+  spaces,
+  { names = null, overhead = [], ceilings = [], walls = [], doors = [], upAxis = "y", minHeadroom = DEFAULT_MIN_HEADROOM } = {},
+) {
   if (!spaces?.length) return [];
   const up = UP[upAxis] ?? 1;
   const [h0, h1] = [0, 1, 2].filter((c) => c !== up);
   const nameOf = (id) => (names instanceof Map ? names.get(id) : names?.[id]) ?? null;
   const out = [];
-  const voids = new Set();
-  for (const id of new Set(spaces.map((m) => m.itemId))) {
-    const name = nameOf(id);
-    if (name && VOID_NAME.test(name)) {
-      voids.add(id);
-      out.push({ id, name, why: "named as a void: its bottom is no floor" });
-    }
-  }
-  const found = roomsFromSpaces(spaces, { upAxis, names, overhead, ceilings, walls });
-  const rooms = (found?.rooms ? found.rooms : found) || [];
-  const outside = rooms.filter((r) => r.outside && !voids.has(r.id));
-  if (!outside.length) return out;
+  const excluded = new Set();
   const spaceBox = boxes(spaces);
   const doorBoxes = [...boxes(doors).values()];
-  for (const room of outside) {
-    const s = spaceBox.get(room.id);
-    if (!s) continue;
-    const reached = doorBoxes.some(
+  const hasDoorOnto = (s) =>
+    doorBoxes.some(
       (d) =>
         Math.abs(d.lo[up] - s.lo[up]) < DOOR_LEVEL &&
         d.hi[h0] >= s.lo[h0] - DOOR_REACH &&
@@ -89,7 +80,42 @@ export function outdoorSpaces(spaces, { names = null, overhead = [], ceilings = 
         d.hi[h1] >= s.lo[h1] - DOOR_REACH &&
         d.lo[h1] <= s.hi[h1] + DOOR_REACH,
     );
-    if (!reached) out.push({ id: room.id, name: room.name ?? nameOf(room.id), why: "outside the building with no door onto it" });
+  for (const id of new Set(spaces.map((m) => m.itemId))) {
+    const name = nameOf(id);
+    if (name && VOID_NAME.test(name)) {
+      excluded.add(id);
+      out.push({ id, name, why: "named as a void: its bottom is no floor" });
+      continue;
+    }
+    if (name && ALWAYS_NON_WALKABLE_SPACE_NAME.test(name)) {
+      excluded.add(id);
+      out.push({ id, name, why: "service shaft or plenum: not a walkable room" });
+      continue;
+    }
+    const s = spaceBox.get(id);
+    if (!s) continue;
+    const height = s.hi[up] - s.lo[up];
+    if (doorBoxes.length > 0 && !hasDoorOnto(s)) {
+      if (name && NON_WALKABLE_SPACE_NAME.test(name)) {
+        excluded.add(id);
+        out.push({ id, name, why: "inaccessible attic or crawl void with no door onto it" });
+        continue;
+      }
+      if (height > 0.05 && height < minHeadroom) {
+        excluded.add(id);
+        out.push({ id, name, why: `low-headroom space (${height.toFixed(2)} m) with no door onto it` });
+        continue;
+      }
+    }
+  }
+  const found = roomsFromSpaces(spaces, { upAxis, names, overhead, ceilings, walls });
+  const rooms = (found?.rooms ? found.rooms : found) || [];
+  const outside = rooms.filter((r) => r.outside && !excluded.has(r.id));
+  if (!outside.length) return out;
+  for (const room of outside) {
+    const s = spaceBox.get(room.id);
+    if (!s) continue;
+    if (!hasDoorOnto(s)) out.push({ id: room.id, name: room.name ?? nameOf(room.id), why: "outside the building with no door onto it" });
   }
   return out;
 }
