@@ -182,6 +182,7 @@ export function Notes({ summary = "How it works", children }) {
 }
 
 export function Slider({ label, value, min, max, step, onChange, format, hint, disabled }) {
+  const hintId = useId();
   const display = format ? format(value) : value;
   return (
     <div className="field">
@@ -198,8 +199,9 @@ export function Slider({ label, value, min, max, step, onChange, format, hint, d
         disabled={disabled}
         onChange={(event) => onChange(Number(event.target.value))}
         aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
       />
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId}>{hint}</Hint>}
     </div>
   );
 }
@@ -260,37 +262,47 @@ export function NumberField({ label, value, onChange, hint, min, max, optional =
 }
 
 export function SelectField({ label, value, onChange, options, hint, disabled = false }) {
+  const hintId = useId();
   return (
     <div className="field">
       <div className="field__label">
         <span>{label}</span>
       </div>
-      <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} disabled={disabled}>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
+        disabled={disabled}
+      >
         {options.map((option) => (
           <option key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}
           </option>
         ))}
       </select>
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId}>{hint}</Hint>}
     </div>
   );
 }
 
 export function Toggle({ label, checked, onChange, hint, disabled }) {
+  const hintId = useId();
   return (
     <div className="field">
       <label className="toggle">
         <input
           type="checkbox"
+          role="switch"
           checked={checked}
           disabled={disabled}
+          aria-describedby={hint ? hintId : undefined}
           onChange={(event) => onChange(event.target.checked)}
         />
         <span className="toggle__track" aria-hidden="true" />
         <span className="toggle__label">{label}</span>
       </label>
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId}>{hint}</Hint>}
     </div>
   );
 }

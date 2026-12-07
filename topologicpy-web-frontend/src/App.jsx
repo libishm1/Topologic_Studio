@@ -4903,7 +4903,7 @@ export default function App() {
 
         <div className="header__group">
           <FieldNotesButton found={notes.found} onOpen={() => setNotesOpen(true)} />
-          <Button variant="ghost" onClick={toggleExplain} aria-pressed={explain} title={explain ? "Hide the explanations" : "Show the explanations beside each setting"}>
+          <Button variant="ghost" onClick={toggleExplain} aria-label="Explain" aria-pressed={explain} title={explain ? "Hide the explanations" : "Show the explanations beside each setting"}>
             <Icon name="info" size={18} />
             <span className="header__label">Explain</span>
           </Button>
@@ -5091,6 +5091,9 @@ export default function App() {
                 </div>
               </div>
             )}
+            <p className="disclaimer" role="note">
+              Experimental research tool, not tested for life-safety decisions. Use at your own risk.
+            </p>
           </div>
         )}
 

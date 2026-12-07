@@ -438,9 +438,10 @@
 /* ------------------------------------------------------ playback, legend */
 
 .overlay--bottom-center {
-  bottom: var(--space-3);
+  bottom: calc(var(--space-3) + 24px);
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 24px);
 }
 
 .playback {
@@ -448,11 +449,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  width: min(560px, calc(100vw - 48px));
+  width: min(356px, calc(100vw - 48px));
 }
 
 .playback__info {
-  flex: 1 1 220px;
+  flex: 1 1 170px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -947,7 +948,7 @@ details.legend[open] > .legend__summary {
 
   .overlay--bottom-left,
   .overlay--bottom-right {
-    bottom: var(--space-2);
+    bottom: calc(var(--space-2) + 34px);
   }
 
   .overlay--bottom-left {
@@ -972,6 +973,30 @@ details.legend[open] > .legend__summary {
 
   .step-heading {
     padding-top: var(--space-4);
+  }
+}
+
+@media (max-width: 480px) {
+  .header {
+    gap: 4px;
+    padding-inline: var(--space-2);
+  }
+
+  .header .brand {
+    display: none;
+  }
+
+  .header__group {
+    gap: 4px;
+  }
+
+  .header .btn {
+    padding: 0 10px;
+  }
+
+  .header .btn--icon {
+    width: 36px;
+    padding: 0;
   }
 }
 
@@ -1390,7 +1415,7 @@ details.legend[open] > .legend__summary {
 
 .hint__close:hover {
   background: var(--surface-3);
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 @media (max-width: 760px) {

@@ -47,7 +47,8 @@
      its soft background (the old #0f9d58 and #c2760a did not). */
   --success: #15803d;
   --success-soft: #dcfce7;
-  --warning: #a16207;
+  /* 5.9:1 on --warning-soft (#fef3c7) and 6.6:1 on white (the old #a16207 was 4.42:1 on --warning-soft). */
+  --warning: #92400e;
   --warning-soft: #fef3c7;
   --warning-text: #713f12;
   --danger: #b91c1c;
