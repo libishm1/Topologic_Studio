@@ -34,3 +34,26 @@ test("stair nodes between floors do not merge the storeys", () => {
   for (let k = 1; k < 10; k += 1) n.push(0, k * 0.3, 0); // a stair, one node per 0.3 m
   assert.deepEqual(storeysOf(n), [{ min: 0, max: 0 }, { min: 3, max: 3 }]);
 });
+
+test("empty nodes and degenerate peak <= ambient do not throw or hang", () => {
+  assert.deepEqual(storeysOf([]), []);
+  const fig = heatMapSVG({ nodes, edges, temperatures: new Map([[1, 20]]), ambient: 20, peak: 20 });
+  assert.ok(fig && fig.svg.length > 0);
+  assert.ok(!/NaN|undefined|Infinity/.test(fig.svg));
+});
+
+test("single-storey figure keeps width wide enough for legend label and accepts custom measureLabel", () => {
+  const oneFloorNodes = [0, 0, 0, 10, 0, 0, 10, 0, -4];
+  const oneFloorEdges = [0, 1, 1, 2];
+  const fig = heatMapSVG({
+    nodes: oneFloorNodes,
+    edges: oneFloorEdges,
+    temperatures: new Map([[1, 80]]),
+    ambient: 20,
+    peak: 120,
+    measureLabel: "Model temperature index (not physical °C)",
+  });
+  assert.equal(fig.storeys, 1);
+  assert.ok(fig.width >= 460);
+  assert.match(fig.svg, /Model temperature index \(not physical °C\)/);
+});

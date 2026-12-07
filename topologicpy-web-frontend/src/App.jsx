@@ -3308,7 +3308,20 @@ export default function App() {
   // The heat map on screen saved alone, as SVG and as a 300 dpi PNG
   // (viewer/heatFigure.js; Dr Jabi, 2026-11-25).
   const exportHeatFigure = useCallback(() => {
-    const figure = viewerRef.current?.heatFigure(`Topologic Studio, ${new Date().toISOString().slice(0, 10)}`);
+    const caption = [
+      "Topologic Studio",
+      file?.name,
+      fire.model,
+      fire.step ? `step ${fire.step}` : null,
+      new Date().toISOString().slice(0, 10),
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    const measureLabel =
+      fire.model === "temperature"
+        ? "Model temperature index (not physical °C)"
+        : "Gas temperature at the graph's nodes (°C)";
+    const figure = viewerRef.current?.heatFigure(caption, { measureLabel });
     if (!figure) {
       toast("Run a fire first: the figure is the heat map on screen.", { variant: "warning" });
       return;
@@ -3323,7 +3336,9 @@ export default function App() {
     const svg = new Blob([figure.svg], { type: "image/svg+xml" });
     save(svg, "heat-map.svg");
     const img = new Image();
+    const imgUrl = URL.createObjectURL(svg);
     img.onload = () => {
+      URL.revokeObjectURL(imgUrl);
       const scale = 300 / 96;
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(figure.width * scale);
@@ -3333,8 +3348,12 @@ export default function App() {
       ctx.drawImage(img, 0, 0);
       canvas.toBlob((png) => png && save(png, "heat-map.png"), "image/png");
     };
-    img.src = URL.createObjectURL(svg);
-  }, [toast]);
+    img.onerror = () => {
+      URL.revokeObjectURL(imgUrl);
+      toast("Saved SVG; PNG rendering failed in this browser.", { variant: "warning" });
+    };
+    img.src = imgUrl;
+  }, [file?.name, fire.model, fire.step, toast]);
 
   // ------------------------------------------------------- recording
 

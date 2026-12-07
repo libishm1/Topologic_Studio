@@ -124,7 +124,7 @@ const OVERLAY = {
 };
 
 // Route lines are drawn a fixed number of screen pixels wide (Dr Jabi, 2026-11-25:
-// "the paths are too thick"), with a white casing 2 px wider so they read on any surface.
+// "the paths are too thick"), with a dark casing 2 px wider so they read on any surface.
 const ROUTE_PX = 3;
 
 // Rooms flooded with clean agent or blanketed with foam (core/suppressionSystems.js), and their own extinguishers.
@@ -1631,6 +1631,7 @@ export class ViewerManager {
     this._graphNodes = null;
     this._graphEdges = null;
     this._colouring = null;
+    this._lastHeat = null;
   }
 
   /**
@@ -1639,7 +1640,7 @@ export class ViewerManager {
    * Drawn as a screen-space line (three.js Line2) of fixed pixel width, so it
    * stays thin and legible at every zoom; plain THREE.Line is capped at 1 px.
    */
-  setPath(points, { color = 0xff00c8, width = ROUTE_PX, dynamic = false, name = null } = {}) {
+  setPath(points, { color = 0xff00c8, width = ROUTE_PX, dynamic = false, name = null, orderOffset = 0 } = {}) {
     name = name ?? (dynamic ? OVERLAY.dynamicPath : OVERLAY.path);
     if (!points || points.length < 2) {
       this._setOverlay(name, null);
@@ -1661,7 +1662,7 @@ export class ViewerManager {
     const flat = curve.getPoints(segments).flatMap((v) => [v.x, v.y, v.z]);
     const group = new THREE.Group();
     group.userData.disposeChildren = true;
-    const order = dynamic ? 902 : 901;
+    const order = (dynamic ? 902 : 901) + orderOffset;
     // Casing first, then the coloured line on top.
     // A dark edge, not white: the bright line then reads on the light scene and the dark one.
     [[0x111827, width + 2, order], [color, width, order + 0.5]].forEach(([c, w, ro]) => {
@@ -1695,6 +1696,7 @@ export class ViewerManager {
         color: route.color,
         name: `${ALT_PREFIX}${i}`,
         width: i === 0 ? ROUTE_PX : ROUTE_PX - 1,
+        orderOffset: -i * 0.01,
       });
     });
     this._updateGraphEmphasis();
@@ -1940,6 +1942,7 @@ export class ViewerManager {
       this._setOverlay(OVERLAY.graph, null);
       this._graphNodes = null;
       this._graphEdges = null;
+      this._lastHeat = null;
       return;
     }
 
@@ -1997,6 +2000,7 @@ export class ViewerManager {
     this._graphKinds = kinds;
     this._baseColors = colors.slice();
     this._colouring = null;
+    this._lastHeat = null;
     this._updateGraphEmphasis();
   }
 
@@ -2018,9 +2022,9 @@ export class ViewerManager {
 
   /** Recolour graph edges from a node temperature map, in place. */
   /** The heat map last drawn, as a figure on its own (heatFigure.js); null if none. */
-  heatFigure(caption = "") {
+  heatFigure(caption = "", options = {}) {
     if (!this._lastHeat || !this._graphNodes || !this._graphEdges) return null;
-    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...this._lastHeat });
+    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...this._lastHeat, ...options });
   }
 
   setTemperatures(temperatures, { ambient = 20, peak = 120 } = {}) {
@@ -2075,6 +2079,7 @@ export class ViewerManager {
    * read past its end and threw, review C1).
    */
   setDeadlines(deadlines, { max = 300 } = {}) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");
@@ -2321,6 +2326,7 @@ export class ViewerManager {
    * darkens as visibility falls from `clear` to `dark` metres.
    */
   setSmoke(visibility, { clear = 30, dark = 1 } = {}) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");
@@ -2363,6 +2369,7 @@ export class ViewerManager {
    * tenability index (core/measures.js). null clears.
    */
   setNodeLevels(levels) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");
