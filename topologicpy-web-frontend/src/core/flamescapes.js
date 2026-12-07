@@ -507,11 +507,12 @@ export const DEFAULTS = Object.freeze({
   // left the vapour leaving ISOHept26's room partly unburnt (558 of 905 MJ by 600 s). 0 leaves the rate as
   // before. CPU only. Off until its checks pass and the user agrees.
   vapourMixing: 0,
-  // Conservative low-Mach mass and species transport (TASK-005 proposal, 2026-12-06): keep each cell's
+  // Conservative low-Mach mass and species transport (TASK-005 / TASK-007, 2026-12-06): keep each cell's
   // conserved density sim.rho across transport, diffusion and pressure zones (never overwriting sim.rho
-  // from T at fixed Y), advect rho, rho Y and rho cp T conservatively without the advective +dd source
-  // term, and drive project's divergence directly from the EOS mismatch (rho - rho*) / (max(rho, rho*) dt)
-  // so expansion and contraction move mass to/from neighbours instead of creating or deleting it in place.
+  // from T at fixed Y), advect rho, rho Y and rho cp T conservatively with unsplit 3D positivity-preserving
+  // face fluxes, compute buoyancy from the thermal EOS density, drive project's divergence purely from the
+  // step's physical EOS volume change (heat, cooling, species and mass sources, with no closed-loop density
+  // relaxation), and solve pressure zones from the advect-invariant ideal-gas sum sum(rho V (R/M) T).
   // 0 leaves the solver as before. CPU only. Off by default.
   conserveMass: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
@@ -2547,6 +2548,13 @@ function transportGas(sim, dt, u, v, w) {
   yA[SPECIES.O2] = Y_O2_AIR;
   const s = dt / h;
   const fy = new Float64Array(NS);
+  // The fuel vapour's kind follows its fuel under conserveMass > 0 (2026-12-06; found by an independent
+  // mutation check): with a burner vapour kind (burnerVapour or les), a cell takes the kind of its largest
+  // fuel inflow of the unsplit substep when that inflow is more than half its fuel after it. Gated to
+  // conserveMass > 0 so conserveMass === 0 behaves identically to 3755a0b.
+  const tag = conserve && sim.burner && sim.burner.vapourKind !== undefined && sim.fuelVapourKind ? sim.fuelVapourKind : null;
+  const nKinds = tag ? sim.fuels.length : 0;
+  const inFuel = tag ? workArray(sim, "tagInFuel", N * nKinds, Float64Array) : null;
   // One sweep along an axis: n cells along it, stride `step` between them,
   // `lines` the first cells of the lines, `vel(line, a)` the flow through the
   // face before cell a of the line (a from 0 to n).
@@ -2666,10 +2674,320 @@ function transportGas(sim, dt, u, v, w) {
       rho[c] = after;
     }
   };
+  // Unsplit 3D conservative transport (conserveMass > 0): accumulate X, Y and Z face fluxes
+  // simultaneously from the substep's starting (rho, Y, H, X) so uniform divergence-free 3D flows
+  // turning a corner stay free-stream preserving (zero operator-splitting density pile-up).
+  // Internal substeps keep every cell's outgoing Courant sum <= 0.85 so upwind is unconditionally
+  // positive; whenever 2nd-order van Leer fluxes would over-drain a cell's mass or any species
+  // (including N2), a per-cell conservative blend factor theta in [0, 1] blends that cell's outgoing
+  // faces toward upwind so exact conservation and positivity hold with zero clamping.
+  const accumUnsplit = (n, stride, lines, vel, ground, sSub, track, theta) => {
+    const outM = track ? track.outM : null;
+    const outY = track ? track.outY : null;
+    const outN2 = track ? track.outN2 : null;
+    const outX = track ? track.outX : null;
+    for (let l = 0; l < lines.length; l += 1) {
+      const base = lines[l];
+      const cellAt = (a) => (a < 0 || a >= n ? -1 : kind[base + a * stride] === SOLID ? -2 : base + a * stride);
+      const r = (c) => (c === -1 ? rhoA : rho[c]);
+      for (let a = 0; a <= n; a += 1) {
+        if (a === 0 && ground) continue;
+        const vf = vel(l, a);
+        if (vf === 0) continue;
+        const from = vf > 0 ? cellAt(a - 1) : cellAt(a);
+        const to = vf > 0 ? cellAt(a) : cellAt(a - 1);
+        if (from === -2 || to === -2) continue;
+        const back = vf > 0 ? cellAt(a - 2) : cellAt(a + 1);
+        const courant = Math.min(1, Math.abs(vf) * sSub);
+        if (!theta && Math.abs(vf) * sSub > 1) sim.stats.courantClamped += 1;
+        const th = theta && from >= 0 ? theta[from] : 1;
+        const rd = r(from), ra = r(to);
+        const mLo = courant * rd;
+        let rf = rd;
+        if (th > 0 && back !== -2) {
+          const dr = ra - rd;
+          if (dr !== 0) {
+            const q = (rd - r(back)) / dr;
+            rf += 0.5 * limiter(q) * (1 - courant) * dr;
+          }
+        }
+        const mHi = courant * rf;
+        const m = th < 1 ? mLo + th * (mHi - mLo) : mHi;
+        let sumFy = 0;
+        for (let q = 0; q < NS; q += 1) {
+          const yd = from === -1 ? yA[q] : Y[from * NS + q];
+          const ya = to === -1 ? yA[q] : Y[to * NS + q];
+          let yf = yd;
+          if (th > 0 && back !== -2) {
+            const dy = ya - yd;
+            if (dy !== 0) {
+              const yb = back === -1 ? yA[q] : Y[back * NS + q];
+              const t = (yd - yb) / dy;
+              yf += 0.5 * limiter(t) * (1 - courant) * dy;
+            }
+          }
+          const fyLo = mLo * yd;
+          const fyHi = mHi * yf;
+          fy[q] = th < 1 ? fyLo + th * (fyHi - fyLo) : fyHi;
+          sumFy += fy[q];
+        }
+        if (X) {
+          for (let q = 0; q < NI; q += 1) {
+            const yd = from === -1 ? 0 : X[from * NI + q];
+            const ya = to === -1 ? 0 : X[to * NI + q];
+            let yf = yd;
+            if (th > 0 && back !== -2) {
+              const dy = ya - yd;
+              if (dy !== 0) {
+                const yb = back === -1 ? 0 : X[back * NI + q];
+                const t = (yd - yb) / dy;
+                yf += 0.5 * limiter(t) * (1 - courant) * dy;
+              }
+            }
+            const fxLo = mLo * yd;
+            const fxHi = mHi * yf;
+            fx[q] = th < 1 ? fxLo + th * (fxHi - fxLo) : fxHi;
+          }
+          if (from >= 0) {
+            for (let q = 0; q < NI; q += 1) {
+              dX[from * NI + q] -= fx[q];
+              if (outX) outX[from * NI + q] += fx[q];
+            }
+          }
+          if (to >= 0) for (let q = 0; q < NI; q += 1) dX[to * NI + q] += fx[q];
+        }
+        {
+          const hd = from === -1 ? hA : H[from];
+          const ha = to === -1 ? hA : H[to];
+          let hf = hd;
+          if (th > 0 && back !== -2) {
+            const dh = ha - hd;
+            if (dh !== 0) {
+              const hb = back === -1 ? hA : H[back];
+              const t = (hd - hb) / dh;
+              hf += 0.5 * limiter(t) * (1 - courant) * dh;
+            }
+          }
+          const fhLo = mLo * hd;
+          const fhHi = mHi * hf;
+          const fh = th < 1 ? fhLo + th * (fhHi - fhLo) : fhHi;
+          if (from >= 0) dH[from] -= fh;
+          if (to >= 0) dH[to] += fh;
+        }
+        if (from >= 0) {
+          dm[from] -= m;
+          for (let q = 0; q < NS; q += 1) dY[from * NS + q] -= fy[q];
+          if (outM) {
+            outM[from] += m;
+            for (let q = 0; q < NS; q += 1) outY[from * NS + q] += fy[q];
+            outN2[from] += m - sumFy;
+          }
+        }
+        if (to >= 0) {
+          dm[to] += m;
+          for (let q = 0; q < NS; q += 1) dY[to * NS + q] += fy[q];
+          if (inFuel && from >= 0 && fy[SPECIES.FUEL] > 0) inFuel[to * nKinds + tag[from]] += fy[SPECIES.FUEL];
+        }
+      }
+    }
+  };
   const xLines = [], yLines = [], zLines = [];
   for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) xLines.push(nx * (j + ny * k));
   for (let k = 0; k < nz; k += 1) for (let i = 0; i < nx; i += 1) yLines.push(i + nx * ny * k);
   for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) zLines.push(i + nx * j);
+  if (conserve) {
+    const outC = workArray(sim, "gasOutC", N, Float64Array);
+    outC.fill(0);
+    const addOutC = (n, stride, lines, vel, ground) => {
+      for (let l = 0; l < lines.length; l += 1) {
+        const base = lines[l];
+        const cellAt = (a) => (a < 0 || a >= n ? -1 : kind[base + a * stride] === SOLID ? -2 : base + a * stride);
+        for (let a = 0; a <= n; a += 1) {
+          if (a === 0 && ground) continue;
+          const vf = vel(l, a);
+          if (vf === 0) continue;
+          const from = vf > 0 ? cellAt(a - 1) : cellAt(a);
+          const to = vf > 0 ? cellAt(a) : cellAt(a - 1);
+          if (from === -2 || to === -2) continue;
+          if (from >= 0) outC[from] += Math.abs(vf) * s;
+        }
+      }
+    };
+    const uVel = (l, a) => u[a + (nx + 1) * l];
+    const vVel = (l, a) => {
+      const i = l % nx, k = Math.floor(l / nx);
+      return v[i + nx * (a + (ny + 1) * k)];
+    };
+    const wVel = (l, a) => w[l + nx * ny * a];
+    addOutC(nx, 1, xLines, uVel, false);
+    addOutC(ny, nx, yLines, vVel, true);
+    addOutC(nz, nx * ny, zLines, wVel, false);
+    let maxOutC = 0;
+    for (let c = 0; c < N; c += 1) if (outC[c] > maxOutC) maxOutC = outC[c];
+    const nSub = Math.max(1, Math.ceil(maxOutC / 0.85));
+    const sSub = s / nSub;
+    if (nSub > 1) for (let c = 0; c < N; c += 1) outC[c] /= nSub;
+    const track = {
+      outM: workArray(sim, "gasOutM", N, Float64Array),
+      outY: workArray(sim, "gasOutY", N * NS, Float64Array),
+      outN2: workArray(sim, "gasOutN2", N, Float64Array),
+      outX: X ? workArray(sim, "gasOutX", N * NI, Float64Array) : null,
+    };
+    const theta = workArray(sim, "gasTheta", N, Float64Array);
+    const bad = [];
+    const runAll = (tr) => {
+      if (inFuel) inFuel.fill(0);
+      dm.fill(0);
+      dY.fill(0);
+      dH.fill(0);
+      if (dX) dX.fill(0);
+      tr.outM.fill(0);
+      tr.outY.fill(0);
+      tr.outN2.fill(0);
+      if (tr.outX) tr.outX.fill(0);
+      accumUnsplit(nx, 1, xLines, uVel, false, sSub, tr, null);
+      accumUnsplit(ny, nx, yLines, vVel, true, sSub, tr, null);
+      accumUnsplit(nz, nx * ny, zLines, wVel, false, sSub, tr, null);
+    };
+    // Sparse positivity correction: only revisit outgoing faces of cells whose theta < 1,
+    // adjusting their fluxes by (1 - theta) * (lo - hi) = exact blend lo + theta * (hi - lo).
+    const correctFace = (from, to, back, vf, wgt) => {
+      const courant = Math.min(1, Math.abs(vf) * sSub);
+      const rd = rho[from], ra = to === -1 ? rhoA : rho[to];
+      const mLo = courant * rd;
+      let rf = rd;
+      if (back !== -2) {
+        const dr = ra - rd;
+        if (dr !== 0) {
+          const rb = back === -1 ? rhoA : rho[back];
+          rf += 0.5 * limiter((rd - rb) / dr) * (1 - courant) * dr;
+        }
+      }
+      const mHi = courant * rf;
+      const dM = wgt * (mLo - mHi);
+      dm[from] -= dM;
+      if (to >= 0) dm[to] += dM;
+      for (let q = 0; q < NS; q += 1) {
+        const yd = Y[from * NS + q], ya = to === -1 ? yA[q] : Y[to * NS + q];
+        let yf = yd;
+        if (back !== -2) {
+          const dy = ya - yd;
+          if (dy !== 0) {
+            const yb = back === -1 ? yA[q] : Y[back * NS + q];
+            yf += 0.5 * limiter((yd - yb) / dy) * (1 - courant) * dy;
+          }
+        }
+        const dYq = wgt * (mLo * yd - mHi * yf);
+        dY[from * NS + q] -= dYq;
+        if (to >= 0) {
+          dY[to * NS + q] += dYq;
+          if (inFuel && q === SPECIES.FUEL) inFuel[to * nKinds + tag[from]] += dYq;
+        }
+      }
+      if (X) {
+        for (let q = 0; q < NI; q += 1) {
+          const yd = X[from * NI + q], ya = to === -1 ? 0 : X[to * NI + q];
+          let yf = yd;
+          if (back !== -2) {
+            const dy = ya - yd;
+            if (dy !== 0) {
+              const yb = back === -1 ? 0 : X[back * NI + q];
+              yf += 0.5 * limiter((yd - yb) / dy) * (1 - courant) * dy;
+            }
+          }
+          const dXq = wgt * (mLo * yd - mHi * yf);
+          dX[from * NI + q] -= dXq;
+          if (to >= 0) dX[to * NI + q] += dXq;
+        }
+      }
+      const hd = H[from], ha = to === -1 ? hA : H[to];
+      let hf = hd;
+      if (back !== -2) {
+        const dh = ha - hd;
+        if (dh !== 0) {
+          const hb = back === -1 ? hA : H[back];
+          hf += 0.5 * limiter((hd - hb) / dh) * (1 - courant) * dh;
+        }
+      }
+      const dHq = wgt * (mLo * hd - mHi * hf);
+      dH[from] -= dHq;
+      if (to >= 0) dH[to] += dHq;
+    };
+    const cellRel = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : kind[i + nx * (j + ny * k)] === SOLID ? -2 : i + nx * (j + ny * k));
+    const tighten = (cur, Q, outLo, outHi) => {
+      const cap = (1 - 1e-12) * Q;
+      if (!(outHi > cap)) return cur;
+      if (!(cap > outLo)) return 0;
+      const denom = outHi - outLo;
+      return denom > 0 ? Math.min(cur, Math.max(0, (cap - outLo) / denom)) : 0;
+    };
+    for (let sub = 0; sub < nSub; sub += 1) {
+      runAll(track);
+      bad.length = 0;
+      for (let c = 0; c < N; c += 1) {
+        if (kind[c] === SOLID) { theta[c] = 1; continue; }
+        const oc = outC[c];
+        const rc = rho[c];
+        let th = tighten(1, rc, oc * rc, track.outM[c]);
+        let sumY = 0;
+        for (let q = 0; q < NS; q += 1) {
+          const yq = Y[c * NS + q];
+          sumY += yq;
+          const Q = rc * yq;
+          th = tighten(th, Q, oc * Q, track.outY[c * NS + q]);
+        }
+        const yN2 = Math.max(0, 1 - sumY);
+        th = tighten(th, rc * yN2, oc * rc * yN2, track.outN2[c]);
+        if (X) {
+          for (let q = 0; q < NI; q += 1) {
+            const Q = rc * X[c * NI + q];
+            th = tighten(th, Q, oc * Q, track.outX[c * NI + q]);
+          }
+        }
+        theta[c] = th;
+        if (th < 1) bad.push(c);
+      }
+      for (let b = 0; b < bad.length; b += 1) {
+        const c = bad[b], wgt = 1 - theta[c];
+        const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+        const uHi = u[i + 1 + (nx + 1) * (j + ny * k)];
+        if (uHi > 0) { const to = cellRel(i + 1, j, k); if (to !== -2) correctFace(c, to, cellRel(i - 1, j, k), uHi, wgt); }
+        const uLo = u[i + (nx + 1) * (j + ny * k)];
+        if (uLo < 0) { const to = cellRel(i - 1, j, k); if (to !== -2) correctFace(c, to, cellRel(i + 1, j, k), uLo, wgt); }
+        const vHi = v[i + nx * (j + 1 + (ny + 1) * k)];
+        if (vHi > 0) { const to = cellRel(i, j + 1, k); if (to !== -2) correctFace(c, to, cellRel(i, j - 1, k), vHi, wgt); }
+        if (j > 0) {
+          const vLo = v[i + nx * (j + (ny + 1) * k)];
+          if (vLo < 0) { const to = cellRel(i, j - 1, k); if (to !== -2) correctFace(c, to, cellRel(i, j + 1, k), vLo, wgt); }
+        }
+        const wHi = w[i + nx * (j + ny * (k + 1))];
+        if (wHi > 0) { const to = cellRel(i, j, k + 1); if (to !== -2) correctFace(c, to, cellRel(i, j, k - 1), wHi, wgt); }
+        const wLo = w[i + nx * (j + ny * k)];
+        if (wLo < 0) { const to = cellRel(i, j, k - 1); if (to !== -2) correctFace(c, to, cellRel(i, j, k + 1), wLo, wgt); }
+      }
+      for (let c = 0; c < N; c += 1) {
+        if (kind[c] === SOLID) continue;
+        const before = rho[c];
+        let after = before + dm[c];
+        if (after < 0.01 * rhoA) {
+          sim.stats.massFloor += (0.01 * rhoA - after) * sim.V;
+          after = 0.01 * rhoA;
+        }
+        for (let q = 0; q < NS; q += 1) Y[c * NS + q] = Math.min(1, Math.max(0, (before * Y[c * NS + q] + dY[c * NS + q]) / after));
+        if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + dX[c * NI + q]) / after));
+        H[c] = (before * H[c] + dH[c]) / after;
+        rho[c] = after;
+        if (inFuel) {
+          let best = 0, bestK = tag[c];
+          const base = c * nKinds;
+          for (let k = 0; k < nKinds; k += 1) {
+            if (inFuel[base + k] > best) { best = inFuel[base + k]; bestK = k; }
+          }
+          if (best > 0 && bestK !== tag[c] && best > 0.5 * after * Y[c * NS + SPECIES.FUEL]) tag[c] = bestK;
+        }
+      }
+    }
+  } else {
   const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l], false);
   const sweepY = () =>
     sweep(ny, nx, yLines, (l, a) => {
@@ -2687,6 +3005,7 @@ function transportGas(sim, dt, u, v, w) {
     sweepZ();
     sweepY();
     sweepX();
+  }
   }
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
@@ -2708,14 +3027,18 @@ function transportGas(sim, dt, u, v, w) {
  */
 function buoyancy(sim, dt) {
   const { grid: g, P } = sim;
+  const eos = P.conserveMass > 0;
   for (let k = 0; k < g.nz; k += 1) {
     for (let j = 1; j < g.ny; j += 1) {
       for (let i = 0; i < g.nx; i += 1) {
         const a = at(g, i, j - 1, k), b = at(g, i, j, k);
         if (sim.kind[a] === SOLID || sim.kind[b] === SOLID) continue;
-        const r = 0.5 * (sim.rho[a] + sim.rho[b]);
+        // In conserveMass mode, compute buoyancy from the thermal/composition EOS density so unconverged
+        // projection residuals in sim.rho do not create spurious gravity waves in ambient air.
+        const pi = zonePressure(sim, a);
+        const r = eos ? 0.5 * (gasDensity(sim.T[a], sim.Y, a * NS) + gasDensity(sim.T[b], sim.Y, b * NS)) * pi : 0.5 * (sim.rho[a] + sim.rho[b]);
         // In a pressure zone, against the zone's own ambient density (its gas at its pressure and the ambient temperature).
-        sim.v[vAt(g, i, j, k)] += dt * P.gravity * ((sim.rho0 * zonePressure(sim, a)) / r - 1);
+        sim.v[vAt(g, i, j, k)] += dt * P.gravity * ((sim.rho0 * pi) / r - 1);
       }
     }
   }
@@ -4460,37 +4783,58 @@ function openNeighbour(sim, i, j, k, d) {
  * ambient and expands nothing.
  */
 function expansionStart(sim) {
-  if (sim.P.expansion > 0) copyOf(sim, "expandT0", sim.T);
+  if (!(sim.P.expansion > 0)) return;
+  if (sim.P.conserveMass > 0) {
+    const R0 = workArray(sim, "expandR0", sim.N, Float64Array);
+    for (let c = 0; c < sim.N; c += 1) R0[c] = sim.kind[c] === SOLID ? 1 : sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+  } else copyOf(sim, "expandT0", sim.T);
 }
 
 function expansionBeforeAdvect(sim) {
   if (!(sim.P.expansion > 0)) return;
   const D = workArray(sim, "expand", sim.N, Float64Array);
-  const T0 = sim.work.expandT0;
-  for (let c = 0; c < sim.N; c += 1) D[c] = sim.kind[c] === SOLID ? 0 : Math.log(sim.T[c] / T0[c]);
+  if (sim.P.conserveMass > 0) {
+    const R0 = sim.work.expandR0;
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] === SOLID) { D[c] = 0; continue; }
+      const rNow = sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+      D[c] = Math.log(rNow / R0[c]);
+    }
+  } else {
+    const T0 = sim.work.expandT0;
+    for (let c = 0; c < sim.N; c += 1) D[c] = sim.kind[c] === SOLID ? 0 : Math.log(sim.T[c] / T0[c]);
+  }
 }
 
 function expansionAfterAdvect(sim) {
-  if (sim.P.expansion > 0) copyOf(sim, "expandT1", sim.T);
+  if (!(sim.P.expansion > 0)) return;
+  if (sim.P.conserveMass > 0) {
+    const R1 = workArray(sim, "expandR1", sim.N, Float64Array);
+    for (let c = 0; c < sim.N; c += 1) R1[c] = sim.kind[c] === SOLID ? 1 : sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+  } else copyOf(sim, "expandT1", sim.T);
 }
 
 function expansionEnd(sim, dt) {
   if (!(sim.P.expansion > 0)) return;
   const { nx, ny, nz } = sim.grid;
   const D = sim.work.expand, T1 = sim.work.expandT1;
-  // Conservative low-Mach mode: drive divergence directly from the mismatch between conserved sim.rho
-  // and the EOS target rho* = gasDensity(T, Y) * zonePressure, so mass moves via advection instead of
-  // being created or deleted in updateDensity.
+  // Conservative low-Mach mode: drive the projection divergence purely from the step's physical
+  // EOS volume change (heat, cooling, species and mass sources over dt, invariant to substepping),
+  // without closed-loop density relaxation into D (which causes Routh-Hurwitz breathing oscillations
+  // with warm-started finite-sweep Gauss-Seidel on long corridors).
   if (sim.P.conserveMass > 0) {
+    const R1 = sim.work.expandR1;
+    const cap = 0.5 / dt;
     for (let c = 0; c < sim.N; c += 1) {
       if (sim.kind[c] === SOLID) continue;
       const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
       if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
       else {
-        const rhoStar = gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
-        const rhoCur = sim.rho[c];
-        const frac = (rhoCur - rhoStar) / Math.max(rhoCur, rhoStar, 1e-12);
-        D[c] = Math.max(-0.5, Math.min(0.5, frac)) / dt;
+        const pi = zonePressure(sim, c);
+        const rhoStar = gasDensity(sim.T[c], sim.Y, c * NS) * pi;
+        const rNow = sim.rho[c] / rhoStar;
+        const dPhys = (D[c] + Math.log(rNow / R1[c])) / dt;
+        D[c] = Math.max(-cap, Math.min(cap, dPhys));
       }
     }
   } else if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
@@ -4787,7 +5131,8 @@ function ventLeaks(sim, dt) {
     const dp = sim.p[c], o = c * NS, m = sim.rho[c] * sim.V;
     if (dp > 0) {
       const flow = leakFlow(CA, n, ref, dp, sim.rho[c]);
-      D[q] = -flow / sim.rho[c] / sim.V;
+      if (sim.P.conserveMass > 0) sim.rho[c] = Math.max(0.01 * sim.rho0, (m - flow * dt) / sim.V);
+      else D[q] = -flow / sim.rho[c] / sim.V;
       sim.stats.leakMass += flow * dt;
       sim.stats.leakEnthalpy += flow * dt * mixtureCp(sim.Y, o) * sim.T[c];
     } else if (dp < 0) {
@@ -4795,7 +5140,8 @@ function ventLeaks(sim, dt) {
       const H = m * mixtureCp(sim.Y, o) * sim.T[c] + dm * CP_AIR * sim.P.ambient;
       for (let s = 0; s < NS; s += 1) sim.Y[o + s] = (sim.Y[o + s] * m + (s === SPECIES.O2 ? Y_O2_AIR * dm : 0)) / (m + dm);
       sim.T[c] = H / ((m + dm) * mixtureCp(sim.Y, o));
-      D[q] = Math.log1p(dm / m) / dt;
+      if (sim.P.conserveMass > 0) sim.rho[c] = (m + dm) / sim.V;
+      else D[q] = Math.log1p(dm / m) / dt;
       // Item 5 (plan 16.61): the air drawn in holds no intermediate products.
       if (sim.Yi) for (let s = 0; s < NI; s += 1) sim.Yi[c * NI + s] = (sim.Yi[c * NI + s] * m) / (m + dm);
       sim.stats.leakMass -= dm;
@@ -4837,6 +5183,7 @@ export function pressureZones(sim, leakDt = 0) {
   if (!Z) return;
   const S = Z.pi.length;
   const Ta = sim.P.ambient;
+  const conserve = sim.P.conserveMass > 0;
   if (zoneScratch.G.length < S) {
     zoneScratch.G = new Float64Array(S);
     zoneScratch.K = new Float64Array(S);
@@ -4871,27 +5218,40 @@ export function pressureZones(sim, leakDt = 0) {
     }
     inv += Math.max(0, rest) / MOLAR_N2;
     cp += Math.max(0, rest) * CP_N2;
-    const m = (P_AMBIENT / (R_GAS * sim.T[c] * inv)) * sim.V;
-    G[z] += m;
-    K[z] += (m * R_GAS * inv) / cp;
+    if (conserve) {
+      // Exact ideal-gas pressure sum P_cp V_z = sum(rho V (R/M) T) and enthalpy sum H_z = sum(rho V cp T):
+      // invariant under conservative advection even when local rho differs slightly from rho*, so advective
+      // transport never triggers spurious adiabatic compression/expansion.
+      const mc = sim.rho[c] * sim.V;
+      G[z] += mc * R_GAS * inv * sim.T[c];
+      K[z] += mc * cp * sim.T[c];
+    } else {
+      const m = (P_AMBIENT / (R_GAS * sim.T[c] * inv)) * sim.V;
+      G[z] += m;
+      K[z] += (m * R_GAS * inv) / cp;
+    }
   }
   for (let z = 0; z < S; z += 1) {
     Z.mass[z] += Z.source[z];
     Z.source[z] = 0;
     Z.inflow[z] = 0;
     Z.out[z] = 0;
-    const kappa = K[z] / G[z];
+    const kappa = conserve ? G[z] / K[z] : K[z] / G[z];
+    let piCp = conserve ? G[z] / (P_AMBIENT * Z.volume[z]) : 0;
     // Leakage over the step (zoneLeak): gas let out leaves at once, at the
     // zone's state; air drawn in is mixed in at the next update.
     if (leakDt > 0 && Z.termStart[z + 1] > Z.termStart[z]) {
-      const dm = zoneLeak(Z.mass[z], Math.pow(Z.pi[z], kappa) * G[z], kappa, Z.volume[z], sim.rho0, leakDt, Z.termCA, Z.termN, Z.termRef, Z.termStart[z], Z.termStart[z + 1]);
+      const ambMass = conserve ? (Z.mass[z] * Math.pow(Z.pi[z], kappa)) / piCp : Math.pow(Z.pi[z], kappa) * G[z];
+      const dm = zoneLeak(Z.mass[z], ambMass, kappa, Z.volume[z], sim.rho0, leakDt, Z.termCA, Z.termN, Z.termRef, Z.termStart[z], Z.termStart[z + 1]);
       if (dm > 0) {
         Z.out[z] = dm;
         Z.mass[z] -= dm;
+        if (conserve) piCp *= Z.mass[z] / (Z.mass[z] + dm);
       } else if (dm < 0) Z.inflow[z] = -dm / Z.mass[z];
     }
-    const scaled = Z.pi[z] * G[z];
-    const lr = Math.log1p((Z.mass[z] - scaled) / scaled) / (1 - kappa);
+    const lr = conserve
+      ? Math.log1p((piCp - Z.pi[z]) / Z.pi[z]) / (1 - kappa)
+      : Math.log1p((Z.mass[z] - Z.pi[z] * G[z]) / (Z.pi[z] * G[z])) / (1 - kappa);
     Z.ratio[z] = Math.exp(lr);
     // Each cell's T rises by ratio^kappa.
     Z.kappa[z] = Math.exp(kappa * lr);
