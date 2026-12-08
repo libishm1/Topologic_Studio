@@ -31,6 +31,7 @@ import {
   ZONE_GROWTH,
   classifyRunConfig,
   exitSourceText,
+  fireModelPatch,
   isGraphFireModel,
   itemGrowthHint,
   itemGrowthOptions,
@@ -130,11 +131,6 @@ export function LoadPanel({
   identification,
   onIdentify,
   onIdentifyByShape,
-  describe,
-  onDescribe,
-  onStopDescribe,
-  onDescribeEngine,
-  onDescribeOpen,
   onOpenRooms,
   onExportRooms,
   linked,
@@ -317,18 +313,6 @@ export function LoadPanel({
         </>
       )}
 
-      {research && modelInfo && !rooms && (
-        <Section title="Describe this model" badge="research" defaultOpen={false}>
-          <DescribeModel
-            describe={describe}
-            onDescribe={onDescribe}
-            onStop={onStopDescribe}
-            onEngine={onDescribeEngine}
-            onOpen={onDescribeOpen}
-            theme={studio.theme}
-          />
-        </Section>
-      )}
     </>
   );
 }
@@ -623,10 +607,10 @@ export function RunPanel({
               <SelectField
                 label="Fire model"
                 value={fireModel}
-                onChange={(value) => setSettings({ fireModel: value, flamescapes: isFlamescapes(value) })}
+                onChange={(value) => setSettings(fireModelPatch(value))}
                 options={allowedModels.map(({ value, label }) => ({ value, label }))}
                 disabled={fireBusy}
-                hint="Flamescapes is the default engine. Fast room-scale screening (Two-zone) is available because this IFC defines IfcSpace rooms."
+                hint={fireBusy ? "Stop the fire to change the fire model." : "Flamescapes is the default engine. Fast room-scale screening (Two-zone) is available because this IFC defines IfcSpace rooms."}
               />
               {fireModel === "zone" && (
                 <>
@@ -1127,10 +1111,10 @@ export function RunPanel({
             <SelectField
               label="Fire model"
               value={fireModel}
-              onChange={(value) => setSettings({ fireModel: value, flamescapes: isFlamescapes(value) })}
+              onChange={(value) => setSettings(fireModelPatch(value))}
               options={allowedModels.map(({ value, label }) => ({ value, label }))}
               disabled={fireBusy}
-              hint="Research mode exposes Flamescapes with embers and the three simplified graph fire models."
+              hint={fireBusy ? "Stop the fire to change the fire model." : "Research mode exposes Flamescapes with embers and the three simplified graph fire models."}
             />
 
             {graphFire && (
@@ -1300,6 +1284,11 @@ export function RunPanel({
 // ============================================================================
 
 export function ResultsPanel({
+  describe,
+  onDescribe,
+  onStopDescribe,
+  onDescribeEngine,
+  onDescribeOpen,
   studio,
   exits,
   nearerExit,
@@ -1348,7 +1337,7 @@ export function ResultsPanel({
 }) {
   const { graph, points, path, pathBusy, comparison, alternatives, fire, settings, setSettings } = studio;
   const fireBusy = fire.running || Boolean(fire.starting);
-  const flamescapes = isFlamescapes(fire.model || settings.fireModel);
+  const flamescapes = isFlamescapes(fire.model || fireModelIn(settings, studio.modelInfo));
   const canRoute = Boolean(graph && points.start && points.exit);
   const hasFireData = Boolean(fire.step > 0 || fire.combustion || fire.running);
   const hasAnyResult = Boolean(path || hasFireData || code?.result || crowd?.result);
@@ -1644,6 +1633,20 @@ export function ResultsPanel({
                 Export run as table (CSV)
               </Button>
               <Hint>One row per node per frame, gzipped for pandas or statistical analysis.</Hint>
+            </Section>
+          )}
+          {/* The Cloudflare describer (or the browser's own model): the model and this run in plain words.
+              Shown for every model, as the classic Model step did (state audit 2026-12-08). */}
+          {describe && (
+            <Section title="Describe this run" defaultOpen={false}>
+              <DescribeModel
+                describe={describe}
+                onDescribe={onDescribe}
+                onStop={onStopDescribe}
+                onEngine={onDescribeEngine}
+                onOpen={onDescribeOpen}
+                theme={studio.theme}
+              />
             </Section>
           )}
         </>

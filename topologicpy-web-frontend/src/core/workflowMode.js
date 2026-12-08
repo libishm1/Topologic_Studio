@@ -118,6 +118,56 @@ export function visibleFireModels({ hasRooms = false, advanced = false, research
 }
 
 /**
+ * Settings only Research mode shows (the Run step's research sections). Off
+ * Research nobody can see or change them, so a run must not use a value left
+ * from Research: they go back to their defaults (hiddenSettingsPatch).
+ */
+export const RESEARCH_ONLY_SETTINGS = Object.freeze([
+  "flamescapesSolver",
+  "flamescapesSource",
+  "flamescapesSnapDoors",
+  "flamescapesVapourBurner",
+  "flamescapesBackend",
+  "flamescapesGridPolicy",
+  "flamescapesCalibratedGrid",
+  "flamescapesRepeats",
+  "forecastSecondsPerStep",
+  "untenableAbove",
+  "engine",
+  "rectilinear",
+]);
+
+/** The settings a fire model choice sets: the Flamescapes flag is on for every model but the graph ones. */
+export function fireModelPatch(model) {
+  return { fireModel: model, flamescapes: !isGraphFireModel(model) };
+}
+
+/**
+ * What to change so that a run uses only what the interface offers at this
+ * level, or null when it already does. A fire model the fire model list does
+ * not offer (a Research model with Research off) shows as the list's first
+ * entry, Flamescapes, and picking that sends no change: it becomes
+ * Flamescapes. The Flamescapes flag follows the model, so that Two-zone on a
+ * model without rooms falls back to Flamescapes, not to a graph model. Rooms
+ * are not checked here: fireModelIn falls back without them and keeps the
+ * choice for the next model.
+ */
+export function hiddenSettingsPatch(settings, defaults, { research = false } = {}) {
+  const patch = {};
+  if (!research) {
+    for (const key of RESEARCH_ONLY_SETTINGS) {
+      if (key in defaults && settings[key] !== defaults[key]) patch[key] = defaults[key];
+    }
+  }
+  const offered = visibleFireModels({ hasRooms: true, advanced: true, research }).map((m) => m.value);
+  const model = offered.includes(settings.fireModel) ? settings.fireModel : "flamescapes";
+  if (model !== settings.fireModel) patch.fireModel = model;
+  const flames = !isGraphFireModel(model);
+  if (settings.flamescapes !== flames) patch.flamescapes = flames;
+  return Object.keys(patch).length ? patch : null;
+}
+
+/**
  * Solver options passed to createSolver for a Flamescapes run (Q2):
  * validated baseline uses burnerVapour = 1 and keeps conserveMass off (0).
  */

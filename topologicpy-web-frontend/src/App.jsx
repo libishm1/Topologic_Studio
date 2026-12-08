@@ -37,7 +37,7 @@ import { storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
 import { zoneNodeFrames } from "./core/zone.js";
 import { RL_MAX_STEPS } from "./core/rl.js";
-import { RUN_SETTINGS, fireModelIn, isFlamescapes, keepGuidedBefore, planSettings, useStudio } from "./state/useStudio.js";
+import { DEFAULT_SETTINGS, RUN_SETTINGS, fireModelIn, isFlamescapes, keepGuidedBefore, planSettings, useStudio } from "./state/useStudio.js";
 import { runHorizon } from "./core/fireService.js";
 import { validationVerdict } from "./core/calibrationStatus.js";
 import { compareEgressSlime } from "./core/egressCompare.js";
@@ -60,7 +60,7 @@ import { FieldNotesButton, FieldNotesDialog, HintCard } from "./ui/FieldNotes.js
 import { CLOUD_URL, describeInCloud, describeOnDevice, onDeviceStatus } from "./lib/describe.js";
 import { humanToken } from "./lib/turnstile.js";
 import { LoadPanel, ResultsPanel, RunPanel } from "./ui/WorkflowPanels.jsx";
-import { PREVIEW_PRESET, WORKFLOW_TABS, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
+import { PREVIEW_PRESET, WORKFLOW_TABS, hiddenSettingsPatch, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
 import { SECTION_ABOVE_FLOOR } from "./viewer/sectionConstants.js";
 import { Stepper } from "./ui/Stepper.jsx";
 import { TopologyPanel } from "./ui/TopologyPanel.jsx";
@@ -4065,6 +4065,15 @@ export default function App() {
   // fire) it is held on screen for GUIDED_HOLD_MS, or on a phone until Next,
   // before the next stage; Stop, or a stage that waits too long, ends the run.
   const [guided, setGuided] = useState(null);
+  // A run uses only what the interface offers at this level (state audit
+  // 2026-12-08): a Research choice left with Research off, or a fire model the
+  // list does not offer, goes back to the default. Not while a guided run
+  // plays: it sets its own fire and gives the user's settings back after.
+  useEffect(() => {
+    if (guided) return;
+    const patch = hiddenSettingsPatch(settings, DEFAULT_SETTINGS, { research });
+    if (patch) setSettings(patch);
+  }, [settings, research, guided, setSettings]);
   // The settings the run changes, as they were before it (key: value), given
   // back when it is stopped, closed or left for the guided runs: a run used
   // to leave its fire, doors and people set for the user's next model. Kept
@@ -5355,11 +5364,6 @@ export default function App() {
                   identification={identification}
                   onIdentify={identifyElements}
                   onIdentifyByShape={identifyByShape}
-                  describe={{ ...describe, facts: describeFactsText, cloud: Boolean(CLOUD_URL) }}
-                  onDescribe={runDescribe}
-                  onStopDescribe={stopDescribe}
-                  onDescribeEngine={setDescribeEngine}
-                  onDescribeOpen={setDescribeOpen}
                   onOpenRooms={handleFile}
                   onExportRooms={exportLod1}
                   linked={{ list: linkedList, busy: linkedBusy }}
@@ -5423,6 +5427,11 @@ export default function App() {
               {activeTab === "results" && (
                 <ResultsPanel
                   studio={studio}
+                  describe={{ ...describe, facts: describeFactsText, cloud: Boolean(CLOUD_URL) }}
+                  onDescribe={runDescribe}
+                  onStopDescribe={stopDescribe}
+                  onDescribeEngine={setDescribeEngine}
+                  onDescribeOpen={setDescribeOpen}
                   exits={exits}
                   nearerExit={nearerExit}
                   fireFrames={playingRunRef.current?.frames || null}
