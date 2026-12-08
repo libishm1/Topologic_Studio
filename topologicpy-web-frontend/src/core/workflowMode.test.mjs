@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   WORKFLOW_TABS,
+  RESEARCH_ONLY_SETTINGS,
   classifyRunConfig,
+  fireModelPatch,
+  hiddenSettingsPatch,
   exitSourceText,
   firstHazardCrossing,
   isGraphFireModel,
@@ -157,4 +160,30 @@ test("orderExamples puts Duplex first and helper text formatters work cleanly", 
   assert.ok(itemGrowthOptions(FIRE_CLASSES.A).length >= 5);
   assert.match(itemGrowthHint("A", "class"), /t-squared fire/);
   assert.match(itemGrowthHint("A", "solver"), /500 kW/);
+});
+
+test("hiddenSettingsPatch: a run uses only what the interface offers at this level", () => {
+  const defaults = { fireModel: "flamescapes", flamescapes: true, flamescapesSolver: "validated", flamescapesSource: "solver", flamescapesSnapDoors: true, engine: "fast" };
+  // Already consistent: nothing to change.
+  assert.equal(hiddenSettingsPatch(defaults, defaults), null);
+  // A Research model with Research off would show as Flamescapes and run hidden.
+  assert.deepEqual(hiddenSettingsPatch({ ...defaults, fireModel: "temperature", flamescapes: false }, defaults), { fireModel: "flamescapes", flamescapes: true });
+  assert.deepEqual(hiddenSettingsPatch({ ...defaults, fireModel: "flamescapes-embers" }, defaults), { fireModel: "flamescapes" });
+  // Kept in Research.
+  assert.equal(hiddenSettingsPatch({ ...defaults, fireModel: "temperature", flamescapes: false }, defaults, { research: true }), null);
+  // The old switch saved off: the flag follows the model.
+  assert.deepEqual(hiddenSettingsPatch({ ...defaults, flamescapes: false }, defaults), { flamescapes: true });
+  // Two-zone keeps Flamescapes as its fallback, not a graph model.
+  assert.deepEqual(hiddenSettingsPatch({ ...defaults, fireModel: "zone", flamescapes: false }, defaults), { flamescapes: true });
+  // Research-only settings go back to their defaults off Research, and stay in it.
+  const left = { ...defaults, flamescapesSolver: "previous", flamescapesSource: "fds", flamescapesSnapDoors: false, engine: "topologicpy" };
+  assert.deepEqual(hiddenSettingsPatch(left, defaults), { flamescapesSolver: "validated", flamescapesSource: "solver", flamescapesSnapDoors: true, engine: "fast" });
+  assert.equal(hiddenSettingsPatch(left, defaults, { research: true }), null);
+  assert.ok(RESEARCH_ONLY_SETTINGS.includes("flamescapesSolver"));
+});
+
+test("fireModelPatch: the Flamescapes flag is off only for the graph models", () => {
+  assert.deepEqual(fireModelPatch("zone"), { fireModel: "zone", flamescapes: true });
+  assert.deepEqual(fireModelPatch("flamescapes-embers"), { fireModel: "flamescapes-embers", flamescapes: true });
+  assert.deepEqual(fireModelPatch("radial"), { fireModel: "radial", flamescapes: false });
 });
