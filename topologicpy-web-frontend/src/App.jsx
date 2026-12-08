@@ -4076,6 +4076,12 @@ export default function App() {
     const patch = hiddenSettingsPatch(settings, DEFAULT_SETTINGS, { research });
     if (patch) setSettings(patch);
   }, [settings, research, guided, setSettings]);
+  // FDS results to replay: only the examples that list them (examples/index.json "fds").
+  const fdsReady = Boolean(file && examples.some((e) => e.fds && e.file === file.name));
+  useEffect(() => {
+    if (guided || !modelInfo || fdsReady || settings.flamescapesSource !== "fds") return;
+    setSettings({ flamescapesSource: "solver" });
+  }, [guided, modelInfo, fdsReady, settings.flamescapesSource, setSettings]);
   // The settings the run changes, as they were before it (key: value), given
   // back when it is stopped, closed or left for the guided runs: a run used
   // to leave its fire, doors and people set for the user's next model. Kept
@@ -5380,6 +5386,7 @@ export default function App() {
               {activeTab === "run" && (
                 <RunPanel
                   studio={studio}
+                  fdsReady={fdsReady}
                   exits={exits}
                   doors={doorList}
                   onGoTo={setTab}

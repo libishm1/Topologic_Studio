@@ -322,6 +322,7 @@ export function LoadPanel({
 // ============================================================================
 
 export function RunPanel({
+  fdsReady = false,
   studio,
   exits,
   doors,
@@ -735,6 +736,20 @@ export function RunPanel({
 
           {flamescapes && (
             <Section title="Flamescapes fire settings" defaultOpen={false}>
+              {fdsReady && (
+                <Segmented
+                  label="Results from"
+                  value={settings.flamescapesSource}
+                  onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
+                  options={[
+                    { value: "solver", label: "Flamescapes" },
+                    { value: "fds", label: "FDS (imported)" },
+                  ]}
+                />
+              )}
+              {fdsReady && settings.flamescapesSource === "fds" && (
+                <Hint about={false}>This example&apos;s run in FDS 6.11.2, made beforehand and replayed: one fire at the middle of the ground floor, doors open, not the origin placed here.</Hint>
+              )}
               <Toggle
                 label="Run until the fire service arrives"
                 checked={settings.flamescapesUntilService}
@@ -1208,15 +1223,6 @@ export function RunPanel({
                     { value: "1", label: "One run" },
                     { value: "4", label: "4 runs" },
                     { value: "8", label: "8 runs" },
-                  ]}
-                />
-                <Segmented
-                  label="Results from"
-                  value={settings.flamescapesSource}
-                  onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
-                  options={[
-                    { value: "solver", label: "Flamescapes" },
-                    { value: "fds", label: "FDS (imported)" },
                   ]}
                 />
               </>

@@ -176,10 +176,12 @@ test("hiddenSettingsPatch: a run uses only what the interface offers at this lev
   // Two-zone keeps Flamescapes as its fallback, not a graph model.
   assert.deepEqual(hiddenSettingsPatch({ ...defaults, fireModel: "zone", flamescapes: false }, defaults), { flamescapes: true });
   // Research-only settings go back to their defaults off Research, and stay in it.
-  const left = { ...defaults, flamescapesSolver: "previous", flamescapesSource: "fds", flamescapesSnapDoors: false, engine: "topologicpy" };
-  assert.deepEqual(hiddenSettingsPatch(left, defaults), { flamescapesSolver: "validated", flamescapesSource: "solver", flamescapesSnapDoors: true, engine: "fast" });
+  const left = { ...defaults, flamescapesSolver: "previous", flamescapesSnapDoors: false, engine: "topologicpy" };
+  assert.deepEqual(hiddenSettingsPatch(left, defaults), { flamescapesSolver: "validated", flamescapesSnapDoors: true, engine: "fast" });
   assert.equal(hiddenSettingsPatch(left, defaults, { research: true }), null);
   assert.ok(RESEARCH_ONLY_SETTINGS.includes("flamescapesSolver"));
+  // The FDS replay is in Advanced (for the examples that have one), not Research.
+  assert.ok(!RESEARCH_ONLY_SETTINGS.includes("flamescapesSource"));
 });
 
 test("fireModelPatch: the Flamescapes flag is off only for the graph models", () => {
