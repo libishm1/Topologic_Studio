@@ -124,7 +124,6 @@ export function visibleFireModels({ hasRooms = false, advanced = false, research
  */
 export const RESEARCH_ONLY_SETTINGS = Object.freeze([
   "flamescapesSolver",
-  "flamescapesSource",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
   "flamescapesBackend",

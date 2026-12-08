@@ -1578,10 +1578,10 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
           )}
           <Toggle
             label="A runner in an orange shirt"
-            checked={settings.crowdStairRunner}
-            onChange={(crowdStairRunner) => setSettings({ crowdStairRunner })}
+            checked={settings.crowdRunnerOn}
+            onChange={(crowdRunnerOn) => setSettings({ crowdRunnerOn })}
           />
-          {settings.crowdStairRunner && (
+          {settings.crowdRunnerOn && (
             <SelectField
               label="The runner"
               value={settings.crowdRunner}

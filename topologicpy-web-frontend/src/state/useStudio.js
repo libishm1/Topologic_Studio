@@ -112,7 +112,7 @@ export const DEFAULT_SETTINGS = {
   // One figure running down a stair on a loop, when a walk takes one; or,
   // with crowdRunner "forecast" and a plan made, the forecast's evacuee on
   // its earliest safe route and timeline.
-  crowdStairRunner: true,
+  crowdRunnerOn: false, // a switch in Results, Advanced (2026-12-08); the guided runs turn it on
   crowdRunner: "stair",
   // People keep the fire's playback time (Simulate) instead of their own.
   crowdWithFire: false,
