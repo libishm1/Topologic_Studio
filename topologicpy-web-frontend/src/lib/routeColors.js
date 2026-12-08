@@ -5,11 +5,12 @@
  * (violet), doors (amber), the exit (orange) and the fire (red-orange).
  */
 
-/** Alternative routes, best first. The first is the main route's red. */
+/** Alternative routes, best first. The first is the main route's bright
+ *  magenta (2026-12-06: the red was lost on the model; no other overlay is
+ *  magenta, so the pink alternative went). */
 export const ROUTE_COLORS = [
-  "#dc2626",
+  "#ff00c8",
   "#0891b2",
-  "#db2777",
   "#4f46e5",
   "#0d9488",
   "#9333ea",

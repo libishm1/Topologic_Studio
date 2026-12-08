@@ -31,8 +31,8 @@
 .header {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: 0 var(--space-4);
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
   z-index: 20;
@@ -80,7 +80,7 @@
 .header__group {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
 }
 
 .header__divider {
@@ -357,6 +357,9 @@
 
 /* "In the guide": the guide's page for this section, one quiet line at its top. */
 .section__guide {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   align-self: flex-end;
   margin-bottom: calc(-1 * var(--space-2));
   font-size: 12px;
@@ -504,9 +507,22 @@ select {
 }
 
 input[type="number"]:focus,
+input[type="text"]:focus,
 select:focus {
   border-color: var(--accent);
+}
+
+input[type="number"]:focus:not(:focus-visible),
+input[type="text"]:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
   outline: none;
+}
+
+input[type="number"]:focus-visible,
+input[type="text"]:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 /* The checkbox is hidden inside its own switch. Positioned against the page
@@ -570,6 +586,11 @@ select:focus {
 .toggle input:focus-visible + .toggle__track {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
+}
+
+.toggle:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .toggle__label {
@@ -727,11 +748,17 @@ select:focus {
 }
 
 .overlay--bottom-right {
-  bottom: var(--space-3);
+  bottom: calc(var(--space-3) + 22px);
   right: var(--space-3);
   display: flex;
   gap: var(--space-2);
   align-items: flex-end;
+}
+
+.overlay--bottom-right > .card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
 
 .card {
@@ -762,6 +789,7 @@ select:focus {
   width: 16px;
   height: 3px;
   border-radius: 999px;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35);
   flex-shrink: 0;
 }
 
@@ -799,7 +827,7 @@ select:focus {
   inset: 0;
   display: grid;
   place-items: center;
-  padding: var(--space-6);
+  padding: var(--space-6) var(--space-6) calc(var(--space-6) + 28px);
   z-index: 3;
 }
 
@@ -892,7 +920,7 @@ select:focus {
   width: 100%;
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--surface-1);
   color: inherit;
   text-align: left;
@@ -1003,11 +1031,12 @@ select:focus {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
-  padding: 0 7px;
+  min-height: 20px;
+  padding: 2px 7px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   background: var(--surface-3);
   color: var(--text-secondary);
 }
@@ -1224,4 +1253,28 @@ select:focus {
     gap: var(--space-2);
     padding: 0 var(--space-3);
   }
+}
+
+/* Standing disclaimer, lower right of the model view (Dr Jabi, 2026-11-25). */
+.disclaimer {
+  position: absolute;
+  right: var(--space-3);
+  bottom: 4px;
+  margin: 0;
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-overlay);
+  backdrop-filter: blur(8px);
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-secondary);
+  text-align: right;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Explanations hidden unless Explain is on (App.jsx); live values and warnings stay. */
+.app[data-explain="off"] .field__hint--about {
+  display: none;
 }

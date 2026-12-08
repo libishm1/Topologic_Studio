@@ -12,6 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, NS, SOLID, createSolver, gasDensity, mixtureCp, step, walls, wallStack, wallStep } from "./flamescapes.js";
+import { supported as gpuSupported } from "./flamescapesGpu.js";
 import { MATERIALS } from "./voxelize.js";
 
 const TA = DEFAULTS.ambient;
@@ -223,4 +224,227 @@ test("13.4 item 1: rays reach a board's face that they cross, not its back", asy
   }
   assert.ok(lower > 1, `the faces towards the burner rose ${lower.toFixed(2)} K in all`);
   assert.ok(upper < 0.1 * lower, `the backs rose ${upper.toFixed(3)} K against ${lower.toFixed(2)} K`);
+});
+
+/**
+ * Helper for TASK-021 thickWalls tests: a sealed box with identical interior gas
+ * cells (6 x 5 x 6 at h = 0.27 m) and either a 1-cell-thick or 2-cell-thick
+ * ceiling slab of a 3-layer insulated assembly (gypsum / mineral wool / gypsum).
+ */
+function slabBox(slabCells, options = {}) {
+  const nx = 8, ny = 6 + slabCells, nz = 8, h = 0.27;
+  const N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N };
+  const fraction = new Float32Array(N * MATERIALS);
+  const solid = new Uint8Array(N);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  // Floor at j = 0 (1 cell), walls at i=0,nx-1 and k=0,nz-1 (1 cell), ceiling at j >= 6 (1 or 2 cells).
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    const isWall = i === 0 || i === nx - 1 || k === 0 || k === nz - 1;
+    const isFloor = j === 0;
+    const isCeil = j >= 6;
+    if (isWall || isFloor || isCeil) {
+      const c = at(i, j, k);
+      solid[c] = 1;
+      fraction[c * MATERIALS + (isCeil ? 0 : 1)] = 1;
+    }
+  }
+  const layers = [
+    { thickness: 0.0125, rho: 790, c: 900, k: 0.16 },
+    { thickness: 0.1, rho: 130, c: 900, k: 0.036 },
+    { thickness: 0.0125, rho: 790, c: 900, k: 0.16 },
+  ];
+  const ceilMat = { name: "lightstud", rho: 262, c: 900, k: 0.16, eps: 0.9, layers };
+  const wallMat = { name: "concrete", rho: 2280, c: 1040, k: 1.8, eps: 0.9, layers: [{ thickness: 0.25, rho: 2280, c: 1040, k: 1.8 }] };
+  const fuel = { heatOfCombustion: 18e6, yields: { co2: 1.4, co: 0.01, soot: 0.015 }, embers: false, ignitionTemperature: 300 };
+  const burnerCells = [at(3, 1, 3), at(4, 1, 3), at(3, 1, 4), at(4, 1, 4)];
+  const scene = {
+    grid, fraction, solid,
+    contents: { cells: [], masses: [] },
+    ignition: null, pilot: null,
+    burner: options.withBurner ? { cells: burnerCells, hrr: [[0, 30e3], [1e6, 30e3]], radiantFraction: 0.2, fuel } : null,
+  };
+  const { withBurner, ...solverOpts } = options;
+  const sim = createSolver(scene, {
+    contentsFuel: fuel, ignitionFuel: fuel, seed: 1, leakage: [],
+    inert: [ceilMat, wallMat, wallMat],
+    ...solverOpts,
+  });
+  return { sim, grid, at };
+}
+
+test("TASK-021 thickWalls: two-cell-thick ceiling matches one-cell-thick ceiling wall heat within 2 % over 300 s", () => {
+  const runSlab = (slabCells, opts) => {
+    const { sim, grid, at } = slabBox(slabCells, { emitAbove: 1e9, ...opts });
+    const { nx, nz } = grid;
+    // Run 300 s keeping interior gas warm with a steady convective heat source (hold bottom row at TA + 250 K via burner).
+    while (sim.time < 300 - 1e-9) step(sim, DT);
+    let ceilHeat = 0, backHeat = 0, ceil1D = 0;
+    for (let k = 1; k < nz - 1; k += 1) for (let i = 1; i < nx - 1; i += 1) {
+      const c0 = at(i, 6, k);
+      ceilHeat += sim.inertC[c0] * (sim.Ts[c0] - TA);
+      if (sim.wall && sim.wall.index[c0] >= 0) ceil1D += 1;
+      if (slabCells === 2) {
+        const c1 = at(i, 7, k);
+        backHeat += sim.inertC[c1] * (sim.Ts[c1] - TA);
+      }
+    }
+    return { ceilHeat, backHeat, ceil1D };
+  };
+  const oneCell = runSlab(1, { withBurner: true, thickWalls: 0 });
+  const twoCellOn = runSlab(2, { withBurner: true, thickWalls: 1 });
+  const twoCellOff = runSlab(2, { withBurner: true, thickWalls: 0 });
+  assert.equal(oneCell.ceil1D, 36);
+  assert.equal(twoCellOn.ceil1D, 36);
+  assert.equal(twoCellOff.ceil1D, 0, "with thickWalls off, two-cell-thick ceiling bypasses 1-D walls");
+  assert.ok(Math.abs(twoCellOn.backHeat) < 1e-4 * oneCell.ceilHeat, `backing ceiling row stayed near ambient (${twoCellOn.backHeat.toFixed(2)} J vs ${oneCell.ceilHeat.toFixed(0)} J)`);
+  const relDiff = Math.abs(twoCellOn.ceilHeat - oneCell.ceilHeat) / oneCell.ceilHeat;
+  console.log(`thickWalls 300 s ceiling heat: 1-cell ${oneCell.ceilHeat.toFixed(0)} J, 2-cell on ${twoCellOn.ceilHeat.toFixed(0)} J (${(100 * relDiff).toFixed(3)} %), 2-cell off (lumped) ${twoCellOff.ceilHeat.toFixed(0)} J`);
+  assert.ok(relDiff <= 0.02, `two-cell thickWalls ceiling heat ${twoCellOn.ceilHeat.toFixed(0)} J vs one-cell ${oneCell.ceilHeat.toFixed(0)} J (${(100 * relDiff).toFixed(2)} %)`);
+});
+
+test("TASK-021 thickWalls: switch off gives bit-identical output, and GPU supported() refuses thickWalls", () => {
+  const a = slabBox(2, { withBurner: true }).sim;
+  const b = slabBox(2, { withBurner: true, thickWalls: 0 }).sim;
+  for (let s = 0; s < 50; s += 1) { step(a, DT); step(b, DT); }
+  assert.deepEqual(a.T, b.T);
+  assert.deepEqual(a.Ts, b.Ts);
+  assert.deepEqual(a.wall.T, b.wall.T);
+  assert.equal(a.stats.released, b.stats.released);
+
+  // GPU supported() must accept the scene with thickWalls=0 (no validation burner) and refuse thickWalls=1.
+  const gpuOff = slabBox(2, { thickWalls: 0 }).sim;
+  const gpuOn = slabBox(2, { thickWalls: 1 }).sim;
+  assert.equal(gpuSupported(gpuOff), true);
+  assert.equal(gpuSupported(gpuOn), false);
+});
+
+test("TASK-021 thickWalls: energy closes with conserveMass=1 and multi-gas-face tie-breaking is deterministic", () => {
+  // 2-cell-thick ceiling and walls in a sealed box with burner and conserveMass=1.
+  const { sim } = slabBox(2, { withBurner: true, thickWalls: 1, conserveMass: 1, pressureZones: 0 });
+  for (let s = 0; s < 300; s += 1) step(sim, DT);
+  let gas = 0, wallE = 0;
+  for (let c = 0; c < sim.N; c += 1) {
+    if (sim.kind[c] === SOLID) wallE += sim.inertC[c] * (sim.Ts[c] - TA);
+    else gas += sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - TA);
+  }
+  const released = sim.stats.released;
+  assert.ok(released > 5e5, `expected substantial heat released, got ${released}`);
+  const relErr = Math.abs(gas + wallE - released) / released;
+  assert.ok(relErr < 1e-3, `energy budget residual ${(100 * relErr).toFixed(4)} % (gas ${gas.toFixed(0)} + walls ${wallE.toFixed(0)} vs released ${released.toFixed(0)})`);
+
+  // Deterministic tie-breaking: interior corner of a 2-cell-thick L-block (gas on +x and +y, solid on -x and -y,
+  // equal solid support along z) chooses axis 0 (x) by axis order with exposed layer at +x (reversed stack).
+  const nx = 6, ny = 6, nz = 6, h = 0.27, N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N };
+  const solid = new Uint8Array(N), fraction = new Float32Array(N * MATERIALS);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < 2; j += 1) for (let i = 0; i < 2; i += 1) {
+    const c = at(i, j, k);
+    solid[c] = 1;
+    fraction[c * MATERIALS] = 1;
+  }
+  const mat = { name: "gypsum", rho: 262, c: 900, k: 0.16, eps: 0.9, layers: [GYPSUM, CONCRETE] };
+  const fuel = { heatOfCombustion: 18e6, yields: { co2: 1.4, co: 0.01, soot: 0.015 }, embers: false };
+  const cornerSim = createSolver({ grid, fraction, solid, contents: { cells: [], masses: [] } }, { contentsFuel: fuel, ignitionFuel: fuel, inert: [mat, mat, mat], thickWalls: 1 });
+  const cCorner = at(1, 1, 3);
+  const w = cornerSim.wall.index[cCorner];
+  assert.ok(w >= 0, "corner cell of 2x2 thick block should get a 1-D profile");
+  assert.equal(cornerSim.wall.meta[w] & 3, 0, "equal transverse support ties break by axis order (x=0 before y=1)");
+  assert.equal((cornerSim.wall.meta[w] >> 2) & 1, 1, "gas on +x puts exposed layer[0] at node n-1 (reversed stack)");
+});
+
+test("TASK-021b thickWalls: asymmetric two-layer wall puts layers[0] on indoor faces and layers[last] on outdoor faces", () => {
+  // Asymmetric assembly: thin insulating interior lining (12.5 mm gypsum) + thick conductive outer concrete (200 mm).
+  // Node capacity at the gypsum end is much smaller than at the concrete end, and the gypsum face heats much faster.
+  const asymLayers = [GYPSUM, CONCRETE];
+  const asymMat = { name: "asym", rho: 2100, c: 1000, k: 0.16, eps: 0.9, layers: asymLayers };
+  const fuel = { heatOfCombustion: 18e6, yields: { co2: 1.4, co: 0.01, soot: 0.015 }, embers: false };
+
+  // 1) Roofed two-room building with 2-cell-thick exterior walls, 2-cell-thick roof, 2-cell-thick interior partition,
+  //    surrounded by a 1-cell outdoor margin on all sides and above the roof.
+  const [nx, ny, nz, h] = [14, 7, 10, 0.27];
+  const N = nx * ny * nz;
+  const grid = { nx, ny, nz, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: N };
+  const solid = new Uint8Array(N), fraction = new Float32Array(N * MATERIALS);
+  const at = (i, j, k) => i + nx * (j + ny * k);
+  const setSolid = (i, j, k) => {
+    const c = at(i, j, k);
+    solid[c] = 1;
+    fraction[c * MATERIALS] = 1;
+  };
+  for (let k = 1; k <= 8; k += 1) {
+    for (let i = 1; i <= 12; i += 1) {
+      setSolid(i, 0, k); // ground floor
+      setSolid(i, 4, k); // inner roof row
+      setSolid(i, 5, k); // outer roof row (j=6 is outdoor sky)
+      for (let j = 1; j <= 3; j += 1) {
+        const outerWall = i <= 2 || i >= 11 || k <= 2 || k >= 7;
+        const partition = i === 6 || i === 7; // 2-cell-thick partition between Room A (i=3..5) and Room B (i=8..10)
+        if (outerWall || partition) setSolid(i, j, k);
+      }
+    }
+  }
+  const sim = createSolver({ grid, fraction, solid, contents: { cells: [], masses: [] } }, {
+    contentsFuel: fuel, ignitionFuel: fuel, inert: [asymMat, asymMat, asymMat],
+    thickWalls: 1, wallConvection: 15, emitAbove: 1e9,
+  });
+  const W = sim.wall;
+  const n = W.n;
+  const faceCap = (c, gasIsHi) => {
+    const w = W.index[c];
+    assert.ok(w >= 0, `cell ${c} should be in sim.wall`);
+    const s = W.meta[w] >> 2;
+    return W.C[s * n + (gasIsHi ? n - 1 : 0)];
+  };
+  const gypEndCap = W.C[0]; // forward stack node 0 = GYPSUM end
+  const concEndCap = W.C[n - 1]; // forward stack node n-1 = CONCRETE end
+  assert.ok(concEndCap > gypEndCap && W.G[n - 2] > 2 * W.G[0], `expected distinct ends: C0=${gypEndCap}, Cn=${concEndCap}, G0=${W.G[0]}, Gn=${W.G[n - 2]}`);
+
+  // Left exterior wall (i=1 outer facing -x outdoor, i=2 inner facing +x Room A)
+  assert.equal(faceCap(at(2, 2, 5), true), gypEndCap, "left inner wall faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(1, 2, 5), false), concEndCap, "left outer wall faces outdoors with concrete (layers[last])");
+  // Right exterior wall (i=11 inner facing -x Room B, i=12 outer facing +x outdoor)
+  assert.equal(faceCap(at(11, 2, 5), false), gypEndCap, "right inner wall faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(12, 2, 5), true), concEndCap, "right outer wall faces outdoors with concrete (layers[last])");
+  // Roof slab (j=4 inner ceiling facing -y room, j=5 outer roof top facing +y sky)
+  assert.equal(faceCap(at(4, 4, 5), false), gypEndCap, "interior ceiling faces room with gypsum (layers[0])");
+  assert.equal(faceCap(at(4, 5, 5), true), concEndCap, "exterior roof top faces outdoors with concrete (layers[last])");
+  // Interior 2-cell partition wall (i=6 faces -x Room A, i=7 faces +x Room B): BOTH faces are indoor -> gypsum!
+  assert.equal(faceCap(at(6, 2, 5), false), gypEndCap, "interior partition left face gets gypsum (layers[0])");
+  assert.equal(faceCap(at(7, 2, 5), true), gypEndCap, "interior partition right face gets gypsum (layers[0])");
+
+  // Physical check: heating gas beside left inner wall (gypsum) vs left outer wall (concrete) by +300 K for 60 steps (30 s)
+  // heats the thin insulating gypsum surface far faster than the massive concrete exterior surface.
+  sim.T[at(3, 2, 5)] = TA + 300;
+  sim.T[at(0, 2, 5)] = TA + 300;
+  for (let k = 0; k < 60; k += 1) {
+    walls(sim, 0.5);
+    sim.T[at(3, 2, 5)] = TA + 300;
+    sim.T[at(0, 2, 5)] = TA + 300;
+  }
+  const wIn = W.index[at(2, 2, 5)], wOut = W.index[at(1, 2, 5)];
+  const dTIn = W.T[wIn * n + (n - 1)] - TA; // inner gypsum face (+x end)
+  const dTOut = W.T[wOut * n] - TA; // outer concrete face (-x end)
+  console.log(`TASK-021b asym wall 30 s face rise: indoor gypsum +${dTIn.toFixed(1)} K vs outdoor concrete +${dTOut.toFixed(1)} K`);
+  assert.ok(dTIn > 1.4 * dTOut, `expected inner gypsum rise (${dTIn.toFixed(1)} K) > 1.4x outer concrete rise (${dTOut.toFixed(1)} K)`);
+
+  // 2) Unroofed standalone 2-cell-thick asymmetric wall (no covered gas cell): falls back to domain-centre rule.
+  const uSolid = new Uint8Array(8 * 4 * 4), uFrac = new Float32Array(8 * 4 * 4 * MATERIALS);
+  const uGrid = { nx: 8, ny: 4, nz: 4, h, origin: [0, 0, 0], axes: [0, 1, 2], upAxis: "y", cells: 8 * 4 * 4 };
+  const uAt = (i, j, k) => i + 8 * (j + 4 * k);
+  // Wall at i=1,2 (lower half of nx=8): i=2 faces +x (toward domain centre = indoor), i=1 faces -x (away = outdoor).
+  for (let k = 0; k < 4; k += 1) for (let j = 0; j < 4; j += 1) for (const i of [1, 2]) {
+    const c = uAt(i, j, k);
+    uSolid[c] = 1;
+    uFrac[c * MATERIALS] = 1;
+  }
+  const uSim = createSolver({ grid: uGrid, fraction: uFrac, solid: uSolid, contents: { cells: [], masses: [] } }, {
+    contentsFuel: fuel, ignitionFuel: fuel, inert: [asymMat, asymMat, asymMat], thickWalls: 1,
+  });
+  const uW = uSim.wall;
+  const uInCap = uW.C[(uW.meta[uW.index[uAt(2, 2, 2)]] >> 2) * uW.n + (uW.n - 1)];
+  const uOutCap = uW.C[(uW.meta[uW.index[uAt(1, 2, 2)]] >> 2) * uW.n];
+  assert.equal(uInCap, gypEndCap, "unroofed fallback: face toward domain centre gets gypsum (layers[0])");
+  assert.equal(uOutCap, concEndCap, "unroofed fallback: face away from domain centre gets concrete (layers[last])");
 });

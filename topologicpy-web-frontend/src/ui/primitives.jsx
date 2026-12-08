@@ -144,19 +144,22 @@ export function Section({ title, badge, children, defaultOpen = true, id, guide 
 /** Everything folded opens when the page is driven by the browser checks (tools/browser-test.mjs sets the flag). */
 const expandAll = () => typeof window !== "undefined" && window.__studioExpandAll === true;
 
-/** A field's hint: its first sentence, the rest behind "More" (core/hintText.js). A hint given as elements shows whole. */
-export function Hint({ children, id }) {
+/** A field's hint: its first sentence, the rest behind "More" (core/hintText.js).
+ *  `about` marks static explanatory copy hidden when Explain is off; pass
+ *  `about={false}` for live status, error, or dynamic capability messages. */
+export function Hint({ children, id, about = true }) {
   const [open, setOpen] = useState(expandAll);
+  const className = about ? "field__hint field__hint--about" : "field__hint";
   if (typeof children !== "string") {
     return (
-      <p className="field__hint" id={id}>
+      <p className={className} id={id}>
         {children}
       </p>
     );
   }
   const [first, rest] = splitHint(children);
   return (
-    <p className="field__hint" id={id}>
+    <p className={className} id={id}>
       {rest ? (open ? children : first) : children}
       {rest && (
         <>
@@ -173,14 +176,15 @@ export function Hint({ children, id }) {
 /** A note folded under a summary line ("How it works"): method notes and sources that need not sit open. */
 export function Notes({ summary = "How it works", children }) {
   return (
-    <details className="notes" open={expandAll() || undefined}>
+    <details className="notes field__hint--about" open={expandAll() || undefined}>
       <summary className="notes__summary">{summary}</summary>
       <div className="notes__body field__hint">{children}</div>
     </details>
   );
 }
 
-export function Slider({ label, value, min, max, step, onChange, format, hint, disabled }) {
+export function Slider({ label, value, min, max, step, onChange, format, hint, hintAbout = true, disabled }) {
+  const hintId = useId();
   const display = format ? format(value) : value;
   return (
     <div className="field">
@@ -197,8 +201,9 @@ export function Slider({ label, value, min, max, step, onChange, format, hint, d
         disabled={disabled}
         onChange={(event) => onChange(Number(event.target.value))}
         aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
       />
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId} about={hintAbout}>{hint}</Hint>}
     </div>
   );
 }
@@ -221,7 +226,7 @@ function numberProblem(text, { min, max, optional }) {
  * or -1 no longer reaches the planner (review m1). Leaving the field shows the
  * value in use again. `optional` fields pass on a blank as null.
  */
-export function NumberField({ label, value, onChange, hint, min, max, optional = false, ...rest }) {
+export function NumberField({ label, value, onChange, hint, hintAbout = true, min, max, optional = false, ...rest }) {
   const hintId = useId();
   const errorId = useId();
   const [draft, setDraft] = useState(null);
@@ -253,43 +258,53 @@ export function NumberField({ label, value, onChange, hint, min, max, optional =
           {problem}
         </p>
       )}
-      {hint && <Hint id={hintId}>{hint}</Hint>}
+      {hint && <Hint id={hintId} about={hintAbout}>{hint}</Hint>}
     </div>
   );
 }
 
-export function SelectField({ label, value, onChange, options, hint, disabled = false }) {
+export function SelectField({ label, value, onChange, options, hint, hintAbout = true, disabled = false }) {
+  const hintId = useId();
   return (
     <div className="field">
       <div className="field__label">
         <span>{label}</span>
       </div>
-      <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} disabled={disabled}>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label}
+        aria-describedby={hint ? hintId : undefined}
+        disabled={disabled}
+      >
         {options.map((option) => (
           <option key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}
           </option>
         ))}
       </select>
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId} about={hintAbout}>{hint}</Hint>}
     </div>
   );
 }
 
-export function Toggle({ label, checked, onChange, hint, disabled }) {
+export function Toggle({ label, checked, onChange, hint, hintAbout = true, disabled }) {
+  const hintId = useId();
   return (
     <div className="field">
       <label className="toggle">
         <input
           type="checkbox"
+          role="switch"
           checked={checked}
           disabled={disabled}
+          aria-describedby={hint ? hintId : undefined}
           onChange={(event) => onChange(event.target.checked)}
         />
         <span className="toggle__track" aria-hidden="true" />
         <span className="toggle__label">{label}</span>
       </label>
-      {hint && <Hint>{hint}</Hint>}
+      {hint && <Hint id={hintId} about={hintAbout}>{hint}</Hint>}
     </div>
   );
 }
@@ -400,6 +415,14 @@ const ICON_PATHS = {
       <path d="M17 4.5A1.5 1.5 0 0 0 15.5 3H11v14h4.5a1.5 1.5 0 0 0 1.5-1.5Z" />
     </>
   ),
+  sliders: (
+    <>
+      <path d="M3 6h14M3 10h14M3 14h14" />
+      <circle cx="7" cy="6" r="1.7" fill="var(--surface-1)" />
+      <circle cx="13" cy="10" r="1.7" fill="var(--surface-1)" />
+      <circle cx="9" cy="14" r="1.7" fill="var(--surface-1)" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18, label, className }) {
@@ -438,8 +461,8 @@ export function Notice({ tone = "neutral", children, live = false }) {
   );
 }
 
-/** "Step 2 of 4" over the step's name and one line on what it is for. */
-export function StepHeading({ step, of = 4, title, lead }) {
+/** "Step 1 of 3" over the step's name and one line on what it is for. */
+export function StepHeading({ step, of = 3, title, lead }) {
   return (
     <div className="step-heading">
       <p className="step-heading__count">
@@ -447,6 +470,30 @@ export function StepHeading({ step, of = 4, title, lead }) {
       </p>
       <h2 className="step-heading__title">{title}</h2>
       {lead && <p className="step-heading__lead">{lead}</p>}
+    </div>
+  );
+}
+
+/** Inline tag marking controls revealed only when Research mode is enabled in Settings. */
+export function ResearchTag() {
+  return <span className="research-tag">research</span>;
+}
+
+/** Compact per-step Advanced toggle bar (Bambu Studio style). */
+export function TierSwitch({ label = "Advanced", checked, onChange, research = false }) {
+  return (
+    <div className="tier-switch">
+      <label className="toggle tier-switch__toggle">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={checked}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span className="toggle__track" aria-hidden="true" />
+        <span className="toggle__label">{label}</span>
+      </label>
+      {research && <ResearchTag />}
     </div>
   );
 }

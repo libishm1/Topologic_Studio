@@ -212,6 +212,13 @@ export const DEFAULTS = Object.freeze({
   // at medians 0.78 to 1.26 of it (FDS: 0.73 to 1.13)
   // (wiki/research/sprinkler-activation-fix-2026-11-08.md).
   wallConvection: 10,
+  // FDS's natural convection for walls (2026-12-02): h = C |T_gas - T_wall|^(1/3), C 1.52 W/(m^2 K^(4/3)) on
+  // horizontal faces (ceilings, floors) and 1.31 on vertical ones (FDS User's Guide, convective heat
+  // transfer, its defaults), in place of wallConvection, for both wall models. FDS's ATF corridor ceiling
+  // took 0.17 to 0.26 kW/m^2 across about 35 to 40 K (h about 5.5); the fixed 10 doubled it. 0 keeps
+  // wallConvection (chosen for sprinkler activation, R6.1). On by default since 2026-12-06 with
+  // confinementWallFree (the full suite and the sprinkler check of 2026-12-03).
+  wallConvectionFds: 1,
   // One-dimensional walls (calibration plan 13.4, item 1; wallSetup): a
   // solid cell one cell thick whose inert material lists its `layers`
   // conducts normal to its faces through `wallNodes` nodes across its real
@@ -225,6 +232,16 @@ export const DEFAULTS = Object.freeze({
   wallLayers: 1,
   wallNodes: 20,
   wallStretch: 1.2,
+  // Layered conduction on walls thicker than one cell (TASK-021, wallSetup):
+  // when on, a solid cell with at least one gas face and a solid neighbour
+  // behind it along that normal gets the one-dimensional layered profile along
+  // that normal (indoor face: layers[0] toward the gas; outdoor face, where
+  // the gas cell is open to the sky or, in an unroofed grid, faces away from
+  // the domain centre: layers[last] toward the gas; solid-backed end adiabatic,
+  // backing solid lumped and inert). When a cell has two or more such faces,
+  // the normal with the most solid transverse neighbours wins, breaking ties
+  // by axis order (x, y, z). Off by default; bit-identical when 0.
+  thickWalls: 0,
   // Soot deposition on solid surfaces (calibration plan 13.4, item 2;
   // deposition): thermophoretic onto walls cooler than their gas, and
   // gravitational onto upward-facing surfaces, as FDS models them (Floyd,
@@ -250,6 +267,34 @@ export const DEFAULTS = Object.freeze({
   // 0.18 for 2; 10 lost the plume's axis). 6 had been fitted on the old
   // transport, which made heat (wiki/research/fire-calibration-claim-protocol-2026-11-12.md).
   vorticity: 3,
+  // Confinement away from walls (2026-12-02): no confinement force in a gas cell with a solid face
+  // neighbour. The curl there is taken against the solid's zero velocity, a shear of the grid's making,
+  // and its force held ATF's corridor ceiling row still (FDS: 0.6 to 1.0 m/s there), so the ceiling jet ran
+  // a row low and lost its heat in 8 m (FDS and Hu 2007: 30 m). The fit of 3 (McCaffrey's plume, Alpert's
+  // ceiling jet) is away from walls. On by default since 2026-12-06 (the user's decision): with
+  // wallConvectionFds the full suite of 2026-12-03 passes hglTemperature 0.27, hglDepth 0.27 and 0.34,
+  // ceilingJet 0.34 and headTemperature 0.27 (default then: hglDepth 0.27 only), and sprinkler activation is
+  // unchanged (every head opens, medians within 0.03). 0 leaves the force everywhere, as before.
+  confinementWallFree: 1,
+  // Confinement only where the gas is not stably stratified (2026-12-02): no force in a cell whose gradient
+  // Richardson number Ri = (g / T) (dT/dy) / |omega|^2 exceeds 0.25 (Miles and Howard's
+  // criterion: a stable layer damps turbulence). ATF's corridor was stirred top to bottom (60 C at 0.85 m
+  // against FDS's 32); the plume, unstable, keeps its confinement. 0 leaves the force everywhere. CPU only.
+  // Off until its checks pass and the user agrees.
+  confinementStable: 0,
+  // LES mode (2026-12-02), for fine grids: FDS's turbulence and combustion in place of the coarse grid's
+  // confinement and Arrhenius rate. Deardorff's subgrid viscosity mu_t = rho C_v Delta sqrt(k_sgs), k_sgs =
+  // 1/2 |u - u_hat|^2 (u_hat a [1 2 1]/4 test filter; FDS Technical Reference, Maragkos et al. 2026 Eqs. 4 and
+  // 5), diffusing momentum, heat (Pr_t) and species (Sc_t); the eddy dissipation rate rho min(Y_F, Y_O2 / s) /
+  // tau_mix, tau_mix the least of h^2 / D, C_u h / sqrt(2/3 k_sgs) and sqrt(2 h / g) (Eqs. 6, 8 and 9), where
+  // the stoichiometric mixture drawn from the cell could reach the fuel's critical flame temperature or the
+  // gas is above 600 C (FDS's extinction); the burner gives all its fuel as vapour; no confinement.
+  // 0 leaves the solver as it was. CPU only. Off until its checks pass and the user agrees.
+  les: 0,
+  lesCv: 0.1,
+  lesCu: 0.4,
+  lesPrandtl: 0.5,
+  lesSchmidt: 0.5,
   // A frame's steps are cut so that the flow moves at most `cfl` cells a step
   // and the confinement force at most vorticity x step = `vorticityStep`, in
   // at most `maxSubsteps` (substepsFor; wiki/research/fire-calibration-plan-2026-11-11.md, B).
@@ -263,6 +308,8 @@ export const DEFAULTS = Object.freeze({
   // form FDS uses), so heated gas leaves its cell instead of thinning in
   // place. 0 restores the paper's transport.
   conservative: 1,
+  // The transport's slope limiter (2026-12-02): 0 van Leer (as before), 1 Superbee (FDS's default for LES scalars).
+  fluxLimiter: 0,
   expansion: 1,
   // Gas a source adds pushes out the gas it displaces (calibration plan
   // 16.19, item 16, with the coordinator's decisions 16.20; changeGas,
@@ -454,6 +501,37 @@ export const DEFAULTS = Object.freeze({
   // before, and sim.Yi is null. CPU only, as oxygenLimit. Off until its
   // checks pass and the user agrees.
   twoStepCO: 0,
+  // Burner vapour (FDS work list, 2026-12-01): the prescribed burner burns
+  // what its own cells' oxygen allows, and the rest of its fuel becomes fuel
+  // vapour in those cells, of the burner's own fuel (a kind of its own),
+  // carried by the flow and burnt by the gas combustion where it meets
+  // oxygen, instead of being burnt breadth-first in the nearest cells with
+  // oxygen out to the flame height. In an oxygen-starved room that placed the
+  // burner's heat in the doorway and its incoming air (ISOHept26, 2026-11-30).
+  // 0 leaves the burner as before. CPU only, as oxygenLimit. Off until its checks pass and the user agrees.
+  burnerVapour: 0,
+  // Vapour mixing (2026-12-02, with burnerVapour): the burner's vapour burns at least at FDS's mixing rate,
+  // mass min(Y_F, Y_O2 / s) (1 - exp(-dt / tau)) with tau = mixingTime (the smaller of h^2 / D and
+  // sqrt(2 h / g); FDS fire.f90 and Maragkos et al. 2026 Eqs. 8 and 9), where the gas is at or above the
+  // fuel's ignition temperature (the simple stand-in for FDS's extinction check). The Arrhenius rate alone
+  // left the vapour leaving ISOHept26's room partly unburnt (558 of 905 MJ by 600 s). 0 leaves the rate as
+  // before. CPU only. Off until its checks pass and the user agrees.
+  vapourMixing: 0,
+  // Burner-vapour radiation (TASK-022): when on, fuel vapour from a prescribed
+  // burner (burnerVapour) that burns in gas chemistry outside LES keeps the
+  // burner's radiant fraction on the burner's rays (even on steps where the
+  // burner cells burn no fuel directly or E is zero) instead of heating the
+  // gas convectively, and tallies it in burner.radiant. 0 leaves every path as
+  // before (bit-identical). CPU only. Off by default.
+  vapourRadiant: 0,
+  // Conservative low-Mach mass and species transport (TASK-005 / TASK-007, 2026-12-06): keep each cell's
+  // conserved density sim.rho across transport, diffusion and pressure zones (never overwriting sim.rho
+  // from T at fixed Y), advect rho, rho Y and rho cp T conservatively with unsplit 3D positivity-preserving
+  // face fluxes, compute buoyancy from the thermal EOS density, drive project's divergence purely from the
+  // step's physical EOS volume change (heat, cooling, species and mass sources, with no closed-loop density
+  // relaxation), and solve pressure zones from the advect-invariant ideal-gas sum sum(rho V (R/M) T).
+  // 0 leaves the solver as before. CPU only. Off by default.
+  conserveMass: 0,
   // Solid fuel: the paper's Table 3 (biomass) and Table 4 (wood).
   pyrolysisA: 4.78e4, // 1 / s
   pyrolysisE: 9.22e4, // J / mol
@@ -694,6 +772,10 @@ export function twoStepOf(st) {
  */
 export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel, gasTables = null, ...options } = {}) {
   const P = { ...DEFAULTS, ...options };
+  // A caller who names wallConvection means that fixed coefficient (0 for adiabatic walls in the verification
+  // cases, 25 or 200 in the sweeps): FDS's natural convection, the default since 2026-12-06, gives way unless
+  // wallConvectionFds is named too.
+  if (options && options.wallConvection !== undefined && options.wallConvectionFds === undefined) P.wallConvectionFds = 0;
   // Item 8 (plan 16.43, points 18, 20 and 21): the one test of the flag here.
   if (P.gasRadiation > 0) gasRadiationNeeds(P, scene, gasTables);
   const { grid, fraction } = scene;
@@ -848,10 +930,20 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With burnoutHeat (chemistry, plan 16.33): the heat the calls that burnt cells out gave their gas (J), and the cells that turned gas.
     // With timber faces (item 13, plan 16.11 point 12): the timber pyrolysed and sent out of the grid (kg), its endotherm and its
     // vapour's heat released in the gas (J), and the faces past onset.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leakHeat: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
   };
+  // Burner vapour: the burner's fuel as a kind of its own, for the vapour its cells cannot burn (burnerStep).
+  if ((P.burnerVapour > 0 || P.les > 0) && sim.burner) {
+    sim.burner.vapourKind = fuels.length;
+    fuels.push(scene.burner.fuel || METHANE);
+    stoich.push(sim.burner.stoich);
+    sim.burner.vapour = 0;
+  }
+  if (P.vapourRadiant > 0 && sim.burner) sim.burner.vapourLateRadiant = 0;
   // Item 4 (plan 16.61): each fuel's oxygen limit, and the burner's; null with oxygenLimit 0 (the one test of the flag here).
   sim.limits = P.oxygenLimit > 0 ? fuels.map(oxygenLimitOf) : null;
+  // LES: each fuel's critical flame temperature for the extinction check (null when off).
+  sim.lesLimits = P.les > 0 ? fuels.map(oxygenLimitOf) : null;
   if (sim.limits && sim.burner) sim.burner.limit = oxygenLimitOf(scene.burner.fuel || METHANE);
   // Item 5 (plan 16.61): each fuel's two steps, the burner's, and the intermediate products' field (NI parts a
   // cell); null with twoStepCO 0 (the one test of the flag here).
@@ -2427,6 +2519,8 @@ function advect(sim, dt) {
  * solids carry nothing. T follows from the density by the gas law.
  */
 function transportGas(sim, dt, u, v, w) {
+  superbee = sim.P.fluxLimiter > 0;
+  const conserve = sim.P.conserveMass > 0;
   const { grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
@@ -2442,6 +2536,10 @@ function transportGas(sim, dt, u, v, w) {
   // error, 5 % of the heat in the sealed box's mixing).
   const rho0 = workArray(sim, "gasRho0", N, Float64Array);
   const ry0 = workArray(sim, "gasRY0", N * NS, Float64Array);
+  // Conservative mode: carry specific enthalpy h = cp T beside Y so uniform gas stays at uniform T
+  // even with residual div(u), while conserving total mass, species masses and gas enthalpy.
+  const H = conserve ? workArray(sim, "gasH", N, Float64Array) : null;
+  const dH = conserve ? workArray(sim, "gasDH", N, Float64Array) : null;
   // Item 5 (plan 16.61): the intermediate products' parts, moved as the species are (none outside the domain); null when off.
   const X = sim.Yi ? workArray(sim, "gasX", N * NI, Float64Array) : null;
   const dX = X ? workArray(sim, "gasDX", N * NI, Float64Array) : null;
@@ -2449,7 +2547,8 @@ function transportGas(sim, dt, u, v, w) {
   const fx = new Float64Array(NI);
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
-    rho[c] = rho0[c] = gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
+    rho[c] = rho0[c] = conserve ? sim.rho[c] : gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c);
+    if (H) H[c] = mixtureCp(sim.Y, c * NS) * sim.T[c];
     for (let q = 0; q < NS; q += 1) {
       Y[c * NS + q] = sim.Y[c * NS + q];
       ry0[c * NS + q] = rho[c] * Y[c * NS + q];
@@ -2462,16 +2561,25 @@ function transportGas(sim, dt, u, v, w) {
     }
   }
   const rhoA = sim.rho0;
+  const hA = CP_AIR * sim.P.ambient;
   const yA = new Float64Array(NS);
   yA[SPECIES.O2] = Y_O2_AIR;
   const s = dt / h;
   const fy = new Float64Array(NS);
+  // The fuel vapour's kind follows its fuel under conserveMass > 0 (2026-12-06; found by an independent
+  // mutation check): with a burner vapour kind (burnerVapour or les), a cell takes the kind of its largest
+  // fuel inflow of the unsplit substep when that inflow is more than half its fuel after it. Gated to
+  // conserveMass > 0 so conserveMass === 0 behaves identically to 3755a0b.
+  const tag = conserve && sim.burner && sim.burner.vapourKind !== undefined && sim.fuelVapourKind ? sim.fuelVapourKind : null;
+  const nKinds = tag ? sim.fuels.length : 0;
+  const inFuel = tag ? workArray(sim, "tagInFuel", N * nKinds, Float64Array) : null;
   // One sweep along an axis: n cells along it, stride `step` between them,
   // `lines` the first cells of the lines, `vel(line, a)` the flow through the
   // face before cell a of the line (a from 0 to n).
   const sweep = (n, stride, lines, vel, ground) => {
     dm.fill(0);
     dY.fill(0);
+    if (dH) dH.fill(0);
     if (dX) dX.fill(0);
     dd.fill(0);
     for (let l = 0; l < lines.length; l += 1) {
@@ -2502,7 +2610,7 @@ function transportGas(sim, dt, u, v, w) {
           const dr = ra - rd;
           if (dr !== 0) {
             const q = (rd - r(back)) / dr;
-            rf += 0.5 * ((q + Math.abs(q)) / (1 + Math.abs(q))) * (1 - courant) * dr;
+            rf += 0.5 * limiter(q) * (1 - courant) * dr;
           }
         }
         const m = courant * rf; // mass through the face, per unit cell volume
@@ -2515,7 +2623,7 @@ function transportGas(sim, dt, u, v, w) {
             if (dy !== 0) {
               const yb = back === -1 ? yA[q] : Y[back * NS + q];
               const t = (yd - yb) / dy;
-              yf += 0.5 * ((t + Math.abs(t)) / (1 + Math.abs(t))) * (1 - courant) * dy;
+              yf += 0.5 * limiter(t) * (1 - courant) * dy;
             }
           }
           fy[q] = m * yf;
@@ -2530,13 +2638,29 @@ function transportGas(sim, dt, u, v, w) {
               if (dy !== 0) {
                 const yb = back === -1 ? 0 : X[back * NI + q];
                 const t = (yd - yb) / dy;
-                yf += 0.5 * ((t + Math.abs(t)) / (1 + Math.abs(t))) * (1 - courant) * dy;
+                yf += 0.5 * limiter(t) * (1 - courant) * dy;
               }
             }
             fx[q] = m * yf;
           }
           if (from >= 0) for (let q = 0; q < NI; q += 1) dX[from * NI + q] -= fx[q];
           if (to >= 0) for (let q = 0; q < NI; q += 1) dX[to * NI + q] += fx[q];
+        }
+        if (H) {
+          const hd = from === -1 ? hA : H[from];
+          const ha = to === -1 ? hA : H[to];
+          let hf = hd;
+          if (back !== -2) {
+            const dh = ha - hd;
+            if (dh !== 0) {
+              const hb = back === -1 ? hA : H[back];
+              const t = (hd - hb) / dh;
+              hf += 0.5 * limiter(t) * (1 - courant) * dh;
+            }
+          }
+          const fh = m * hf;
+          if (from >= 0) dH[from] -= fh;
+          if (to >= 0) dH[to] += fh;
         }
         if (from >= 0) {
           dm[from] -= m;
@@ -2551,7 +2675,7 @@ function transportGas(sim, dt, u, v, w) {
     for (let c = 0; c < N; c += 1) {
       if (kind[c] === SOLID) continue;
       const before = rho[c];
-      let after = before + dm[c] + rho0[c] * dd[c];
+      let after = before + dm[c] + (conserve ? 0 : rho0[c] * dd[c]);
       // A cell emptied faster than it fills (two faces out at Courant
       // numbers summing past 1): kept at a hundredth of ambient, the mass
       // added counted, so that a budget can see it.
@@ -2561,16 +2685,327 @@ function transportGas(sim, dt, u, v, w) {
       }
       for (let q = 0; q < NS; q += 1) {
         const y = Y[c * NS + q];
-        Y[c * NS + q] = Math.min(1, Math.max(0, (before * y + ry0[c * NS + q] * dd[c] + dY[c * NS + q]) / after));
+        Y[c * NS + q] = Math.min(1, Math.max(0, (before * y + (conserve ? 0 : ry0[c * NS + q] * dd[c]) + dY[c * NS + q]) / after));
       }
-      if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + rx0[c * NI + q] * dd[c] + dX[c * NI + q]) / after));
+      if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + (conserve ? 0 : rx0[c * NI + q] * dd[c]) + dX[c * NI + q]) / after));
+      if (H) H[c] = (before * H[c] + dH[c]) / after;
       rho[c] = after;
+    }
+  };
+  // Unsplit 3D conservative transport (conserveMass > 0): accumulate X, Y and Z face fluxes
+  // simultaneously from the substep's starting (rho, Y, H, X) so uniform divergence-free 3D flows
+  // turning a corner stay free-stream preserving (zero operator-splitting density pile-up).
+  // Internal substeps keep every cell's outgoing Courant sum <= 0.85 so upwind is unconditionally
+  // positive; whenever 2nd-order van Leer fluxes would over-drain a cell's mass or any species
+  // (including N2), a per-cell conservative blend factor theta in [0, 1] blends that cell's outgoing
+  // faces toward upwind so exact conservation and positivity hold with zero clamping.
+  const accumUnsplit = (n, stride, lines, vel, ground, sSub, track, theta) => {
+    const outM = track ? track.outM : null;
+    const outY = track ? track.outY : null;
+    const outN2 = track ? track.outN2 : null;
+    const outX = track ? track.outX : null;
+    for (let l = 0; l < lines.length; l += 1) {
+      const base = lines[l];
+      const cellAt = (a) => (a < 0 || a >= n ? -1 : kind[base + a * stride] === SOLID ? -2 : base + a * stride);
+      const r = (c) => (c === -1 ? rhoA : rho[c]);
+      for (let a = 0; a <= n; a += 1) {
+        if (a === 0 && ground) continue;
+        const vf = vel(l, a);
+        if (vf === 0) continue;
+        const from = vf > 0 ? cellAt(a - 1) : cellAt(a);
+        const to = vf > 0 ? cellAt(a) : cellAt(a - 1);
+        if (from === -2 || to === -2) continue;
+        const back = vf > 0 ? cellAt(a - 2) : cellAt(a + 1);
+        const courant = Math.min(1, Math.abs(vf) * sSub);
+        if (!theta && Math.abs(vf) * sSub > 1) sim.stats.courantClamped += 1;
+        const th = theta && from >= 0 ? theta[from] : 1;
+        const rd = r(from), ra = r(to);
+        const mLo = courant * rd;
+        let rf = rd;
+        if (th > 0 && back !== -2) {
+          const dr = ra - rd;
+          if (dr !== 0) {
+            const q = (rd - r(back)) / dr;
+            rf += 0.5 * limiter(q) * (1 - courant) * dr;
+          }
+        }
+        const mHi = courant * rf;
+        const m = th < 1 ? mLo + th * (mHi - mLo) : mHi;
+        let sumFy = 0;
+        for (let q = 0; q < NS; q += 1) {
+          const yd = from === -1 ? yA[q] : Y[from * NS + q];
+          const ya = to === -1 ? yA[q] : Y[to * NS + q];
+          let yf = yd;
+          if (th > 0 && back !== -2) {
+            const dy = ya - yd;
+            if (dy !== 0) {
+              const yb = back === -1 ? yA[q] : Y[back * NS + q];
+              const t = (yd - yb) / dy;
+              yf += 0.5 * limiter(t) * (1 - courant) * dy;
+            }
+          }
+          const fyLo = mLo * yd;
+          const fyHi = mHi * yf;
+          fy[q] = th < 1 ? fyLo + th * (fyHi - fyLo) : fyHi;
+          sumFy += fy[q];
+        }
+        if (X) {
+          for (let q = 0; q < NI; q += 1) {
+            const yd = from === -1 ? 0 : X[from * NI + q];
+            const ya = to === -1 ? 0 : X[to * NI + q];
+            let yf = yd;
+            if (th > 0 && back !== -2) {
+              const dy = ya - yd;
+              if (dy !== 0) {
+                const yb = back === -1 ? 0 : X[back * NI + q];
+                const t = (yd - yb) / dy;
+                yf += 0.5 * limiter(t) * (1 - courant) * dy;
+              }
+            }
+            const fxLo = mLo * yd;
+            const fxHi = mHi * yf;
+            fx[q] = th < 1 ? fxLo + th * (fxHi - fxLo) : fxHi;
+          }
+          if (from >= 0) {
+            for (let q = 0; q < NI; q += 1) {
+              dX[from * NI + q] -= fx[q];
+              if (outX) outX[from * NI + q] += fx[q];
+            }
+          }
+          if (to >= 0) for (let q = 0; q < NI; q += 1) dX[to * NI + q] += fx[q];
+        }
+        {
+          const hd = from === -1 ? hA : H[from];
+          const ha = to === -1 ? hA : H[to];
+          let hf = hd;
+          if (th > 0 && back !== -2) {
+            const dh = ha - hd;
+            if (dh !== 0) {
+              const hb = back === -1 ? hA : H[back];
+              const t = (hd - hb) / dh;
+              hf += 0.5 * limiter(t) * (1 - courant) * dh;
+            }
+          }
+          const fhLo = mLo * hd;
+          const fhHi = mHi * hf;
+          const fh = th < 1 ? fhLo + th * (fhHi - fhLo) : fhHi;
+          if (from >= 0) dH[from] -= fh;
+          if (to >= 0) dH[to] += fh;
+        }
+        if (from >= 0) {
+          dm[from] -= m;
+          for (let q = 0; q < NS; q += 1) dY[from * NS + q] -= fy[q];
+          if (outM) {
+            outM[from] += m;
+            for (let q = 0; q < NS; q += 1) outY[from * NS + q] += fy[q];
+            outN2[from] += m - sumFy;
+          }
+        }
+        if (to >= 0) {
+          dm[to] += m;
+          for (let q = 0; q < NS; q += 1) dY[to * NS + q] += fy[q];
+          if (inFuel && from >= 0 && fy[SPECIES.FUEL] > 0) inFuel[to * nKinds + tag[from]] += fy[SPECIES.FUEL];
+        }
+      }
     }
   };
   const xLines = [], yLines = [], zLines = [];
   for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) xLines.push(nx * (j + ny * k));
   for (let k = 0; k < nz; k += 1) for (let i = 0; i < nx; i += 1) yLines.push(i + nx * ny * k);
   for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) zLines.push(i + nx * j);
+  if (conserve) {
+    const outC = workArray(sim, "gasOutC", N, Float64Array);
+    outC.fill(0);
+    const addOutC = (n, stride, lines, vel, ground) => {
+      for (let l = 0; l < lines.length; l += 1) {
+        const base = lines[l];
+        const cellAt = (a) => (a < 0 || a >= n ? -1 : kind[base + a * stride] === SOLID ? -2 : base + a * stride);
+        for (let a = 0; a <= n; a += 1) {
+          if (a === 0 && ground) continue;
+          const vf = vel(l, a);
+          if (vf === 0) continue;
+          const from = vf > 0 ? cellAt(a - 1) : cellAt(a);
+          const to = vf > 0 ? cellAt(a) : cellAt(a - 1);
+          if (from === -2 || to === -2) continue;
+          if (from >= 0) outC[from] += Math.abs(vf) * s;
+        }
+      }
+    };
+    const uVel = (l, a) => u[a + (nx + 1) * l];
+    const vVel = (l, a) => {
+      const i = l % nx, k = Math.floor(l / nx);
+      return v[i + nx * (a + (ny + 1) * k)];
+    };
+    const wVel = (l, a) => w[l + nx * ny * a];
+    addOutC(nx, 1, xLines, uVel, false);
+    addOutC(ny, nx, yLines, vVel, true);
+    addOutC(nz, nx * ny, zLines, wVel, false);
+    let maxOutC = 0;
+    for (let c = 0; c < N; c += 1) if (outC[c] > maxOutC) maxOutC = outC[c];
+    const nSub = Math.max(1, Math.ceil(maxOutC / 0.85));
+    const sSub = s / nSub;
+    if (nSub > 1) for (let c = 0; c < N; c += 1) outC[c] /= nSub;
+    const track = {
+      outM: workArray(sim, "gasOutM", N, Float64Array),
+      outY: workArray(sim, "gasOutY", N * NS, Float64Array),
+      outN2: workArray(sim, "gasOutN2", N, Float64Array),
+      outX: X ? workArray(sim, "gasOutX", N * NI, Float64Array) : null,
+    };
+    const theta = workArray(sim, "gasTheta", N, Float64Array);
+    const bad = [];
+    const runAll = (tr) => {
+      if (inFuel) inFuel.fill(0);
+      dm.fill(0);
+      dY.fill(0);
+      dH.fill(0);
+      if (dX) dX.fill(0);
+      tr.outM.fill(0);
+      tr.outY.fill(0);
+      tr.outN2.fill(0);
+      if (tr.outX) tr.outX.fill(0);
+      accumUnsplit(nx, 1, xLines, uVel, false, sSub, tr, null);
+      accumUnsplit(ny, nx, yLines, vVel, true, sSub, tr, null);
+      accumUnsplit(nz, nx * ny, zLines, wVel, false, sSub, tr, null);
+    };
+    // Sparse positivity correction: only revisit outgoing faces of cells whose theta < 1,
+    // adjusting their fluxes by (1 - theta) * (lo - hi) = exact blend lo + theta * (hi - lo).
+    const correctFace = (from, to, back, vf, wgt) => {
+      const courant = Math.min(1, Math.abs(vf) * sSub);
+      const rd = rho[from], ra = to === -1 ? rhoA : rho[to];
+      const mLo = courant * rd;
+      let rf = rd;
+      if (back !== -2) {
+        const dr = ra - rd;
+        if (dr !== 0) {
+          const rb = back === -1 ? rhoA : rho[back];
+          rf += 0.5 * limiter((rd - rb) / dr) * (1 - courant) * dr;
+        }
+      }
+      const mHi = courant * rf;
+      const dM = wgt * (mLo - mHi);
+      dm[from] -= dM;
+      if (to >= 0) dm[to] += dM;
+      for (let q = 0; q < NS; q += 1) {
+        const yd = Y[from * NS + q], ya = to === -1 ? yA[q] : Y[to * NS + q];
+        let yf = yd;
+        if (back !== -2) {
+          const dy = ya - yd;
+          if (dy !== 0) {
+            const yb = back === -1 ? yA[q] : Y[back * NS + q];
+            yf += 0.5 * limiter((yd - yb) / dy) * (1 - courant) * dy;
+          }
+        }
+        const dYq = wgt * (mLo * yd - mHi * yf);
+        dY[from * NS + q] -= dYq;
+        if (to >= 0) {
+          dY[to * NS + q] += dYq;
+          if (inFuel && q === SPECIES.FUEL) inFuel[to * nKinds + tag[from]] += dYq;
+        }
+      }
+      if (X) {
+        for (let q = 0; q < NI; q += 1) {
+          const yd = X[from * NI + q], ya = to === -1 ? 0 : X[to * NI + q];
+          let yf = yd;
+          if (back !== -2) {
+            const dy = ya - yd;
+            if (dy !== 0) {
+              const yb = back === -1 ? 0 : X[back * NI + q];
+              yf += 0.5 * limiter((yd - yb) / dy) * (1 - courant) * dy;
+            }
+          }
+          const dXq = wgt * (mLo * yd - mHi * yf);
+          dX[from * NI + q] -= dXq;
+          if (to >= 0) dX[to * NI + q] += dXq;
+        }
+      }
+      const hd = H[from], ha = to === -1 ? hA : H[to];
+      let hf = hd;
+      if (back !== -2) {
+        const dh = ha - hd;
+        if (dh !== 0) {
+          const hb = back === -1 ? hA : H[back];
+          hf += 0.5 * limiter((hd - hb) / dh) * (1 - courant) * dh;
+        }
+      }
+      const dHq = wgt * (mLo * hd - mHi * hf);
+      dH[from] -= dHq;
+      if (to >= 0) dH[to] += dHq;
+    };
+    const cellRel = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : kind[i + nx * (j + ny * k)] === SOLID ? -2 : i + nx * (j + ny * k));
+    const tighten = (cur, Q, outLo, outHi) => {
+      const cap = (1 - 1e-12) * Q;
+      if (!(outHi > cap)) return cur;
+      if (!(cap > outLo)) return 0;
+      const denom = outHi - outLo;
+      return denom > 0 ? Math.min(cur, Math.max(0, (cap - outLo) / denom)) : 0;
+    };
+    for (let sub = 0; sub < nSub; sub += 1) {
+      runAll(track);
+      bad.length = 0;
+      for (let c = 0; c < N; c += 1) {
+        if (kind[c] === SOLID) { theta[c] = 1; continue; }
+        const oc = outC[c];
+        const rc = rho[c];
+        let th = tighten(1, rc, oc * rc, track.outM[c]);
+        let sumY = 0;
+        for (let q = 0; q < NS; q += 1) {
+          const yq = Y[c * NS + q];
+          sumY += yq;
+          const Q = rc * yq;
+          th = tighten(th, Q, oc * Q, track.outY[c * NS + q]);
+        }
+        const yN2 = Math.max(0, 1 - sumY);
+        th = tighten(th, rc * yN2, oc * rc * yN2, track.outN2[c]);
+        if (X) {
+          for (let q = 0; q < NI; q += 1) {
+            const Q = rc * X[c * NI + q];
+            th = tighten(th, Q, oc * Q, track.outX[c * NI + q]);
+          }
+        }
+        theta[c] = th;
+        if (th < 1) bad.push(c);
+      }
+      for (let b = 0; b < bad.length; b += 1) {
+        const c = bad[b], wgt = 1 - theta[c];
+        const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+        const uHi = u[i + 1 + (nx + 1) * (j + ny * k)];
+        if (uHi > 0) { const to = cellRel(i + 1, j, k); if (to !== -2) correctFace(c, to, cellRel(i - 1, j, k), uHi, wgt); }
+        const uLo = u[i + (nx + 1) * (j + ny * k)];
+        if (uLo < 0) { const to = cellRel(i - 1, j, k); if (to !== -2) correctFace(c, to, cellRel(i + 1, j, k), uLo, wgt); }
+        const vHi = v[i + nx * (j + 1 + (ny + 1) * k)];
+        if (vHi > 0) { const to = cellRel(i, j + 1, k); if (to !== -2) correctFace(c, to, cellRel(i, j - 1, k), vHi, wgt); }
+        if (j > 0) {
+          const vLo = v[i + nx * (j + (ny + 1) * k)];
+          if (vLo < 0) { const to = cellRel(i, j - 1, k); if (to !== -2) correctFace(c, to, cellRel(i, j + 1, k), vLo, wgt); }
+        }
+        const wHi = w[i + nx * (j + ny * (k + 1))];
+        if (wHi > 0) { const to = cellRel(i, j, k + 1); if (to !== -2) correctFace(c, to, cellRel(i, j, k - 1), wHi, wgt); }
+        const wLo = w[i + nx * (j + ny * k)];
+        if (wLo < 0) { const to = cellRel(i, j, k - 1); if (to !== -2) correctFace(c, to, cellRel(i, j, k + 1), wLo, wgt); }
+      }
+      for (let c = 0; c < N; c += 1) {
+        if (kind[c] === SOLID) continue;
+        const before = rho[c];
+        let after = before + dm[c];
+        if (after < 0.01 * rhoA) {
+          sim.stats.massFloor += (0.01 * rhoA - after) * sim.V;
+          after = 0.01 * rhoA;
+        }
+        for (let q = 0; q < NS; q += 1) Y[c * NS + q] = Math.min(1, Math.max(0, (before * Y[c * NS + q] + dY[c * NS + q]) / after));
+        if (X) for (let q = 0; q < NI; q += 1) X[c * NI + q] = Math.min(1, Math.max(0, (before * X[c * NI + q] + dX[c * NI + q]) / after));
+        H[c] = (before * H[c] + dH[c]) / after;
+        rho[c] = after;
+        if (inFuel) {
+          let best = 0, bestK = tag[c];
+          const base = c * nKinds;
+          for (let k = 0; k < nKinds; k += 1) {
+            if (inFuel[base + k] > best) { best = inFuel[base + k]; bestK = k; }
+          }
+          if (best > 0 && bestK !== tag[c] && best > 0.5 * after * Y[c * NS + SPECIES.FUEL]) tag[c] = bestK;
+        }
+      }
+    }
+  } else {
   const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l], false);
   const sweepY = () =>
     sweep(ny, nx, yLines, (l, a) => {
@@ -2589,11 +3024,17 @@ function transportGas(sim, dt, u, v, w) {
     sweepY();
     sweepX();
   }
+  }
   for (let c = 0; c < N; c += 1) {
     if (kind[c] === SOLID) continue;
     for (let q = 0; q < NS; q += 1) sim.Y[c * NS + q] = Y[c * NS + q];
     if (X) for (let q = 0; q < NI; q += 1) sim.Yi[c * NI + q] = X[c * NI + q];
-    sim.T[c] = (gasDensity(1, sim.Y, c * NS) * zonePressure(sim, c)) / rho[c];
+    if (conserve) {
+      sim.rho[c] = rho[c];
+      sim.T[c] = Math.max(50, H[c] / mixtureCp(sim.Y, c * NS));
+    } else {
+      sim.T[c] = (gasDensity(1, sim.Y, c * NS) * zonePressure(sim, c)) / rho[c];
+    }
   }
 }
 
@@ -2604,14 +3045,18 @@ function transportGas(sim, dt, u, v, w) {
  */
 function buoyancy(sim, dt) {
   const { grid: g, P } = sim;
+  const eos = P.conserveMass > 0;
   for (let k = 0; k < g.nz; k += 1) {
     for (let j = 1; j < g.ny; j += 1) {
       for (let i = 0; i < g.nx; i += 1) {
         const a = at(g, i, j - 1, k), b = at(g, i, j, k);
         if (sim.kind[a] === SOLID || sim.kind[b] === SOLID) continue;
-        const r = 0.5 * (sim.rho[a] + sim.rho[b]);
+        // In conserveMass mode, compute buoyancy from the thermal/composition EOS density so unconverged
+        // projection residuals in sim.rho do not create spurious gravity waves in ambient air.
+        const pi = zonePressure(sim, a);
+        const r = eos ? 0.5 * (gasDensity(sim.T[a], sim.Y, a * NS) + gasDensity(sim.T[b], sim.Y, b * NS)) * pi : 0.5 * (sim.rho[a] + sim.rho[b]);
         // In a pressure zone, against the zone's own ambient density (its gas at its pressure and the ambient temperature).
-        sim.v[vAt(g, i, j, k)] += dt * P.gravity * ((sim.rho0 * zonePressure(sim, a)) / r - 1);
+        sim.v[vAt(g, i, j, k)] += dt * P.gravity * ((sim.rho0 * pi) / r - 1);
       }
     }
   }
@@ -2620,9 +3065,11 @@ function buoyancy(sim, dt) {
 /** Vorticity confinement (Algorithm 1 line 22; Fedkiw, Stam and Jensen 2001). */
 function vorticityConfinement(sim, dt) {
   const { grid: g, P } = sim;
-  if (!(P.vorticity > 0)) return;
+  if (!(P.vorticity > 0) || P.les > 0) return;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
+  const wallFree = P.confinementWallFree > 0;
+  const stable = P.confinementStable > 0;
   const wx = workArray(sim, "wx", N), wy = workArray(sim, "wy", N), wz = workArray(sim, "wz", N), mag = workArray(sim, "mag", N);
   mag.fill(0);
   // Cell-centred velocity: the mean of each cell's two faces per axis.
@@ -2656,6 +3103,15 @@ function vorticityConfinement(sim, dt) {
       for (let i = 2; i < nx - 2; i += 1) {
         const c = at(g, i, j, k);
         if (sim.kind[c] === SOLID || !(mag[c] > 0)) continue;
+        if (stable) {
+          // The gradient Richardson number over the cell (centred differences in the vertical).
+          const up = c + nx, dn = c - nx;
+          const dTdy = (sim.T[up] - sim.T[dn]) / (2 * h);
+          // The shear is the whole vorticity's square, |omega|^2: a plume's (horizontal changes of its rising
+          // speed) counts, so a plume crossing a hot layer keeps its confinement.
+          if (dTdy > 0 && (Math.abs(P.gravity) / sim.T[c]) * dTdy > 0.25 * mag[c] * mag[c]) continue;
+        }
+        if (wallFree && (sim.kind[c - 1] === SOLID || sim.kind[c + 1] === SOLID || sim.kind[c - nx] === SOLID || sim.kind[c + nx] === SOLID || sim.kind[c - nx * ny] === SOLID || sim.kind[c + nx * ny] === SOLID)) continue;
         let Nx = (mag[at(g, i + 1, j, k)] - mag[at(g, i - 1, j, k)]) / (2 * h);
         let Ny = (mag[at(g, i, j + 1, k)] - mag[at(g, i, j - 1, k)]) / (2 * h);
         let Nz = (mag[at(g, i, j, k + 1)] - mag[at(g, i, j, k - 1)]) / (2 * h);
@@ -2714,6 +3170,90 @@ export function ducts(sim, dt) {
   }
 }
 
+/**
+ * LES (P.les): Deardorff's subgrid kinetic energy and viscosity per open cell
+ * (sim.ksgs, m^2/s^2; sim.nuT, m^2/s), then the explicit diffusion of the face
+ * velocities by nu_t (a face takes its two cells' mean; a face beside a solid
+ * is left out of its neighbours' sums, so walls are free-slip, as FDS's
+ * coarse-grid wall model is near). k_sgs = 1/2 |u - u_hat|^2 with u the
+ * cell-centred velocity and u_hat its [1 2 1]/4 test filter on each axis over
+ * the open cells. Nothing when off.
+ */
+function subgrid(sim, dt) {
+  const { grid: g, P } = sim;
+  if (!(P.les > 0)) return;
+  const { nx, ny, nz, h } = g;
+  const N = sim.N;
+  const open = (c) => sim.kind[c] !== SOLID;
+  const cu = workArray(sim, "lcu", N), cv = workArray(sim, "lcv", N), cw = workArray(sim, "lcw", N);
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    const c = at(g, i, j, k);
+    cu[c] = 0.5 * (sim.u[uAt(g, i, j, k)] + sim.u[uAt(g, i + 1, j, k)]);
+    cv[c] = 0.5 * (sim.v[vAt(g, i, j, k)] + sim.v[vAt(g, i, j + 1, k)]);
+    cw[c] = 0.5 * (sim.w[wAt(g, i, j, k)] + sim.w[wAt(g, i, j, k + 1)]);
+  }
+  sim.ksgs ??= new Float32Array(N);
+  sim.nuT ??= new Float32Array(N);
+  const W1 = [0.25, 0.5, 0.25];
+  for (let k = 0; k < nz; k += 1) for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) {
+    const c = at(g, i, j, k);
+    if (!open(c)) { sim.ksgs[c] = 0; sim.nuT[c] = 0; continue; }
+    let su = 0, sv = 0, sw = 0, sum = 0;
+    for (let dk = -1; dk <= 1; dk += 1) for (let dj = -1; dj <= 1; dj += 1) for (let di = -1; di <= 1; di += 1) {
+      const ii = i + di, jj = j + dj, kk = k + dk;
+      if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+      const n = at(g, ii, jj, kk);
+      if (!open(n)) continue;
+      const wgt = W1[di + 1] * W1[dj + 1] * W1[dk + 1];
+      su += wgt * cu[n]; sv += wgt * cv[n]; sw += wgt * cw[n]; sum += wgt;
+    }
+    const ku = cu[c] - su / sum, kv = cv[c] - sv / sum, kw = cw[c] - sw / sum;
+    const kc = 0.5 * (ku * ku + kv * kv + kw * kw);
+    sim.ksgs[c] = kc;
+    sim.nuT[c] = P.lesCv * h * Math.sqrt(kc);
+  }
+  // Momentum: each face velocity relaxes toward its open neighbours' by nu_t dt / h^2 (capped at 1/7 a face).
+  const faces = [
+    ["u", nx + 1, ny, nz, [1, 0, 0]],
+    ["v", nx, ny + 1, nz, [0, 1, 0]],
+    ["w", nx, ny, nz + 1, [0, 0, 1]],
+  ];
+  for (const [name, fx, fy, fz, [ax, ay, az]] of faces) {
+    const F = sim[name], F0 = copyOf(sim, "les_" + name, F);
+    const fAt = (i, j, k) => i + fx * (j + fy * k);
+    // A face is live when both its cells are open and inside the grid.
+    const live = (i, j, k) => {
+      const i0 = i - ax, j0 = j - ay, k0 = k - az;
+      if (i0 < 0 || j0 < 0 || k0 < 0 || i >= nx || j >= ny || k >= nz) return false;
+      return open(at(g, i0, j0, k0)) && open(at(g, i, j, k));
+    };
+    for (let k = 0; k < fz; k += 1) for (let j = 0; j < fy; j += 1) for (let i = 0; i < fx; i += 1) {
+      if (!live(i, j, k)) continue;
+      const nu = 0.5 * (sim.nuT[at(g, i - ax, j - ay, k - az)] + sim.nuT[at(g, i, j, k)]);
+      const lam = Math.min((nu * dt) / (h * h), 1 / 7);
+      if (!(lam > 0)) continue;
+      const f0 = F0[fAt(i, j, k)];
+      let d = 0;
+      for (const [a, b, e] of DIRS) {
+        const ii = i + a, jj = j + b, kk = k + e;
+        if (ii < 0 || jj < 0 || kk < 0 || ii >= fx || jj >= fy || kk >= fz || !live(ii, jj, kk)) continue;
+        d += F0[fAt(ii, jj, kk)] - f0;
+      }
+      F[fAt(i, j, k)] = f0 + lam * d;
+    }
+  }
+}
+
+/** LES: FDS's mixing time, the least of the diffusion, subgrid and buoyant times (Maragkos et al. 2026 Eqs. 8 and 9). */
+function lesMixingTime(sim, c) {
+  const { P, grid } = sim;
+  const h = grid.h;
+  const D = P.diffusivity * Math.pow(sim.T[c] / P.ambient, 1.75);
+  const k = sim.ksgs ? sim.ksgs[c] : 0;
+  const tu = k > 0 ? (P.lesCu * h) / Math.sqrt((2 / 3) * k) : Infinity;
+  return Math.min((h * h) / Math.max(D, 1e-12), tu, Math.sqrt((2 * h) / Math.max(Math.abs(P.gravity), 1e-12)));
+}
+
 /** Explicit diffusion of species and heat (Eq. 11 and Eq. 8's conduction) between open cells. */
 function diffuse(sim, dt) {
   const { grid: g, P } = sim;
@@ -2724,6 +3264,8 @@ function diffuse(sim, dt) {
   // Item 5 (plan 16.61): the intermediate products diffuse as the species do; null when off.
   const Yi = sim.Yi ? copyOf(sim, "Yi0", sim.Yi) : null;
   const off = topo.offsets;
+  // LES: the subgrid viscosity adds nu_t / Sc_t to the species' diffusivity and nu_t / Pr_t to the heat's (null when off).
+  const nuT = P.les > 0 && sim.nuT ? sim.nuT : null;
   // rho D per open cell; a face takes the mean of its two cells, so the
   // species mass flux rho D (Y_n - Y_c) / h is the same seen from both sides
   // (FlamescapesPort: diffusion conserves each species).
@@ -2731,7 +3273,7 @@ function diffuse(sim, dt) {
   for (const list of topo.colours) {
     for (let q = 0; q < list.length; q += 1) {
       const c = list[q];
-      rhoD[c] = sim.rho[c] * P.diffusivity * Math.pow(T[c] / P.ambient, 1.75);
+      rhoD[c] = sim.rho[c] * (P.diffusivity * Math.pow(T[c] / P.ambient, 1.75) + (nuT ? nuT[c] / P.lesSchmidt : 0));
     }
   }
   for (const list of topo.colours) {
@@ -2744,10 +3286,19 @@ function diffuse(sim, dt) {
       for (let d = 0; d < 6; d += 1) {
         if (!(mask & (1 << d))) continue;
         const n = c + off[d];
-        const lamD = Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
+        const lamD = P.conserveMass > 0
+          ? Math.min(0.5 * (rhoD[c] + rhoD[n]) * dt, (Math.min(sim.rho[c], sim.rho[n]) * h * h) / 7) / (sim.rho[c] * h * h)
+          : Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
         if (Yi) for (let s2 = 0; s2 < NI; s2 += 1) sim.Yi[c * NI + s2] += lamD * (Yi[n * NI + s2] - Yi[c * NI + s2]);
-        sim.T[c] += lamT * (T[n] - T[c]);
+        if (P.conserveMass > 0) {
+          const capC = sim.rho[c] * mixtureCp(Y, c * NS), capN = sim.rho[n] * mixtureCp(Y, n * NS);
+          const kFace = P.conductivity + (nuT ? 0.5 * (nuT[c] * capC + nuT[n] * capN) / P.lesPrandtl : 0);
+          const qT = Math.min((kFace * dt) / (h * h), Math.min(capC, capN) / 7) * (T[n] - T[c]);
+          sim.T[c] += qT / capC;
+        } else {
+          sim.T[c] += (nuT ? Math.min(lamT + (0.5 * (nuT[c] + nuT[n]) * dt) / (P.lesPrandtl * h * h), 1 / 7) : lamT) * (T[n] - T[c]);
+        }
       }
     }
   }
@@ -2980,6 +3531,16 @@ function chemistry(sim, dt) {
         const cO = (sim.rho[c] * yO) / MOLAR[SPECIES.O2];
         const omega = arrhenius(P.gasA, P.gasE, Teff) * cF ** (P.gasFuelExponent - 1) * cO ** P.gasOxygenExponent;
         let dF = yF * mass * (1 - survives(omega, dt));
+        // LES: the eddy dissipation rate where the mixture could burn (FDS's extinction), in place of the rate above.
+        if (P.les > 0) {
+          const crit = (sim.lesLimits[kindF]?.criticalFlameTemperature ?? 1427) + KELVIN;
+          const Tad = sim.T[c] + st.heat / ((1 + st.o2 / Math.max(yO, 1e-6)) * mixtureCp(sim.Y, c * NS));
+          dF = sim.T[c] >= FREE_BURN_TEMPERATURE || Tad >= crit ? mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / lesMixingTime(sim, c)) : 0;
+        }
+        // Vapour mixing: the burner's vapour at FDS's mixing rate where hot enough to burn.
+        if (P.vapourMixing > 0 && sim.burner && kindF === sim.burner.vapourKind && Teff >= (sim.fuels[kindF].ignitionTemperature ?? 0) + KELVIN) {
+          dF = Math.max(dF, mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / mixingTime(sim, c)));
+        }
         // Item 5 (plan 16.61): with two steps the vapour takes step 1's oxygen and gives step 1's heat.
         const st1 = two ? two[kindF] : null;
         dF = Math.min(dF, (yO * mass) / (st1 ? st1.o2 : st.o2));
@@ -2987,7 +3548,13 @@ function chemistry(sim, dt) {
           if (st1) addStepOne(sim, c, st, st1, dF, true);
           else addProducts(sim, c, st, dF, true);
           const heat = dF * (st1 ? st1.heat : st.heat);
-          sim.T[c] += heat / (mass * mixtureCp(sim.Y, c * NS));
+          // LES or vapourRadiant: the burner's vapour gives its radiant fraction to the burner's rays (next step), the rest to the gas.
+          const rad = (P.les > 0 || P.vapourRadiant > 0) && sim.burner && kindF === sim.burner.vapourKind && sim.burner.dirs.length > 0 ? sim.burner.radiantFraction * heat : 0;
+          if (rad > 0) {
+            if (P.vapourRadiant > 0) sim.burner.vapourLateRadiant += rad;
+            else sim.burner.lateRadiant += rad;
+          }
+          sim.T[c] += (heat - rad) / (mass * mixtureCp(sim.Y, c * NS));
           released += heat;
           burnt += dF;
           // Item 13: timber vapour's heat (kind 2 exists only with timber faces).
@@ -3358,6 +3925,17 @@ function burnIntermediates(sim, c, share) {
 }
 
 /**
+ * The slope limiter of the conservative transport (transportGas): van Leer's
+ * (q + |q|) / (1 + |q|) by default, Superbee's max(0, min(2q, 1), min(q, 2))
+ * with fluxLimiter 1 (FDS's default for LES scalars; sharper at a layer
+ * interface, 2026-12-02).
+ */
+let superbee = false;
+function limiter(q) {
+  return superbee ? Math.max(0, Math.min(2 * q, 1), Math.min(q, 2)) : (q + Math.abs(q)) / (1 + Math.abs(q));
+}
+
+/**
  * The mixing time of a cell (twoStepCO, step 2 away from a burner's cells),
  * s: the smaller of the diffusion time h^2 / D and the buoyant time
  * sqrt(2 h / g), the two of the four times of FDS's mixing model that this
@@ -3367,6 +3945,11 @@ function burnIntermediates(sim, c, share) {
  * solver has no subgrid kinetic energy, so its mixing is never faster than
  * FDS's.
  */
+/** FDS's natural-convection coefficient for a wall face, W/(m^2 K) (wallConvectionFds). */
+function hFds(dT, horizontal) {
+  return (horizontal ? 1.52 : 1.31) * Math.cbrt(Math.abs(dT));
+}
+
 function mixingTime(sim, c) {
   const { P, grid } = sim;
   const h = grid.h;
@@ -3487,7 +4070,8 @@ function conduct(sim, dt) {
           if (together && (kc === POROUS || kn === POROUS)) continue;
           if (kn === GAS) {
             const Cg = sim.rho[n] * mixtureCp(sim.Y, n * NS) * sim.V;
-            const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hc * A, dt);
+            const hk = kc === SOLID && P.wallConvectionFds > 0 ? hFds(sim.Ts[c] - sim.T[n], b !== 0) : hc;
+            const q = exchange(sim.Ts[c], sim.T[n], Cs, Cg, hk * A, dt);
             sim.Ts[c] -= q / Cs;
             sim.T[n] += q / Cg;
           } else if (n > c) {
@@ -3644,6 +4228,25 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     return stacks.length - 2;
   });
   const dims = [nx, ny, nz], strides = [1, nx, nx * ny];
+  // With thickWalls on, mark gas cells covered by a solid roof/ceiling above (same column
+  // rule as voxelize.js interiorCells) so outdoor faces orient layers[last] toward outside air.
+  let covered = null, anyCovered = false;
+  if (P.thickWalls > 0) {
+    covered = new Uint8Array(N);
+    for (let k = 0; k < nz; k += 1) {
+      for (let i = 0; i < nx; i += 1) {
+        let roof = false;
+        for (let j = ny - 1; j >= 0; j -= 1) {
+          const c = i + nx * (j + ny * k);
+          if (solid[c]) roof = true;
+          else if (roof) {
+            covered[c] = 1;
+            anyCovered = true;
+          }
+        }
+      }
+    }
+  }
   const index = new Int32Array(N).fill(-1);
   const cells = [], meta = [];
   for (let c = 0; c < N; c += 1) {
@@ -3662,9 +4265,43 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
         axis = a;
       }
     }
-    if (axis < 0) continue;
-    // In the lower half along the normal the interior is up the axis: the first layer at the high end.
-    const s = stackOf[best] + (2 * p[axis] + 1 < dims[axis] ? 1 : 0);
+    let s = -1;
+    if (axis >= 0) {
+      // In the lower half along the normal the interior is up the axis: the first layer at the high end.
+      s = stackOf[best] + (2 * p[axis] + 1 < dims[axis] ? 1 : 0);
+    } else if (P.thickWalls > 0) {
+      // Thick-wall face cell: gas on one side of axis `a` and backing solid on the other.
+      // Tie-break across multiple gas faces: most solid transverse neighbours, then axis order (x, y, z).
+      let bestSupport = -1, faceHi = false;
+      for (let a = 0; a < 3; a += 1) {
+        const lo = p[a] > 0, hi = p[a] < dims[a] - 1;
+        const gasLo = lo && !solid[c - strides[a]];
+        const gasHi = hi && !solid[c + strides[a]];
+        const solLo = lo && solid[c - strides[a]];
+        const solHi = hi && solid[c + strides[a]];
+        if (!(gasLo && solHi) && !(gasHi && solLo)) continue;
+        let support = 0;
+        for (let b = 0; b < 3; b += 1) {
+          if (b === a) continue;
+          if (p[b] > 0 && solid[c - strides[b]]) support += 1;
+          if (p[b] < dims[b] - 1 && solid[c + strides[b]]) support += 1;
+        }
+        if (support > bestSupport) {
+          bestSupport = support;
+          axis = a;
+          faceHi = Boolean(gasHi && solLo);
+        }
+      }
+      if (axis < 0) continue;
+      // Indoor face: layers[0] at the gas end. Outdoor face: layers[last] at the gas end.
+      // A gas neighbour is outdoor when open to the sky (no solid above it); in an unroofed
+      // grid (no covered gas cell), fall back to the one-cell path's domain-centre rule.
+      const gasNb = c + (faceHi ? strides[axis] : -strides[axis]);
+      const outdoor = anyCovered ? !covered[gasNb] : (faceHi ? 2 * p[axis] + 1 >= dims[axis] : 2 * p[axis] + 1 < dims[axis]);
+      s = stackOf[best] + (faceHi !== outdoor ? 1 : 0);
+    } else {
+      continue;
+    }
     index[c] = cells.length;
     cells.push(c);
     meta.push(axis + 4 * s);
@@ -3694,7 +4331,7 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
     thickness: Float32Array.from(stacks, (s) => s.thickness),
   };
   // Item 13 (plan 16.11): timber faces, built only with the switch on.
-  if (P.timberLinings > 0) timberSetup(wall, grid, usable, stacks, stackOf, inert);
+  if (P.timberLinings > 0) timberSetup(wall, grid, solid, usable, stacks, stackOf, inert, P);
   return wall;
 }
 
@@ -3714,7 +4351,9 @@ function wallSetup(grid, fraction, solid, inert, inertC, P) {
  * roundoff (J, the endotherm writes' float32 rounding, (stored - meant) x
  * capacity), for the checks.
  */
-function timberSetup(W, grid, usable, stacks, stackOf, inert) {
+function timberSetup(W, grid, solid, usable, stacks, stackOf, inert, P) {
+  const { nx, ny, nz } = grid;
+  const dims = [nx, ny, nz], strides = [1, nx, nx * ny];
   const n = W.n;
   const refused = [];
   // Per stack and end (node 0, node n - 1): an index into `ends`, or -1.
@@ -3754,8 +4393,15 @@ function timberSetup(W, grid, usable, stacks, stackOf, inert) {
   const wall = [], node = [], inward = [], dir = [], end = [], partner = [];
   for (let w = 0; w < Wn; w += 1) {
     const s = W.meta[w] >> 2, axis = W.meta[w] & 3;
+    const c = W.cells[w];
+    const p = [c % nx, Math.floor(c / nx) % ny, Math.floor(c / (nx * ny))];
     for (const e of [0, 1]) {
       if (endOf[s][e] < 0) continue;
+      // On a thick-wall face cell, skip the solid-backed end so only gas-facing ends pyrolyse.
+      if (P.thickWalls > 0) {
+        const backSolid = e ? (p[axis] < dims[axis] - 1 && solid[c + strides[axis]]) : (p[axis] > 0 && solid[c - strides[axis]]);
+        if (backSolid) continue;
+      }
       if (first[w] < 0) first[w] = wall.length;
       count[w] += 1;
       wall.push(w);
@@ -4023,6 +4669,7 @@ export function walls(sim, dt) {
   const { P, grid: g } = sim;
   const { nx, ny, h } = g;
   const A = h * h, hc = P.wallConvection, n = W.n;
+  const fdsH = P.wallConvectionFds > 0;
   const out = wallOut;
   // Item 13's timber faces (timberSetup): null unless the switch is on and a face exists.
   const TB = W.timber;
@@ -4043,14 +4690,16 @@ export function walls(sim, dt) {
       if (d >> 1 === axis) continue;
       const nb = openNeighbour(sim, i, j, k, d);
       if (nb < 0) continue;
-      const q = exchange(mean, sim.T[nb], total, sim.rho[nb] * mixtureCp(sim.Y, nb * NS) * sim.V, hc * side, dt);
+      const hs = fdsH ? hFds(mean - sim.T[nb], d >> 1 === 1) : hc;
+      const q = exchange(mean, sim.T[nb], total, sim.rho[nb] * mixtureCp(sim.Y, nb * NS) * sim.V, hs * side, dt);
       W.Q[w * 6 + d] = q;
       sides += q;
     }
     if (sides !== 0) for (let q = 0; q < n; q += 1) W.T[o + q] -= sides / total;
     // Its ends: down the axis (an odd direction) at node 0, up it at node n - 1.
     const lo = openNeighbour(sim, i, j, k, 2 * axis + 1), hi = openNeighbour(sim, i, j, k, 2 * axis);
-    wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, lo >= 0 ? hc : 0, lo >= 0 ? sim.T[lo] : 0, hi >= 0 ? hc : 0, hi >= 0 ? sim.T[hi] : 0, out);
+    const hLo = lo < 0 ? 0 : fdsH ? hFds(W.T[o] - sim.T[lo], axis === 1) : hc, hHi = hi < 0 ? 0 : fdsH ? hFds(W.T[o + n - 1] - sim.T[hi], axis === 1) : hc;
+    wallStep(W.T, o, n, W.C, co, W.G, s * (n - 1), dt, hLo, lo >= 0 ? sim.T[lo] : 0, hHi, hi >= 0 ? sim.T[hi] : 0, out);
     W.Q[w * 6 + 2 * axis + 1] = out[0] * A;
     W.Q[w * 6 + 2 * axis] = out[1] * A;
     if (TB && TB.count[w] > 0) timberFaces(sim, TB, w, c, o, co, dt);
@@ -4217,26 +4866,61 @@ function openNeighbour(sim, i, j, k, d) {
  * ambient and expands nothing.
  */
 function expansionStart(sim) {
-  if (sim.P.expansion > 0) copyOf(sim, "expandT0", sim.T);
+  if (!(sim.P.expansion > 0)) return;
+  if (sim.P.conserveMass > 0) {
+    const R0 = workArray(sim, "expandR0", sim.N, Float64Array);
+    for (let c = 0; c < sim.N; c += 1) R0[c] = sim.kind[c] === SOLID ? 1 : sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+  } else copyOf(sim, "expandT0", sim.T);
 }
 
 function expansionBeforeAdvect(sim) {
   if (!(sim.P.expansion > 0)) return;
   const D = workArray(sim, "expand", sim.N, Float64Array);
-  const T0 = sim.work.expandT0;
-  for (let c = 0; c < sim.N; c += 1) D[c] = sim.kind[c] === SOLID ? 0 : Math.log(sim.T[c] / T0[c]);
+  if (sim.P.conserveMass > 0) {
+    const R0 = sim.work.expandR0;
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] === SOLID) { D[c] = 0; continue; }
+      const rNow = sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+      D[c] = Math.log(rNow / R0[c]);
+    }
+  } else {
+    const T0 = sim.work.expandT0;
+    for (let c = 0; c < sim.N; c += 1) D[c] = sim.kind[c] === SOLID ? 0 : Math.log(sim.T[c] / T0[c]);
+  }
 }
 
 function expansionAfterAdvect(sim) {
-  if (sim.P.expansion > 0) copyOf(sim, "expandT1", sim.T);
+  if (!(sim.P.expansion > 0)) return;
+  if (sim.P.conserveMass > 0) {
+    const R1 = workArray(sim, "expandR1", sim.N, Float64Array);
+    for (let c = 0; c < sim.N; c += 1) R1[c] = sim.kind[c] === SOLID ? 1 : sim.rho[c] / (gasDensity(sim.T[c], sim.Y, c * NS) * zonePressure(sim, c));
+  } else copyOf(sim, "expandT1", sim.T);
 }
 
 function expansionEnd(sim, dt) {
   if (!(sim.P.expansion > 0)) return;
   const { nx, ny, nz } = sim.grid;
   const D = sim.work.expand, T1 = sim.work.expandT1;
-  // Item 16 (plan 16.19 point 4): with sourceExpansion, the same, each cell's source moles added (sourceExpansionEnd).
-  if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
+  // Conservative low-Mach mode: drive the projection divergence purely from the step's physical
+  // EOS volume change (heat, cooling, species and mass sources over dt, invariant to substepping),
+  // without closed-loop density relaxation into D (which causes Routh-Hurwitz breathing oscillations
+  // with warm-started finite-sweep Gauss-Seidel on long corridors).
+  if (sim.P.conserveMass > 0) {
+    const R1 = sim.work.expandR1;
+    const cap = 0.5 / dt;
+    for (let c = 0; c < sim.N; c += 1) {
+      if (sim.kind[c] === SOLID) continue;
+      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
+      if (i === 0 || k === 0 || i === nx - 1 || k === nz - 1 || j === ny - 1) D[c] = 0;
+      else {
+        const pi = zonePressure(sim, c);
+        const rhoStar = gasDensity(sim.T[c], sim.Y, c * NS) * pi;
+        const rNow = sim.rho[c] / rhoStar;
+        const dPhys = (D[c] + Math.log(rNow / R1[c])) / dt;
+        D[c] = Math.max(-cap, Math.min(cap, dPhys));
+      }
+    }
+  } else if (sim.sourceExpand) sourceExpansionEnd(sim, dt, D, T1);
   else for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
@@ -4300,6 +4984,10 @@ export const expansionStages = Object.freeze({ expansionStart, expansionBeforeAd
  * found again from its gas (pressureZones); after the advection, zoneTransport.
  */
 function updateDensity(sim, resolve = true, leakDt = 0) {
+  if (sim.P.conserveMass > 0) {
+    if (resolve) pressureZones(sim, leakDt);
+    return;
+  }
   for (let c = 0; c < sim.N; c += 1) {
     if (sim.kind[c] === SOLID) continue;
     sim.rho[c] = gasDensity(sim.T[c], sim.Y, c * NS);
@@ -4526,15 +5214,19 @@ function ventLeaks(sim, dt) {
     const dp = sim.p[c], o = c * NS, m = sim.rho[c] * sim.V;
     if (dp > 0) {
       const flow = leakFlow(CA, n, ref, dp, sim.rho[c]);
-      D[q] = -flow / sim.rho[c] / sim.V;
+      if (sim.P.conserveMass > 0) sim.rho[c] = Math.max(0.01 * sim.rho0, (m - flow * dt) / sim.V);
+      else D[q] = -flow / sim.rho[c] / sim.V;
       sim.stats.leakMass += flow * dt;
-      sim.stats.leakEnthalpy += flow * dt * mixtureCp(sim.Y, o) * sim.T[c];
+      const leakCp = mixtureCp(sim.Y, o);
+      sim.stats.leakEnthalpy += flow * dt * leakCp * sim.T[c];
+      sim.stats.leakHeat += flow * dt * leakCp * (sim.T[c] - sim.P.ambient);
     } else if (dp < 0) {
       const dm = leakFlow(CA, n, ref, -dp, sim.rho0) * dt;
       const H = m * mixtureCp(sim.Y, o) * sim.T[c] + dm * CP_AIR * sim.P.ambient;
       for (let s = 0; s < NS; s += 1) sim.Y[o + s] = (sim.Y[o + s] * m + (s === SPECIES.O2 ? Y_O2_AIR * dm : 0)) / (m + dm);
       sim.T[c] = H / ((m + dm) * mixtureCp(sim.Y, o));
-      D[q] = Math.log1p(dm / m) / dt;
+      if (sim.P.conserveMass > 0) sim.rho[c] = (m + dm) / sim.V;
+      else D[q] = Math.log1p(dm / m) / dt;
       // Item 5 (plan 16.61): the air drawn in holds no intermediate products.
       if (sim.Yi) for (let s = 0; s < NI; s += 1) sim.Yi[c * NI + s] = (sim.Yi[c * NI + s] * m) / (m + dm);
       sim.stats.leakMass -= dm;
@@ -4576,6 +5268,7 @@ export function pressureZones(sim, leakDt = 0) {
   if (!Z) return;
   const S = Z.pi.length;
   const Ta = sim.P.ambient;
+  const conserve = sim.P.conserveMass > 0;
   if (zoneScratch.G.length < S) {
     zoneScratch.G = new Float64Array(S);
     zoneScratch.K = new Float64Array(S);
@@ -4610,27 +5303,40 @@ export function pressureZones(sim, leakDt = 0) {
     }
     inv += Math.max(0, rest) / MOLAR_N2;
     cp += Math.max(0, rest) * CP_N2;
-    const m = (P_AMBIENT / (R_GAS * sim.T[c] * inv)) * sim.V;
-    G[z] += m;
-    K[z] += (m * R_GAS * inv) / cp;
+    if (conserve) {
+      // Exact ideal-gas pressure sum P_cp V_z = sum(rho V (R/M) T) and enthalpy sum H_z = sum(rho V cp T):
+      // invariant under conservative advection even when local rho differs slightly from rho*, so advective
+      // transport never triggers spurious adiabatic compression/expansion.
+      const mc = sim.rho[c] * sim.V;
+      G[z] += mc * R_GAS * inv * sim.T[c];
+      K[z] += mc * cp * sim.T[c];
+    } else {
+      const m = (P_AMBIENT / (R_GAS * sim.T[c] * inv)) * sim.V;
+      G[z] += m;
+      K[z] += (m * R_GAS * inv) / cp;
+    }
   }
   for (let z = 0; z < S; z += 1) {
     Z.mass[z] += Z.source[z];
     Z.source[z] = 0;
     Z.inflow[z] = 0;
     Z.out[z] = 0;
-    const kappa = K[z] / G[z];
+    const kappa = conserve ? G[z] / K[z] : K[z] / G[z];
+    let piCp = conserve ? G[z] / (P_AMBIENT * Z.volume[z]) : 0;
     // Leakage over the step (zoneLeak): gas let out leaves at once, at the
     // zone's state; air drawn in is mixed in at the next update.
     if (leakDt > 0 && Z.termStart[z + 1] > Z.termStart[z]) {
-      const dm = zoneLeak(Z.mass[z], Math.pow(Z.pi[z], kappa) * G[z], kappa, Z.volume[z], sim.rho0, leakDt, Z.termCA, Z.termN, Z.termRef, Z.termStart[z], Z.termStart[z + 1]);
+      const ambMass = conserve ? (Z.mass[z] * Math.pow(Z.pi[z], kappa)) / piCp : Math.pow(Z.pi[z], kappa) * G[z];
+      const dm = zoneLeak(Z.mass[z], ambMass, kappa, Z.volume[z], sim.rho0, leakDt, Z.termCA, Z.termN, Z.termRef, Z.termStart[z], Z.termStart[z + 1]);
       if (dm > 0) {
         Z.out[z] = dm;
         Z.mass[z] -= dm;
+        if (conserve) piCp *= Z.mass[z] / (Z.mass[z] + dm);
       } else if (dm < 0) Z.inflow[z] = -dm / Z.mass[z];
     }
-    const scaled = Z.pi[z] * G[z];
-    const lr = Math.log1p((Z.mass[z] - scaled) / scaled) / (1 - kappa);
+    const lr = conserve
+      ? Math.log1p((piCp - Z.pi[z]) / Z.pi[z]) / (1 - kappa)
+      : Math.log1p((Z.mass[z] - Z.pi[z] * G[z]) / (Z.pi[z] * G[z])) / (1 - kappa);
     Z.ratio[z] = Math.exp(lr);
     // Each cell's T rises by ratio^kappa.
     Z.kappa[z] = Math.exp(kappa * lr);
@@ -4640,12 +5346,27 @@ export function pressureZones(sim, leakDt = 0) {
     const c = Z.list[q], z = Z.cell[c];
     const T = sim.T[c] * Z.kappa[z];
     sim.T[c] = T;
-    sim.rho[c] = gasDensity(T, sim.Y, c * NS) * Z.pi[z];
-    // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute).
-    if (Z.out[z] > 0) {
-      const share = Z.out[z] / Z.mass[z];
-      sim.stats.leakMass += share * sim.rho[c] * sim.V;
-      sim.stats.leakEnthalpy += share * sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * T;
+    if (sim.P.conserveMass > 0) {
+      if (Z.out[z] > 0) {
+        const share = Z.out[z] / (Z.mass[z] + Z.out[z]);
+        const dm = share * sim.rho[c] * sim.V;
+        const leakCp = mixtureCp(sim.Y, c * NS);
+        sim.stats.leakMass += dm;
+        sim.stats.leakEnthalpy += dm * leakCp * T;
+        sim.stats.leakHeat += dm * leakCp * (T - Ta);
+        sim.rho[c] *= 1 - share;
+      }
+    } else {
+      sim.rho[c] = gasDensity(T, sim.Y, c * NS) * Z.pi[z];
+      // The gas let out, tallied at the zone's state (its share of each cell's enthalpy, absolute and sensible above Ta).
+      if (Z.out[z] > 0) {
+        const share = Z.out[z] / Z.mass[z];
+        const dm = share * sim.rho[c] * sim.V;
+        const leakCp = mixtureCp(sim.Y, c * NS);
+        sim.stats.leakMass += dm;
+        sim.stats.leakEnthalpy += dm * leakCp * T;
+        sim.stats.leakHeat += dm * leakCp * (T - Ta);
+      }
     }
   }
 }
@@ -5348,29 +6069,56 @@ export function burnerStep(sim, dt) {
   b.flameCells = 0;
   // Item 5 (plan 16.61): the step's heat is counted as it is given off (b.two is unset when off).
   if (b.two) b.stepHeat = 0;
-  if (!(E > 0)) {
+  const vLate = b.vapourLateRadiant > 0 ? b.vapourLateRadiant : 0;
+  if (!(E > 0) && !(vLate > 0)) {
     if (b.lateRadiant > 0) lateToGas(sim, b);
     return;
   }
-  const n = burnerCells(b, E / dt);
-  b.flameCells = n;
-  const H = b.stoich.heat;
-  let left = E / H;
-  const each = left / n;
-  for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
-  // The burner's own cells beyond those its flame reached, then the cells round them.
-  for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
-  if (left > 1e-12) {
-    const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
-    for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
+  let burnt = 0;
+  if (E > 0) {
+    const n = burnerCells(b, E / dt);
+    b.flameCells = n;
+    const H = b.stoich.heat;
+    let left = E / H;
+    const each = left / n;
+    // LES: the burner burns nothing itself; all its fuel is vapour for the eddy dissipation rate.
+    if (!(sim.P.les > 0)) {
+      for (let q = 0; q < n; q += 1) left -= burn(sim, b, b.cells[q], each);
+      // The burner's own cells beyond those its flame reached, then the cells round them.
+      for (let q = n; q < b.cells.length && left > 1e-12; q += 1) left -= burn(sim, b, b.cells[q], left);
+    }
+    // Burner vapour: what its own cells could not burn becomes fuel vapour in them, for the gas combustion.
+    let vapourHeat = 0;
+    if (b.vapourKind !== undefined && left > 1e-12) {
+      const Ta = sim.P.ambient;
+      const share = left / b.cells.length;
+      sim.fuelVapourKind ??= new Uint8Array(sim.N);
+      for (const c of b.cells) {
+        const excess = sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS) * (sim.T[c] - Ta);
+        addGas(sim, c, SPECIES.FUEL, share);
+        sim.T[c] = Ta + excess / (sim.rho[c] * sim.V * mixtureCp(sim.Y, c * NS));
+        sim.fuelVapourKind[c] = b.vapourKind;
+      }
+      b.vapour += left;
+      vapourHeat = left * H;
+      left = 0;
+    }
+    if (left > 1e-12) {
+      const far = Math.max(1, Math.ceil(flameHeight(E / dt, b.diameterUsed) / b.h));
+      for (let q = 0; q < b.reach.length && left > 1e-12 && b.reachDist[q] <= far; q += 1) left -= burn(sim, b, b.reach[q], left);
+    }
+    left = Math.max(0, left);
+    b.pending = left * H;
+    // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
+    // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
+    burnt = b.two ? b.stepHeat : E - b.pending - vapourHeat;
+    b.flameRate = burnt / dt;
+  } else {
+    b.flameRate = 0;
   }
-  left = Math.max(0, left);
-  b.pending = left * H;
-  // Item 5 (plan 16.61): in two steps the heat given off is what the two steps gave in the burner's cells,
-  // not the heat of the fuel that left the waiting list (its step 2 may come later, elsewhere, or never).
-  const burnt = b.two ? b.stepHeat : E - b.pending;
-  b.flameRate = burnt / dt;
-  if (!(burnt > 0)) {
+  // LES or vapourRadiant: even if the burner burned nothing itself, radiate its vapour's radiant part along its rays.
+  const lesRays = (sim.P.les > 0 && b.lateRadiant > 0) || vLate > 0;
+  if (!(burnt > 0) && !lesRays) {
     if (b.lateRadiant > 0) lateToGas(sim, b);
     return;
   }
@@ -5383,7 +6131,8 @@ export function burnerStep(sim, dt) {
     b.lateRadiated += late;
     b.lateRadiant = 0;
   }
-  const radiant = late > 0 ? burnt - convective + late : burnt - convective;
+  if (vLate > 0) b.vapourLateRadiant = 0;
+  const radiant = (late > 0 ? burnt - convective + late : burnt - convective) + vLate;
   if (rays && radiant > 0) {
     // Item 8 (plan 16.43, point 18): with gasRadiation the burner's rays are black rays through marchBands; the one flag a call.
     if (sim.P.gasRadiation > 0) burnerBands(sim, b, fl, once, radiant, rays);
@@ -5406,7 +6155,7 @@ export function burnerStep(sim, dt) {
   }
   b.released += burnt;
   b.convective += convective;
-  b.radiant += late > 0 ? burnt - convective : radiant;
+  b.radiant += burnt - convective + vLate;
   sim.stats.released += burnt;
 }
 
@@ -5773,6 +6522,7 @@ export const STAGES = [
   ["expansionAfterAdvect", expansionAfterAdvect],
   ["density", (sim) => updateDensity(sim, false)],
   ["buoyancy", buoyancy],
+  ["sgs", subgrid],
   ["vorticity", vorticityConfinement],
   ["diffuse", diffuse],
   ["ducts", ducts],

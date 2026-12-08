@@ -40,7 +40,7 @@ import { DEFAULTS, NS, SPECIES, MOLAR, SOLID as SOLID_KIND, burnerRate, cellSpee
 import { EVANS_MIN_DENSITY, activationFrame, activationSummary, createActivation, createSuppression, evansTau, openHeads, sprinklerSetup } from "./suppression.js";
 import { systemsDetect, systemsSetup, systemsSummary } from "./suppressionSystems.js";
 import { detectorChambers } from "./tenability.js";
-import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, toLocal, toWorld, volumeFractions } from "./voxelize.js";
+import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, snapHoles, toLocal, toWorld, volumeFractions } from "./voxelize.js";
 // The CO dose and the forecast from frames live in forecast.js, so the
 // forecast worker does not load the solver; re-exported here.
 export { CO_LIMIT, coDoseRate, forecastFromFrames } from "./forecast.js";
@@ -116,6 +116,39 @@ export function atriumTop(voids, axes, f, top) {
   return top;
 }
 
+/** The thickness a door's box is given through its wall (snapHoles' through axis), metres. */
+export const DOOR_WALL = 0.4;
+
+/** A door's meshes (leaf, frame, handle) together: the meshes grouped by itemId, one group per mesh without one. */
+export function doorGroups(meshes) {
+  const groups = new Map();
+  meshes.forEach((m, q) => {
+    const key = m.itemId ?? `#${q}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  });
+  return [...groups.values()];
+}
+
+/** A door's box (its meshes together) in the grid's local axes, [lo0, hi0, lo1, hi1, lo2, hi2], at least DOOR_WALL thick on its thinner plan axis. */
+export function doorBox(meshes, axes) {
+  const b = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+  for (const { positions: P } of meshes) {
+    for (let v = 0; v < P.length; v += 3) {
+      for (let e = 0; e < 3; e += 1) {
+        const x = P[v + axes[e]];
+        if (x < b[2 * e]) b[2 * e] = x;
+        if (x > b[2 * e + 1]) b[2 * e + 1] = x;
+      }
+    }
+  }
+  const e = b[1] - b[0] <= b[5] - b[4] ? 0 : 2;  // local 1 is up
+  const mid = (b[2 * e] + b[2 * e + 1]) / 2, half = Math.max(DOOR_WALL, b[2 * e + 1] - b[2 * e]) / 2;
+  b[2 * e] = mid - half;
+  b[2 * e + 1] = mid + half;
+  return b;
+}
+
 export function buildScene(geometry, {
   upAxis = "y",
   fire,
@@ -173,6 +206,10 @@ export function buildScene(geometry, {
   }
   const fraction = volumeFractions(grid, meshes, { rays: raysFor(grid) });
   const solid = occupancy(grid, fraction);
+  // Open doors snapped to the nearest cell plane, as FDS snaps a HOLE (geometry.openings, given only when the
+  // "Door widths as FDS" setting is on; voxelize.js snapHoles). Each door's box is widened through its wall to
+  // DOOR_WALL, as a leaf is thinner than the wall it hangs in.
+  const openingsSnapped = geometry.openings?.length ? snapHoles(grid, solid, fraction, doorGroups(geometry.openings).map((g) => doorBox(g, grid.axes))) : null;
   const cells = interiorCells(grid, fraction, { ceiling: 5, layers: 2, solidMask: solid });
   const fuel = interiorFuel(grid, cells, { fireLoad, heatOfCombustion: contentsFuel.heatOfCombustion, spread: 0.3, layers: 2, seed });
 
@@ -255,6 +292,7 @@ export function buildScene(geometry, {
     grid,
     fraction,
     solid,
+    ...(openingsSnapped ? { openingsSnapped } : {}),
     contents: { cells: contentsCells, masses: contentsMasses },
     contentsSummary: summary,
     ignition: ignitionCell >= 0 ? { cell: ignitionCell, mass: item.mass, area: item.area, ...(itemFire ? { designFire: itemFire.design } : {}) } : null,

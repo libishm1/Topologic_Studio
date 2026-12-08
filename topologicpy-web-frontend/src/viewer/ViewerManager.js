@@ -9,6 +9,9 @@
  */
 
 import * as THREE from "three";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import {
   Components,
   FragmentsManager,
@@ -25,9 +28,11 @@ import { hashFile, readCached, writeCached, writeCachedSemantics } from "../lib/
 import { PhaseTimer, mark } from "../lib/perf.js";
 import { AIR_TERMINAL_NAME, aggregatedParts, collectCategoryIds, elementRecords, extractMeshes, withPredefinedType } from "./categories.js";
 import { SCENE_COLOURS, heatColor, paintDeadlines } from "./heat.js";
+import { heatMapSVG } from "./heatFigure.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
+import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { crowdObject } from "./crowd.js";
 
 /** Categories that are not building elements: the spatial structure, openings, annotations. */
@@ -43,6 +48,61 @@ const WASM_PATH =
   import.meta.env.VITE_WEBIFC_WASM_PATH ||
   (typeof window !== "undefined" ? new URL(`${BASE}wasm/`, window.location.href).href : `${BASE}wasm/`);
 const WORKER_PATH = import.meta.env.VITE_FRAGMENTS_WORKER || `${BASE}fragments/worker.mjs`;
+
+/**
+ * The height each graph node is drawn at: a floor node (kind 0) within 0.3 m
+ * of its storey's most common node height is drawn at that height, so the
+ * drawn grid is flat where the walked one follows small steps in the slabs;
+ * stairs, doors, lifts and real level changes keep their heights.
+ */
+export function graphDrawHeights(nodes, kinds) {
+  const n = nodes.length / 3;
+  const count = new Map();
+  for (let i = 0; i < n; i += 1) {
+    if ((kinds?.[i] ?? 0) !== 0) continue;
+    const y = Math.round(nodes[i * 3 + 1] * 10) / 10;
+    count.set(y, (count.get(y) || 0) + 1);
+  }
+  // Storey levels: the heights holding at least 5 % of the busiest one's floor nodes.
+  const most = Math.max(0, ...count.values());
+  const levels = [...count.keys()].filter((y) => count.get(y) >= 0.05 * most)
+    .sort((a, b) => count.get(b) - count.get(a));
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const y = nodes[i * 3 + 1];
+    out[i] = y;
+    if ((kinds?.[i] ?? 0) !== 0) continue;
+    let best = null;
+    for (const l of levels) if (Math.abs(y - l) <= 0.3 && (best === null || Math.abs(y - l) < Math.abs(y - best))) best = l;
+    if (best !== null) out[i] = best;
+  }
+  return out;
+}
+
+/**
+ * Diagonal links of a grid graph: floor-to-floor links (both ends kind 0)
+ * longer in plan than 1.2 times the grid step (the 10th percentile of the
+ * floor links' plan lengths). On an 8-connected grid these are the X's.
+ */
+export function diagonalLinks(nodes, edges, kinds) {
+  const m = edges.length / 2;
+  const plan = new Float64Array(m);
+  const floor = [];
+  for (let e = 0; e < m; e += 1) {
+    const a = edges[e * 2], b = edges[e * 2 + 1];
+    plan[e] = Math.hypot(nodes[a * 3] - nodes[b * 3], nodes[a * 3 + 2] - nodes[b * 3 + 2]);
+    if ((kinds?.[a] ?? 0) === 0 && (kinds?.[b] ?? 0) === 0 && plan[e] > 1e-6) floor.push(plan[e]);
+  }
+  const hidden = new Uint8Array(m);
+  if (!floor.length) return hidden;
+  floor.sort((p, q) => p - q);
+  const step = floor[Math.floor(floor.length * 0.1)];
+  for (let e = 0; e < m; e += 1) {
+    const a = edges[e * 2], b = edges[e * 2 + 1];
+    if ((kinds?.[a] ?? 0) === 0 && (kinds?.[b] ?? 0) === 0 && plan[e] > 1.2 * step) hidden[e] = 1;
+  }
+  return hidden;
+}
 
 const OVERLAY = {
   path: "path",
@@ -63,6 +123,10 @@ const OVERLAY = {
   crowd: "crowd",
   stairRunner: "stairRunner",
 };
+
+// Route lines are drawn a fixed number of screen pixels wide (Dr Jabi, 2026-11-25:
+// "the paths are too thick"), with a dark casing 2 px wider so they read on any surface.
+const ROUTE_PX = 3;
 
 // Rooms flooded with clean agent or blanketed with foam (core/suppressionSystems.js), and their own extinguishers.
 const SYSTEM_COLOUR = { "clean-agent": 0x0d9488, foam: 0xca8a04 };
@@ -1237,12 +1301,30 @@ export class ViewerManager {
     // them as ceilings (without them a plume rose past the heads to the slab).
     const ceilingIds = await withPredefinedType(this.model, ids.coverings || [], "CEILING").catch(() => []);
 
-    // Slabs typed ROOF are walkable surfaces but not floors: 7% of C20's
-    // graph and 14% of ISSUE_159's, and two of C20's separate parts
-    // (wiki/research/ifc-handling-survey-2026-10-27.md, item 2). Untyped roofs
-    // are still caught by the height rule in lattice.js.
-    const roofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF").catch(() => []));
-    const floorIds = roofs.size ? ids.floors.filter((id) => !roofs.has(id)) : ids.floors;
+    // Walkable surface classification (J1, core/walkableFilter.js): drop IfcRoof,
+    // slabs typed ROOF, slabs/plates named as roofs or canopies, non-flooring
+    // coverings and glazed curtain panels. Slabs typed LANDING stay walkable and
+    // bypass the storey-elevation cut; roof-named slabs still join roofMeshes so
+    // the fire solver keeps them as ceilings.
+    const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF").catch(() => []));
+    const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
+    const floorRecById = new Map(floorRecords.map((r) => [r.itemId, r]));
+    const roofs = new Set(explicitRoofs);
+    const trueRoofIds = new Set([...explicitRoofs, ...(ids.roofElements || [])]);
+    const landingIds = new Set();
+    const floorIds = [];
+    for (const id of ids.floors) {
+      if (explicitRoofs.has(id)) continue;
+      const rec = floorRecById.get(id);
+      const cls = classifyWalkableElement(rec ? { type: rec.type, predefined: rec.predefined, name: rec.name } : {});
+      if (cls.walkable) {
+        floorIds.push(id);
+        if (cls.landing) landingIds.add(id);
+      } else if (cls.bucket === "roof") {
+        roofs.add(id);
+        if (cls.trueRoof) trueRoofIds.add(id);
+      }
+    }
 
     // Parts aggregated into stairs and ramps (IfcRelAggregates) are stair
     // geometry: S_Office's IfcStairs have none of their own, only proxies for
@@ -1301,6 +1383,9 @@ export class ViewerManager {
     const slabsWithMeshes = new Set(floors.map((m) => m.itemId));
     const floorParts = await layersOf(floorIds.filter((id) => !slabsWithMeshes.has(id)));
     if (floorParts.length) floors.push(...(await extractMeshes(this.model, floorParts, world)));
+    for (const m of floors) if (landingIds.has(m.itemId)) m.landing = true;
+    const trueRoofParts = new Set(await layersOf([...trueRoofIds]));
+    for (const m of roofMeshes) m.trueRoof = trueRoofIds.has(m.itemId) || trueRoofParts.has(m.itemId);
 
     done({
       ceilings: ceilings.length,
@@ -1534,6 +1619,12 @@ export class ViewerManager {
   _destroyObject(object) {
     if (!object) return;
     this.world?.scene?.three?.remove(object);
+    if (object.userData?.disposeChildren) {
+      object.children.forEach((c) => {
+        c.geometry?.dispose?.();
+        c.material?.dispose?.();
+      });
+    }
     object.geometry?.dispose?.();
     if (Array.isArray(object.material)) {
       object.material.forEach((m) => m.dispose?.());
@@ -1562,18 +1653,16 @@ export class ViewerManager {
     this._graphNodes = null;
     this._graphEdges = null;
     this._colouring = null;
+    this._lastHeat = null;
   }
 
   /**
    * Draw an egress route.
    *
-   * Built as a tube, not a line. `LineBasicMaterial.linewidth` is ignored by
-   * every major browser (it is capped at 1px by the WebGL spec on most
-   * platforms), so a route drawn with THREE.Line renders as a hairline thread
-   * lost among thousands of graph edges - which defeats the point of showing
-   * it. A tube has real geometric thickness that scales with the model.
+   * Drawn as a screen-space line (three.js Line2) of fixed pixel width, so it
+   * stays thin and legible at every zoom; plain THREE.Line is capped at 1 px.
    */
-  setPath(points, { color = 0xdc2626, radius = null, dynamic = false, name = null } = {}) {
+  setPath(points, { color = 0xff00c8, width = ROUTE_PX, dynamic = false, name = null, orderOffset = 0 } = {}) {
     name = name ?? (dynamic ? OVERLAY.dynamicPath : OVERLAY.path);
     if (!points || points.length < 2) {
       this._setOverlay(name, null);
@@ -1590,54 +1679,51 @@ export class ViewerManager {
       return;
     }
 
-    // Scale the tube to the model so it reads on a corridor and on a campus.
-    let tubeRadius = radius;
-    if (tubeRadius === null) {
-      const box = this._modelBox();
-      const extent = box
-        ? Math.max(...box.getSize(new THREE.Vector3()).toArray())
-        : 20;
-      tubeRadius = Math.max(0.04, Math.min(0.35, extent * 0.006));
-    }
-
     const curve = new THREE.CatmullRomCurve3(vectors, false, "catmullrom", 0.15);
     const segments = Math.min(1200, Math.max(vectors.length * 4, 24));
-    const geometry = new THREE.TubeGeometry(curve, segments, tubeRadius, 8, false);
-    const material = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.95,
-      depthTest: false,
-      depthWrite: false,
+    const flat = curve.getPoints(segments).flatMap((v) => [v.x, v.y, v.z]);
+    const group = new THREE.Group();
+    group.userData.disposeChildren = true;
+    const order = (dynamic ? 902 : 901) + orderOffset;
+    // Casing first, then the coloured line on top.
+    // A dark edge, not white: the bright line then reads on the light scene and the dark one.
+    [[0x111827, width + 2, order], [color, width, order + 0.5]].forEach(([c, w, ro]) => {
+      const geometry = new LineGeometry();
+      geometry.setPositions(flat);
+      // Transparent at full opacity: drawn in the transparent pass by render order, after the
+      // model's glass and slabs, which otherwise blend over the line.
+      const material = new LineMaterial({ color: c, linewidth: w, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+      const line = new Line2(geometry, material);
+      line.computeLineDistances();
+      line.renderOrder = ro;
+      group.add(line);
     });
-    const tube = new THREE.Mesh(geometry, material);
-    tube.renderOrder = dynamic ? 902 : 901;
-    this._setOverlay(name, tube);
+    group.renderOrder = order;
+    this._setOverlay(name, group);
     this._updateGraphEmphasis();
   }
 
   /**
    * Draw alternative routes, replacing any drawn before.
    *
-   * @param routes [{ points, color }], best first. The best is drawn thickest
-   *               so the ranking reads without a legend.
+   * @param routes [{ points, color }], best first. The best is drawn 1 px
+   *               wider so the ranking reads without a legend.
    */
   setRoutes(routes) {
     for (const name of [...this.overlays.keys()]) {
       if (name.startsWith(ALT_PREFIX)) this._setOverlay(name, null);
     }
-    const box = this._modelBox();
-    const extent = box ? Math.max(...box.getSize(new THREE.Vector3()).toArray()) : 20;
-    const base = Math.max(0.04, Math.min(0.35, extent * 0.006));
     (routes || []).forEach((route, i) => {
       this.setPath(route.points, {
         color: route.color,
         name: `${ALT_PREFIX}${i}`,
-        radius: i === 0 ? base : base * 0.7,
+        width: i === 0 ? ROUTE_PX : ROUTE_PX - 1,
+        orderOffset: -i * 0.01,
       });
     });
     this._updateGraphEmphasis();
   }
+
 
   /**
    * Draw another graph over ours - TopologicPy's Navigation graph - so the two
@@ -1878,6 +1964,7 @@ export class ViewerManager {
       this._setOverlay(OVERLAY.graph, null);
       this._graphNodes = null;
       this._graphEdges = null;
+      this._lastHeat = null;
       return;
     }
 
@@ -1891,15 +1978,21 @@ export class ViewerManager {
     const lift = new THREE.Color(0x14b8a6);
     const pick = (kind) => (kind === 1 ? stair : kind === 2 ? door : kind === 3 ? lift : base);
 
+    // Drawn plainer than it is walked (Dr Jabi, 2026-11-25; the user, 2026-12-06):
+    // floor nodes drawn at their storey's level, and diagonal links not drawn.
+    // Drawing only: routing, picking and the crowd use the true nodes and links.
+    const drawY = graphDrawHeights(nodes, kinds);
+    const hidden = diagonalLinks(nodes, edges, kinds);
     for (let e = 0; e < edgeCount; e += 1) {
       const a = edges[e * 2];
-      const b = edges[e * 2 + 1];
+      // A hidden link keeps its slot (recolouring writes by link index), drawn with no length.
+      const b = hidden[e] ? a : edges[e * 2 + 1];
       const o = e * 6;
       positions[o] = nodes[a * 3];
-      positions[o + 1] = nodes[a * 3 + 1];
+      positions[o + 1] = drawY[a];
       positions[o + 2] = nodes[a * 3 + 2];
       positions[o + 3] = nodes[b * 3];
-      positions[o + 4] = nodes[b * 3 + 1];
+      positions[o + 4] = drawY[b];
       positions[o + 5] = nodes[b * 3 + 2];
 
       const ca = pick(kinds?.[a] ?? 0);
@@ -1929,6 +2022,7 @@ export class ViewerManager {
     this._graphKinds = kinds;
     this._baseColors = colors.slice();
     this._colouring = null;
+    this._lastHeat = null;
     this._updateGraphEmphasis();
   }
 
@@ -1949,7 +2043,14 @@ export class ViewerManager {
   }
 
   /** Recolour graph edges from a node temperature map, in place. */
+  /** The heat map last drawn, as a figure on its own (heatFigure.js); null if none. */
+  heatFigure(caption = "", options = {}) {
+    if (!this._lastHeat || !this._graphNodes || !this._graphEdges) return null;
+    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...this._lastHeat, ...options });
+  }
+
   setTemperatures(temperatures, { ambient = 20, peak = 120 } = {}) {
+    this._lastHeat = temperatures?.size ? { temperatures: new Map(temperatures), ambient, peak } : null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
 
@@ -2000,6 +2101,7 @@ export class ViewerManager {
    * read past its end and threw, review C1).
    */
   setDeadlines(deadlines, { max = 300 } = {}) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");
@@ -2246,6 +2348,7 @@ export class ViewerManager {
    * darkens as visibility falls from `clear` to `dark` metres.
    */
   setSmoke(visibility, { clear = 30, dark = 1 } = {}) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");
@@ -2288,6 +2391,7 @@ export class ViewerManager {
    * tenability index (core/measures.js). null clears.
    */
   setNodeLevels(levels) {
+    this._lastHeat = null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
     const attribute = segments.geometry.getAttribute("color");

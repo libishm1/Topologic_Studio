@@ -216,6 +216,8 @@ export const PARAMS = [
   // face beside one or two porous cells, e = exp(-x) and phi = (1 - exp(-x))/x,
   // set by the host each step from float64.
   ["porousRate", "u32"], ["porousE1", "f32"], ["porousE2", "f32"], ["porousPhi1", "f32"], ["porousPhi2", "f32"],
+  // The corridor switches (flamescapes.js confinementWallFree, wallConvectionFds; on by default since 2026-12-06).
+  ["confinementWallFree", "u32"], ["wallConvectionFds", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -1993,7 +1995,10 @@ ${perCell("vortForce", `
   var f = vec3<f32>(0.0);
   let inner = p.x >= 2u && p.y >= 2u && p.z >= 2u && p.x + 2u < U.nx && p.y + 2u < U.ny && p.z + 2u < U.nz;
   let mag = cf[ix(fMag, c)];
-  if (inner && kindOf(c) != SOLID && mag > 0.0) {
+  let sx0 = 1u; let sy0 = U.nx; let sz0 = U.nx * U.ny;
+  // confinementWallFree: no force in a gas cell with a solid face neighbour (the curl against the solid's zero velocity).
+  let besideSolid = inner && U.confinementWallFree != 0u && (kindOf(c - sx0) == SOLID || kindOf(c + sx0) == SOLID || kindOf(c - sy0) == SOLID || kindOf(c + sy0) == SOLID || kindOf(c - sz0) == SOLID || kindOf(c + sz0) == SOLID);
+  if (inner && !besideSolid && kindOf(c) != SOLID && mag > 0.0) {
     let sx = 1u; let sy = U.nx; let sz = U.nx * U.ny;
     let h2 = 2.0 * U.h;
     var Nv = vec3<f32>(
@@ -2405,10 +2410,17 @@ ${perCell("conductPorous", `
   cf[ix(fTs, c)] -= q / Cs;
   cf[ix(fT, c)] += q / Cg;`)}
 
+/** FDS's natural convection for a wall face (wallConvectionFds): C |dT|^(1/3), C 1.52 horizontal, 1.31 vertical. */
+fn hFds(dT: f32, horizontal: bool) -> f32 {
+  return select(1.31, 1.52, horizontal) * pow(abs(dT), 1.0 / 3.0);
+}
+
 /** The solid-gas interface (Eq. 19) between solid s and gas g: the fuel's coefficient, or the wall's for an inert solid. */
 fn conductGas(s: u32, g: u32, Cs: f32) {
   let Cg = gasCap(g);
-  let hc = select(U.convection, U.wallConvection, kindOf(s) == SOLID);
+  var hc = select(U.convection, U.wallConvection, kindOf(s) == SOLID);
+  // A face across y (a vertical neighbour) is horizontal: a ceiling or a floor.
+  if (U.wallConvectionFds != 0u && kindOf(s) == SOLID) { hc = hFds(cf[ix(fTs, s)] - cf[ix(fT, g)], max(s, g) - min(s, g) == U.nx); }
   let q = exchange(cf[ix(fTs, s)], cf[ix(fT, g)], Cs, Cg, hc * U.h * U.h, U.dt);
   cf[ix(fTs, s)] -= q / Cs;
   cf[ix(fT, g)] += q / Cg;
@@ -2619,7 +2631,9 @@ ${perThread("walls", "U.wallN", `
     let r = p + dirv(d);
     if (!inside(r) || kindOf(atI(r)) == SOLID) { continue; }
     let nb = atI(r);
-    let q = exchange(mean, cf[ix(fT, nb)], total, gasCap(nb), hc * side, U.dt);
+    var hs = hc;
+    if (U.wallConvectionFds != 0u) { hs = hFds(mean - cf[ix(fT, nb)], (d >> 1u) == 1u); }
+    let q = exchange(mean, cf[ix(fT, nb)], total, gasCap(nb), hs * side, U.dt);
     wall[wQ(w, d)] = q;
     sides += q;
   }
@@ -2630,8 +2644,8 @@ ${perThread("walls", "U.wallN", `
   let rl = p + dirv(2u * axis + 1u);
   let rh = p + dirv(2u * axis);
   var hLo = 0.0; var tLo = 0.0; var hHi = 0.0; var tHi = 0.0;
-  if (inside(rl) && kindOf(atI(rl)) != SOLID) { hLo = hc; tLo = cf[ix(fT, atI(rl))]; }
-  if (inside(rh) && kindOf(atI(rh)) != SOLID) { hHi = hc; tHi = cf[ix(fT, atI(rh))]; }
+  if (inside(rl) && kindOf(atI(rl)) != SOLID) { tLo = cf[ix(fT, atI(rl))]; hLo = select(hc, hFds(T[0] - tLo, axis == 1u), U.wallConvectionFds != 0u); }
+  if (inside(rh) && kindOf(atI(rh)) != SOLID) { tHi = cf[ix(fT, atI(rh))]; hHi = select(hc, hFds(T[n - 1u] - tHi, axis == 1u), U.wallConvectionFds != 0u); }
   // The nodes' changes (the delta form of the CPU's wallStep): its right-hand side of differences keeps a level wall level in float32.
   var cp: array<f32, WALL_MAX>;
   var dp: array<f32, WALL_MAX>;

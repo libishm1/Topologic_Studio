@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatBytes } from "../lib/perf.js";
+import { orderExamples } from "../core/workflowMode.js";
 import { Badge, Button, FileButton, Icon } from "./primitives.jsx";
 
 /**
@@ -168,8 +169,6 @@ export function Viewport({
   onHome = null,
   replay = null,
   onReplay = null,
-  recording = null,
-  onRecord = null,
 }) {
   const containerRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
@@ -206,6 +205,15 @@ export function Viewport({
   const [legendOpen, setLegendOpen] = useState(
     () => typeof window === "undefined" || window.matchMedia("(min-width: 761px)").matches,
   );
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return undefined;
+    const mq = window.matchMedia("(max-width: 760px)");
+    const onChange = (e) => {
+      if (e.matches) setLegendOpen(false);
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -310,108 +318,140 @@ export function Viewport({
         </div>
       )}
 
-      {welcome && (
-        <div className="placeholder">
-          <section className="welcome" aria-labelledby="welcome-title">
-            <div>
-              <h1 id="welcome-title" className="welcome__title">
-                Open a building model to find its way out
-              </h1>
-              <p className="welcome__lead">
-                Studio turns an IFC model into a walkable graph, then finds egress routes, alternatives, and
-                how a spreading fire changes them. The model stays in your browser unless you run the
-                TopologicPy cross-check.
-              </p>
-            </div>
-
-            {/* The guided runs first, under the lead: they stood 1.5 screens down, after the
-                examples and their credits (the interface audit of 2026-11-12). */}
-            {guidedRuns?.length > 0 && (
+      {welcome && (() => {
+        const orderedExamples = orderExamples(examples);
+        const topExamples = orderedExamples.slice(0, 4);
+        const extraExamples = orderedExamples.slice(4);
+        return (
+          <div className="placeholder">
+            <section className="welcome" aria-labelledby="welcome-title">
               <div>
-                <h2 className="welcome__subtitle" ref={guidedHeadingRef} tabIndex={-1}>
-                  Watch a guided run
-                </h2>
-                <p className="welcome__note">Studio opens an example and takes each step for you, then stops at the result.</p>
-                <ul className="example-grid">
-                  {guidedRuns.map((run) => (
-                    <li key={run.id}>
-                      <button type="button" className="example" onClick={() => onGuided(run)} aria-describedby={`guided-${run.id}`}>
-                        <span className="example__head">
-                          <span className="example__name">{run.title}</span>
-                          {run.time ? <span className="example__size">{run.time}</span> : null}
-                        </span>
-                        <span className="example__desc" id={`guided-${run.id}`}>
-                          {run.description}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+                <h1 id="welcome-title" className="welcome__title">
+                  Open a building model to find its way out
+                </h1>
+                <p className="welcome__lead">
+                  Load an IFC model or pick an example, run egress and fire spread in one click, and inspect results.
+                </p>
               </div>
-            )}
 
-            <div className="dropzone" data-over={dragOver}>
-              <Icon name="upload" size={32} />
-              <p style={{ fontWeight: 650, color: "var(--text-primary)" }}>Drop an .ifc file here</p>
-              <p style={{ fontSize: 13 }}>
-                IFC 2x3 or IFC4. Converted once and cached in this browser, so the same file opens faster
-                the second time. A rooms model (a TopologicPy LOD1 export with its graphs, or a GeoJSON
-                plan) can be dropped here too.
-              </p>
-              <FileButton accept=".ifc" onFile={onFile} onIntent={onIntent}>
-                Choose a file
-              </FileButton>
-            </div>
+              {topExamples.length > 0 && (
+                <div>
+                  <h2 className="welcome__subtitle">Start from an example</h2>
+                  <ul className="example-grid">
+                    {topExamples.map((entry) => (
+                      <li key={entry.id}>
+                        <button
+                          type="button"
+                          className="example"
+                          onClick={() => onExample(entry)}
+                          onPointerEnter={() => onIntent?.(entry)}
+                          onFocus={() => onIntent?.(entry)}
+                          aria-label={entry.bytes ? `${entry.name}, ${formatBytes(entry.bytes)}` : entry.name}
+                          aria-describedby={`welcome-example-${entry.id}`}
+                        >
+                          <span className="example__head">
+                            <span className="example__name">{entry.name}</span>
+                            {entry.bytes ? <span className="example__size">{formatBytes(entry.bytes)}</span> : null}
+                          </span>
+                          <span className="example__desc" id={`welcome-example-${entry.id}`}>
+                            {entry.description}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {extraExamples.length > 0 && (
+                    <details className="disclosure" style={{ marginTop: "var(--space-2)" }}>
+                      <summary>More examples ({extraExamples.length})</summary>
+                      <div className="disclosure__body">
+                        <ul className="example-grid">
+                          {extraExamples.map((entry) => (
+                            <li key={entry.id}>
+                              <button
+                                type="button"
+                                className="example"
+                                onClick={() => onExample(entry)}
+                                onPointerEnter={() => onIntent?.(entry)}
+                                onFocus={() => onIntent?.(entry)}
+                                aria-label={entry.bytes ? `${entry.name}, ${formatBytes(entry.bytes)}` : entry.name}
+                                aria-describedby={`welcome-example-${entry.id}`}
+                              >
+                                <span className="example__head">
+                                  <span className="example__name">{entry.name}</span>
+                                  {entry.bytes ? <span className="example__size">{formatBytes(entry.bytes)}</span> : null}
+                                </span>
+                                <span className="example__desc" id={`welcome-example-${entry.id}`}>
+                                  {entry.description}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
 
-            {examples?.length > 0 && (
-              <div>
-                <h2 className="welcome__subtitle">Or start from an example</h2>
-                <ul className="example-grid">
-                  {examples.map((entry) => (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        className="example"
-                        onClick={() => onExample(entry)}
-                        onPointerEnter={() => onIntent?.(entry)}
-                        onFocus={() => onIntent?.(entry)}
-                        aria-label={entry.bytes ? `${entry.name}, ${formatBytes(entry.bytes)}` : entry.name}
-                        aria-describedby={`welcome-example-${entry.id}`}
-                      >
-                        <span className="example__head">
-                          <span className="example__name">{entry.name}</span>
-                          {entry.bytes ? <span className="example__size">{formatBytes(entry.bytes)}</span> : null}
-                        </span>
-                        <span className="example__desc" id={`welcome-example-${entry.id}`}>
-                          {entry.description}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              <div className="dropzone dropzone--compact" data-over={dragOver}>
+                <Icon name="upload" size={24} />
+                <div className="dropzone__copy">
+                  <p style={{ fontWeight: 650, color: "var(--text-primary)" }}>Or drop an .ifc file here</p>
+                  <p style={{ fontSize: 12.5 }}>IFC 2x3, IFC4, or a rooms model (LOD1 / GeoJSON). Stays in your browser.</p>
+                </div>
+                <FileButton accept=".ifc" onFile={onFile} onIntent={onIntent}>
+                  Choose a file
+                </FileButton>
               </div>
-            )}
 
-            {/* The examples' credits, at the foot. */}
-            {examples?.some((entry) => entry.source) && (
-              <p className="examples__credit">
-                {examples
-                  .filter((entry) => entry.source)
-                  .map((entry, i) => (
-                    <React.Fragment key={entry.id}>
-                      {i > 0 && " "}
-                      {entry.name}:{" "}
-                      <a href={entry.source} target="_blank" rel="noreferrer">
-                        {entry.credit}
-                      </a>
-                    </React.Fragment>
-                  ))}{" "}
-                The other examples are generated for Studio and are CC0.
-              </p>
-            )}
-          </section>
-        </div>
-      )}
+              {guidedRuns?.length > 0 && (
+                <details className="disclosure">
+                  <summary ref={guidedHeadingRef} tabIndex={-1}>
+                    Watch a guided run ({guidedRuns.length})
+                  </summary>
+                  <div className="disclosure__body">
+                    <p className="welcome__note" style={{ margin: 0 }}>
+                      Studio opens an example and takes each step for you, then stops at the result.
+                    </p>
+                    <ul className="example-grid">
+                      {guidedRuns.map((run) => (
+                        <li key={run.id}>
+                          <button type="button" className="example" onClick={() => onGuided(run)} aria-describedby={`guided-${run.id}`}>
+                            <span className="example__head">
+                              <span className="example__name">{run.title}</span>
+                              {run.time ? <span className="example__size">{run.time}</span> : null}
+                            </span>
+                            <span className="example__desc" id={`guided-${run.id}`}>
+                              {run.description}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
+              )}
+
+              {examples?.some((entry) => entry.source) && (
+                <p className="examples__credit">
+                  {examples
+                    .filter((entry) => entry.source)
+                    .map((entry, i) => (
+                      <React.Fragment key={entry.id}>
+                        {i > 0 && " "}
+                        {entry.name}:{" "}
+                        <a href={entry.source} target="_blank" rel="noreferrer">
+                          {entry.credit}
+                        </a>
+                      </React.Fragment>
+                    ))}{" "}
+                  The other examples are generated for Studio and are CC0.
+                </p>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {guided && (
         <GuidedCaption
@@ -601,26 +641,15 @@ export function Viewport({
                   Fit
                 </Button>
               </div>
-              {onRecord && (
-                <Button
-                  size="sm"
-                  block
-                  onClick={onRecord}
-                  disabled={recording?.state === "encoding"}
-                  aria-pressed={recording?.state === "recording"}
-                  title="Record the view as a GIF: the fire, the smoke and the people as they play"
-                >
-                  {recording?.state === "recording"
-                    ? `Stop (${Math.round(recording.seconds)} of ${recording.limit} s)`
-                    : recording?.state === "encoding"
-                      ? "Making the GIF…"
-                      : "Record GIF"}
-                </Button>
-              )}
             </div>
           </div>
         </>
       )}
+
+      {/* Dr Jabi, 2026-11-25: a standing disclaimer in the lower right. */}
+      <p className="disclaimer" role="note">
+        Experimental research tool, not tested for life-safety decisions. Use at your own risk.
+      </p>
     </main>
   );
 }

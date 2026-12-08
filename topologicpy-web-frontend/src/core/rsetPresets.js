@@ -94,6 +94,8 @@ export const MEASURED_PRE = [
   { id: "business-1", label: "Offices (business cluster 1)", scale: 139.3, shape: 1.195, source: "Lovreglio et al. 2019, business cluster 1: 13 case studies, 2,597 people; median 102 s, 99th percentile 500 s." },
   { id: "lecture", label: "Lecture halls (educational cluster 5)", scale: 28.9, shape: 1.127, source: "Lovreglio et al. 2019, educational cluster 5 (lecture halls): median 21 s, 99th percentile 112 s." },
   { id: "library", label: "Libraries (educational cluster 3)", scale: 84.4, shape: 1.798, source: "Lovreglio et al. 2019, educational cluster 3 (libraries): median 69 s, 99th percentile 197 s." },
+  { id: "library-drill", label: "Library, announced drills (Lovreglio and Kuligowski 2022)", scale: 57.0, shape: 2.53, source: "Lovreglio and Kuligowski 2022, Fire Safety Journal 130, doi:10.1016/j.firesaf.2022.103595, Table 9: Weibull fit to drills in a university library (497 students in all); median 49 s, 99th percentile 104 s." },
+  { id: "library-false-alarm", label: "Library, false alarms (Lovreglio and Kuligowski 2022)", scale: 78.5, shape: 1.92, source: "Lovreglio and Kuligowski 2022, Table 9: Weibull fit to false-alarm evacuations of the same library; median 65 s, 99th percentile 174 s." },
   {
     id: "residential-1",
     label: "Homes, drills with a working alarm (residential cluster 1)",

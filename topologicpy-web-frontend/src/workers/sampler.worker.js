@@ -29,6 +29,9 @@ self.onmessage = (event) => {
       obstacles: payload.obstacles || [],
       cores: payload.cores || [],
       coreMeshes: payload.coreMeshes || [],
+      roofMeshes: payload.roofMeshes || [],
+      ceilings: payload.ceilings || [],
+      storeys: payload.storeys || [],
       useLifts: Boolean(payload.useLifts),
       upAxis: payload.upAxis ?? "y",
       spacing: payload.floorSpacing ?? 0.5,
@@ -44,6 +47,8 @@ self.onmessage = (event) => {
       kinds: graph.kinds,
       // Each stair node's real width, m (0 elsewhere): the crowd's stair capacity reads it.
       widths: graph.widths,
+      // 1 on exterior floor nodes (patios, entrance aprons): walkable as routes, excluded from crowd start places.
+      exterior: graph.exterior,
       blocked: graph.blocked,
       angle: graph.angle,
       spacing: graph.spacing,
@@ -72,6 +77,7 @@ self.onmessage = (event) => {
       result.points.buffer,
       result.edges.buffer,
       result.kinds.buffer,
+      result.exterior.buffer,
       result.blocked.buffer,
       ...result.sections.map((section) => section.segs.buffer),
     ]);

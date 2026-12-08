@@ -17,6 +17,13 @@
 
 import { CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf, walkingLine } from "./cores.js";
 import { stairLinks, stairPatches } from "./stairs.js";
+import {
+  DEFAULT_MIN_HEADROOM,
+  DEFAULT_STOREY_STEP,
+  SurfaceHeightGrid,
+  classifyWalkableElement,
+  walkableStoreyElevations,
+} from "./walkableFilter.js";
 
 export const KIND_FLOOR = 0;
 export const KIND_STAIR = 1;
@@ -186,6 +193,7 @@ function sampleTriangles(meshes, opts, out, requireUpward) {
           out.j.push(j * scale);
           out.h.push(w0 * ah + w1 * bh + w2 * ch);
           out.kind.push(kind);
+          if (out.exempt) out.exempt.push(opts.exempt || mesh.landing ? 1 : 0);
           added += 1;
         }
       }
@@ -430,6 +438,13 @@ export function buildLatticeGraph({
   // them unless they are evacuation lifts.
   cores = [],
   coreMeshes = [],
+  // True overhead roof shells (IfcRoof, IfcSlab ROOF) and ceilings for J1
+  // headroom and open-sky canopy checks; declared storeys in the geometry frame.
+  roofMeshes = [],
+  ceilings = [],
+  storeys = [],
+  storeyStep = DEFAULT_STOREY_STEP,
+  minHeadroom = DEFAULT_MIN_HEADROOM,
   useLifts = false,
   sectionHeight = 0.75,
   hugWalls = true,
@@ -475,6 +490,29 @@ export function buildLatticeGraph({
     return index;
   };
 
+  // Defensive J1 element filter: drop IfcRoof, roof slabs, roof/canopy-named
+  // slabs and plates, non-flooring coverings and glazed curtain panels even
+  // when passed directly to buildLatticeGraph.
+  const walkableFloors = [];
+  const headroomRoofs = [];
+  const allRoofs = [];
+  for (const m of roofMeshes || []) {
+    allRoofs.push(m);
+    if (m.trueRoof !== false) headroomRoofs.push(m);
+  }
+  const extraCeilings = [...(ceilings || [])];
+  for (const m of floors || []) {
+    const cls = classifyWalkableElement(m);
+    if (cls.walkable) {
+      walkableFloors.push(cls.landing && !m.landing ? { ...m, landing: true } : m);
+    } else if (cls.bucket === "roof") {
+      allRoofs.push(m);
+      if (cls.trueRoof) headroomRoofs.push(m);
+    } else if (cls.bucket === "ceiling") {
+      extraCeilings.push(m);
+    }
+  }
+
   // Roof slabs are walkable geometry but not floors. Exclude surfaces within a
   // metre of the top of the whole model (walls included), and only when there
   // is floor at least 2 m lower. The old rule measured from the highest floor
@@ -492,8 +530,8 @@ export function buildLatticeGraph({
     }
     return [lo, hi];
   };
-  const [floorLow] = extent([floors, stairs, spaces]);
-  const [, modelTop] = extent([floors, stairs, walls, doors]);
+  const [floorLow] = extent([walkableFloors, stairs, spaces]);
+  const [, modelTop] = extent([walkableFloors, stairs, walls, doors, allRoofs]);
   const excludeAbove =
     Number.isFinite(modelTop) && modelTop - floorLow >= 2.0 ? modelTop - 1.0 : null;
 
@@ -504,7 +542,7 @@ export function buildLatticeGraph({
   let s = Math.max(spacing, 0.05);
   let samples, kept, windingFallback;
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    samples = { i: [], j: [], h: [], kind: [] };
+    samples = { i: [], j: [], h: [], kind: [], exempt: [] };
     const base = { up, h0, h1, spacing: s, cos, sin, excludeAbove };
     // Stair treads are not sampled here: each staircase becomes its walking
     // line below (stairs.js). A ramp's sloping surface is sampled as floor.
@@ -513,9 +551,9 @@ export function buildLatticeGraph({
     // only as spaces), and a space's footprint is the floor inside the walls.
     // Where both exist the column collapse keeps the walking surface.
     sampleTriangles(spaces, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR, bottomOnly: true }, samples, false);
-    windingFallback = sampleGroup(floors, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
+    windingFallback = sampleGroup(walkableFloors, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
     if (stairParts.ramp.indices.length) {
-      sampleGroup([stairParts.ramp], { ...base, scale: 2, minUp: Math.cos((15 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
+      sampleGroup([stairParts.ramp], { ...base, scale: 2, minUp: Math.cos((15 * Math.PI) / 180), kind: KIND_FLOOR, exempt: true }, samples);
     }
     kept = collapse(samples, columnGap);
     if (kept.length <= maxPoints) break;
@@ -525,12 +563,34 @@ export function buildLatticeGraph({
   // Drop nodes standing inside solid wall (the slab runs under it). Door voids
   // have no material at section height, so doorways keep their nodes.
   const doorPoints = doorWaypoints(doors, upAxis);
+  const accessHeights = [
+    ...doorPoints.map((d) => d[2]),
+    ...stairParts.patches.map((p) => p.h),
+  ];
+  const walkableElevs = walkableStoreyElevations(storeys, accessHeights);
+  const roofGrid = headroomRoofs.length ? new SurfaceHeightGrid(headroomRoofs, { up, h0, h1 }) : null;
+  const spaceGrid = spaces.length ? new SurfaceHeightGrid(spaces, { up, h0, h1 }) : null;
   // Indices count half steps (see sampleTriangles' `scale`).
   const hs = s / 2;
   const plan = (i, j) => [i * hs * cos - j * hs * sin, i * hs * sin + j * hs * cos];
   kept = kept.filter((n) => {
     const [x, y] = plan(samples.i[n], samples.j[n]);
-    return !sectionFor(samples.h[n]).inside(x, y);
+    const h = samples.h[n];
+    if (sectionFor(h).inside(x, y)) return false;
+    // Standing headroom under roof shells (drops sealed attic/eave crawlspaces
+    // whose roof sits below minHeadroom, e.g. KIT Dachboden-1/2).
+    if (roofGrid && !samples.exempt[n]) {
+      const ry = roofGrid.minHeightAbove(x, y, h - 0.3);
+      if (Number.isFinite(ry) && ry - h < minHeadroom) return false;
+    }
+    // Storey-level check: when declared storeys are present, non-landing /
+    // non-ramp floor nodes must sit within a step height of a walkable storey
+    // or on a walkable IfcSpace floor.
+    if (walkableElevs.length && !samples.exempt[n]) {
+      const nearStorey = walkableElevs.some((e) => Math.abs(h - e) <= storeyStep);
+      if (!nearStorey && !(spaceGrid && spaceGrid.containsSpaceFloor(x, y, h))) return false;
+    }
+    return true;
   });
 
   const count = kept.length;
@@ -1042,9 +1102,11 @@ export function buildLatticeGraph({
     }
   }
 
-  // Fragments: pieces smaller than minFragment nodes with no door or stair in
-  // them, typically slab edges poking out past the exterior walls (FZK-Haus:
-  // strips of 11 and 6 nodes outside the facade). Removed and counted.
+  // Fragments and inaccessible canopies/rooftops: pieces smaller than
+  // minFragment nodes with no door or stair in them, plus (when the building
+  // has doors, stairs or lifts) any doorless/stairless component that is open
+  // to the sky or sits outside the building's walkable IfcSpace footprints
+  // (e.g. KIT entrance canopy, NIBS rooftop penthouse, Vienna slab overhangs).
   let pruned = 0;
   let outEdges = edges;
   let outBlocked = blocked;
@@ -1059,16 +1121,57 @@ export function buildLatticeGraph({
     }
     const size = new Int32Array(total);
     const special = new Uint8Array(total);
+    let hasAnyAccess = false;
     for (let n = 0; n < total; n += 1) {
       const r = find(n);
       size[r] += 1;
-      if (kinds[n] !== KIND_FLOOR) special[r] = 1;
+      if (kinds[n] !== KIND_FLOOR) {
+        special[r] = 1;
+        hasAnyAccess = true;
+      }
+    }
+    const dropRoot = new Uint8Array(total);
+    for (let r = 0; r < total; r += 1) {
+      if (size[r] > 0 && size[r] < minFragment && !special[r]) dropRoot[r] = 1;
+    }
+    if (hasAnyAccess) {
+      const candidateRoots = new Set();
+      for (let r = 0; r < total; r += 1) {
+        if (size[r] >= minFragment && !special[r]) candidateRoots.add(r);
+      }
+      if (candidateRoots.size) {
+        const overheadGrid = new SurfaceHeightGrid([...walkableFloors, ...allRoofs, ...extraCeilings], { up, h0, h1 });
+        const covered = new Map();
+        const inSpace = new Map();
+        for (const r of candidateRoots) {
+          covered.set(r, 0);
+          inSpace.set(r, 0);
+        }
+        for (let n = 0; n < total; n += 1) {
+          const r = find(n);
+          if (!candidateRoots.has(r)) continue;
+          const pu = points[n * 3 + h0];
+          const pv = points[n * 3 + h1];
+          const fh = heights[n];
+          if (Number.isFinite(overheadGrid.minHeightAbove(pu, pv, fh + 0.5))) {
+            covered.set(r, covered.get(r) + 1);
+          }
+          if (spaceGrid && spaceGrid.containsSpaceFloor(pu, pv, fh)) {
+            inSpace.set(r, inSpace.get(r) + 1);
+          }
+        }
+        for (const r of candidateRoots) {
+          const openSky = covered.get(r) / size[r] < 0.5;
+          const outsideSpaces = Boolean(spaceGrid) && inSpace.get(r) / size[r] < 0.5;
+          if (openSky || outsideSpaces) dropRoot[r] = 1;
+        }
+      }
     }
     const remap = new Int32Array(total).fill(-1);
     let next = 0;
     for (let n = 0; n < total; n += 1) {
       const r = find(n);
-      if (size[r] >= minFragment || special[r]) remap[n] = next++;
+      if (!dropRoot[r]) remap[n] = next++;
     }
     pruned = total - next;
     if (pruned) {
@@ -1096,6 +1199,33 @@ export function buildLatticeGraph({
     }
   }
 
+  // Exterior floor slabs (patios, entrance aprons, exterior overhangs):
+  // when the model carries indoor IfcSpaces, floor nodes outside every kept
+  // space footprint (allowing a 0.2 m wall-face margin) stay walkable for
+  // routing, but are flagged so crowd simulations do not start occupants
+  // outside the building (Dr Jabi, 2026-11-25, J2).
+  const exterior = new Uint8Array(total);
+  let exteriorNodes = 0;
+  if (spaceGrid) {
+    const margin = 0.2;
+    for (let n = 0; n < total; n += 1) {
+      if (kinds[n] !== KIND_FLOOR) continue;
+      const pu = points[n * 3 + h0];
+      const pv = points[n * 3 + h1];
+      const fh = heights[n];
+      const inside =
+        spaceGrid.containsSpaceFloor(pu, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu + margin, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu - margin, pv, fh) ||
+        spaceGrid.containsSpaceFloor(pu, pv + margin, fh) ||
+        spaceGrid.containsSpaceFloor(pu, pv - margin, fh);
+      if (!inside) {
+        exterior[n] = 1;
+        exteriorNodes += 1;
+      }
+    }
+  }
+
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   let stairNodes = 0, doorNodes = 0, liftNodes = 0, blockedCount = 0;
   for (let n = 0; n < total; n += 1) {
@@ -1110,6 +1240,8 @@ export function buildLatticeGraph({
     kinds: kinds.slice(0, total),
     // Each stair node's real width, m (0 elsewhere).
     widths: widths.slice(0, total),
+    // 1 on exterior floor nodes (patios, entrance aprons) kept walkable as routes but excluded from crowd start places.
+    exterior,
     blocked: outBlocked,
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of
@@ -1128,6 +1260,7 @@ export function buildLatticeGraph({
       nodes: total,
       edges: outEdges.length / 2,
       prunedNodes: pruned,
+      exteriorNodes,
       wallFaceNodes: hugged,
       stairNodes,
       stairEnds,

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Topologic Studio: three-step mockup</title>
+<style>
+  :root {
+    --bg: #ffffff; --canvas: #f1f3f6; --text: #18181b; --muted: #52525b; --faint: #71717a;
+    --border: #e4e4e7; --accent: #2563eb; --accent-soft: #eff4ff; --warn: #b45309; --warn-soft: #fff7ed;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 400 14px/20px "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--text); background: var(--bg); }
+  .screen { width: 1600px; height: 950px; display: none; grid-template-rows: 48px 1fr; }
+  .screen.on { display: grid; }
+  /* Header: name, model, three quiet actions. */
+  header { display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--border); }
+  .brand { font-weight: 600; }
+  .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; }
+  .spacer { flex: 1; }
+  .ghost { font: inherit; color: var(--text); background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 6px 12px; }
+  .ghost[aria-pressed="true"] { border-color: var(--border); }
+  .body { display: grid; grid-template-columns: 1fr 360px; min-height: 0; }
+  /* The view: the model, few overlays. */
+  .view { position: relative; background: var(--canvas); overflow: hidden; }
+  .model { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+           -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, #000 62%, transparent 100%); }
+  .model.a { width: 560px; height: 420px; background: url(src-model.png) -375px -310px / 1600px 950px; transform: translate(-50%, -50%) scale(1.7); }
+  .model.b { width: 743px; height: 585px; background: url(src-fire.png) -262px -300px / 1600px 950px; transform: translate(-50%, -50%) scale(1.25); }
+  .legend { position: absolute; left: 16px; bottom: 28px; background: rgba(255,255,255,.92); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; font-size: 12px; line-height: 18px; color: var(--muted); }
+  .legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 8px; border-radius: 2px; }
+  .ramp { width: 160px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, #facc15, #f97316, #dc2626, #7f1d1d); margin: 4px 0 2px; }
+  .ramp-ticks { display: flex; justify-content: space-between; width: 160px; font-variant-numeric: tabular-nums; }
+  .views { position: absolute; right: 16px; bottom: 28px; display: flex; gap: 4px; background: rgba(255,255,255,.92); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; }
+  .views span { font-size: 12px; padding: 4px 10px; border-radius: 6px; color: var(--muted); }
+  .views span.on { background: var(--accent-soft); color: var(--accent); }
+  .disclaimer { position: absolute; right: 16px; bottom: 6px; font-size: 11px; line-height: 14px; color: var(--faint); }
+  .tag { position: absolute; left: 16px; top: 16px; font-size: 11px; color: var(--faint); }
+  .marker { position: absolute; left: 50%; top: 38%; transform: translate(-6px, -100%); font-size: 12px; color: var(--text); }
+  .marker::before { content: ""; display: block; width: 2px; height: 40px; background: #ea580c; margin-left: 5px; }
+  .marker b { position: absolute; left: 14px; top: -4px; white-space: nowrap; font-weight: 600; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; }
+  /* The panel: three steps, one job each. */
+  aside { border-left: 1px solid var(--border); display: grid; grid-template-rows: auto 1fr auto; min-height: 0; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .step { text-align: center; padding: 8px 4px; border-radius: var(--radius); color: var(--faint); font-size: 13px; }
+  .step b { display: block; font-size: 12px; font-weight: 400; }
+  .step.done { color: var(--text); }
+  .step.now { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .content { padding: 20px 16px; overflow: hidden; }
+  h2 { font-size: 20px; line-height: 28px; font-weight: 600; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .label { font-size: 12px; color: var(--muted); margin: 0 0 4px; }
+  .drop { border: 1px dashed #a1a1aa; border-radius: var(--radius); padding: 20px; text-align: center; color: var(--muted); margin-bottom: 20px; }
+  .btn { display: inline-block; font: inherit; font-weight: 600; border-radius: var(--radius); padding: 8px 16px; border: 1px solid var(--border); background: #fff; color: var(--text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.block { display: block; width: 100%; text-align: center; padding: 12px; font-size: 15px; }
+  .list { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 20px; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-top: 1px solid var(--border); }
+  .row:first-child { border-top: 0; }
+  .row small { color: var(--faint); font-size: 12px; }
+  .row.sel { background: var(--accent-soft); }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 16px; }
+  .tile { padding: 10px 12px; border-top: 1px solid var(--border); }
+  .tile:nth-child(-n+2) { border-top: 0; }
+  .tile:nth-child(odd) { border-right: 1px solid var(--border); }
+  .tile .v { font-size: 22px; line-height: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tile .v small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
+  .warn { font-size: 13px; color: var(--warn); background: var(--warn-soft); border-radius: var(--radius); padding: 8px 12px; margin: 0 0 16px; }
+  .field { margin-bottom: 16px; }
+  .select { display: flex; justify-content: space-between; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
+  .select::after { content: "\25BE"; color: var(--faint); }
+  .seg { display: grid; grid-auto-flow: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .seg span { text-align: center; padding: 7px 0; border-left: 1px solid var(--border); font-size: 13px; }
+  .seg span:first-child { border-left: 0; }
+  .seg span.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .adv { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px; color: var(--muted); font-size: 13px; }
+  .adv div { padding: 4px 0; }
+  .adv div::before { content: "\203A"; display: inline-block; width: 14px; color: var(--faint); }
+  .progress { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin: 8px 0 6px; }
+  .progress i { display: block; height: 100%; width: 64%; background: var(--accent); }
+  .foot { padding: 12px 16px; border-top: 1px solid var(--border); }
+  .exports { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .exports .btn { font-weight: 400; font-size: 13px; text-align: center; padding: 7px 8px; }
+  .scrub { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 16px; }
+  .scrub .track { flex: 1; height: 4px; background: var(--border); border-radius: 2px; position: relative; }
+  .scrub .track::after { content: ""; position: absolute; left: 100%; top: -5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); }
+  .play { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); display: grid; place-items: center; color: var(--text); }
+</style>
+</head>
+<body>
+
+<!-- 1. Load -->
+<section class="screen" id="load">
+  <header><span class="brand">Topologic Studio</span><span class="chip">duplex-apartment.ifc · 2 storeys</span><span class="spacer"></span><button class="ghost">Explain</button><button class="ghost">Methods</button><button class="ghost">Docs</button></header>
+  <div class="body">
+    <div class="view">
+      <div class="model a"></div>
+      <span class="tag">Mockup, 2026-12-06</span>
+      <div class="legend"><div><i style="background:#3b82f6"></i>Walkable floor</div><div><i style="background:#8b5cf6"></i>Stairs</div><div><i style="background:#ea580c"></i>Exits</div></div>
+      <div class="views"><span>Top</span><span>Front</span><span class="on">Iso</span><span>Fit</span><span>Level 1</span><span>Level 2</span></div>
+      <p class="disclaimer">Experimental research tool, not tested for life-safety decisions. Use at your own risk.</p>
+    </div>
+    <aside>
+      <nav class="steps"><div class="step now"><b>1</b>Load</div><div class="step"><b>2</b>Run</div><div class="step"><b>3</b>Results</div></nav>
+      <div class="content">
+        <h2>Load a building</h2>
+        <p class="lead">An IFC model, or one of the examples.</p>
+        <div class="drop">Drop an .ifc file here<br><br><span class="btn primary">Open IFC</span></div>
+        <p class="label">Examples</p>
+        <div class="list">
+          <div class="row sel"><span>Duplex apartment</span><small>2 storeys · 21 rooms</small></div>
+          <div class="row"><span>Small office</span><small></small></div>
+          <div class="row"><span>KIT institute</span><small></small></div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><div class="label">Storeys</div><div class="v">2</div></div>
+          <div class="tile"><div class="label">Rooms</div><div class="v">21</div></div>
+          <div class="tile"><div class="label">Exit doors</div><div class="v">4</div></div>
+          <div class="tile"><div class="label">Doors</div><div class="v">14</div></div>
+        </div>
+        <p class="warn">Two separate dwellings: each has its own exits.</p>
+      </div>
+      <div class="foot"><span class="btn primary block">Next: set up the run</span></div>
+    </aside>
+  </div>
+</section>
+
+<!-- 2. Run -->
+<section class="screen" id="run">
+  <header><span class="brand">Topologic Studio</span><span class="chip">duplex-apartment.ifc · 2 storeys</span><span class="spacer"></span><button class="ghost">Explain</button><button class="ghost">Methods</button><button class="ghost">Docs</button></header>
+  <div class="body">
+    <div class="view">
+      <div class="model a"></div>
+      <span class="tag">Mockup, 2026-12-06</span>
+      <div class="marker"><b>Fire: kitchen, level 2</b></div>
+      <div class="legend"><div><i style="background:#3b82f6"></i>Walkable floor</div><div><i style="background:#ea580c"></i>Exits, fire origin</div></div>
+      <div class="views"><span>Top</span><span>Front</span><span class="on">Iso</span><span>Fit</span><span>Level 1</span><span>Level 2</span></div>
+      <p class="disclaimer">Experimental research tool, not tested for life-safety decisions. Use at your own risk.</p>
+    </div>
+    <aside>
+      <nav class="steps"><div class="step done"><b>&#10003;</b>Load</div><div class="step now"><b>2</b>Run</div><div class="step"><b>3</b>Results</div></nav>
+      <div class="content">
+        <h2>Set up and run</h2>
+        <p class="lead">Fire and people together, on the defaults.</p>
+        <div class="field"><p class="label">Fire origin (click the model to move it)</p><div class="select"><span>Kitchen, level 2</span></div></div>
+        <div class="field"><p class="label">Fire</p><div class="select"><span>Medium growth, 20 kg fuel</span></div></div>
+        <div class="field"><p class="label">People</p><div class="select"><span>Office: awake, familiar · 44</span></div></div>
+        <div class="field"><p class="label">Duration</p><div class="seg"><span>120 s</span><span class="on">180 s</span><span>300 s</span><span>600 s</span></div></div>
+        <div class="adv"><div>Walkable graph</div><div>Fire model and grid</div><div>People and pre-movement</div></div>
+      </div>
+      <div class="foot">
+        <p class="label" style="display:flex;justify-content:space-between"><span>Fire 115 of 180 s · people moving</span><span>Stop</span></p>
+        <div class="progress"><i></i></div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- 3. Results -->
+<section class="screen" id="results">
+  <header><span class="brand">Topologic Studio</span><span class="chip">duplex-apartment.ifc · 2 storeys</span><span class="spacer"></span><button class="ghost">Explain</button><button class="ghost">Methods</button><button class="ghost">Docs</button></header>
+  <div class="body">
+    <div class="view">
+      <div class="model b"></div>
+      <span class="tag">Mockup, 2026-12-06; view and values from a 180 s Duplex run</span>
+      <div class="legend"><div>Gas temperature at head height (°C)</div><div class="ramp"></div><div class="ramp-ticks"><span>20</span><span>310</span><span>600</span></div><div style="margin-top:6px"><i style="background:#22c55e;height:8px;width:8px;border-radius:50%"></i>out<i style="background:#38bdf8;height:8px;width:8px;border-radius:50%;margin-left:12px"></i>walking<i style="background:#ef4444;height:8px;width:8px;border-radius:50%;margin-left:12px"></i>cut off</div></div>
+      <div class="views"><span>Top</span><span>Front</span><span class="on">Iso</span><span>Fit</span><span>Level 1</span><span>Level 2</span></div>
+      <p class="disclaimer">Experimental research tool, not tested for life-safety decisions. Use at your own risk.</p>
+    </div>
+    <aside>
+      <nav class="steps"><div class="step done"><b>&#10003;</b>Load</div><div class="step done"><b>&#10003;</b>Run</div><div class="step now"><b>3</b>Results</div></nav>
+      <div class="content">
+        <h2>Results</h2>
+        <p class="lead">Kitchen fire, office occupants, 180 s.</p>
+        <div class="tiles">
+          <div class="tile"><div class="label">Last out</div><div class="v">157 <small>s</small></div></div>
+          <div class="tile"><div class="label">Cut off by the fire</div><div class="v">8 <small>of 44</small></div></div>
+          <div class="tile"><div class="label">First detector</div><div class="v">45 <small>s</small></div></div>
+          <div class="tile"><div class="label">Peak fire</div><div class="v">1.19 <small>MW</small></div></div>
+        </div>
+        <p class="label">Show</p>
+        <div class="seg" style="margin-bottom:12px"><span class="on">Heat</span><span>Smoke</span><span>People</span><span>Routes</span></div>
+        <div class="scrub"><span class="play">&#9654;</span><span>0 s</span><span class="track"></span><span>180 s</span></div>
+        <p class="note">Temperature and visibility on these 0.32 m cells are not calibrated; movement is verified, not validated. <u>Methods</u></p>
+      </div>
+      <div class="foot"><div class="exports"><span class="btn">Heat map figure</span><span class="btn">Report</span><span class="btn">Record GIF</span><span class="btn">Data (CSV)</span></div></div>
+    </aside>
+  </div>
+</section>
+
+<script>
+  const id = location.hash.slice(1) || "load";
+  document.getElementById(id).classList.add("on");
+</script>
+</body>
+</html>

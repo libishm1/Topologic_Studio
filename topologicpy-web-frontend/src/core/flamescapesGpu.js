@@ -417,6 +417,7 @@ class GpuSim {
       pilotMode: pilot && pilot.temperature ? 0 : 1, ioNodes: io.nodes, ioOut: io.out, ioSnap: io.snap,
       redRad: red.rad, redSteps: red.steps, redPilot: red.pilot, seed: P.seed >>> 0, gsAt: AT_FIELDS * N,
       h, dt: P.dt, V: sim.V, rho0: sim.rho0, ambient: P.ambient, gravity: P.gravity, convection: P.convection, wallConvection: P.wallConvection,
+      confinementWallFree: P.confinementWallFree > 0 ? 1 : 0, wallConvectionFds: P.wallConvectionFds > 0 ? 1 : 0,
       kappa: P.sootAbsorption, vorticity: P.vorticity, porousVel: P.porousVelocity, diffusivity: P.diffusivity,
       conductivity: P.conductivity, emitAbove: Math.min(P.emitAbove, 3e38), pyA: P.pyrolysisA, pyE: P.pyrolysisE,
       pyHeat: P.pyrolysisHeat, oxA: P.oxidationA, oxE: P.oxidationE, pyFuel: P.pyrolysisFuel, latent: P.latentHeat,
@@ -1176,6 +1177,12 @@ export function supported(sim) {
   if (sim.P.oxygenLimit > 0) return false;
   // With CO in two steps (calibration plan 16.61, item 5), the scene runs on the CPU: the GPU carries no intermediate products.
   if (sim.P.twoStepCO > 0) return false;
+  // With conserveMass, the scene runs on the CPU until conservative transport is ported to WebGPU.
+  if (sim.P.conserveMass > 0) return false;
+  // With thickWalls, the scene runs on the CPU until thick-wall layered conduction is ported to WebGPU.
+  if (sim.P.thickWalls > 0) return false;
+  // With vapourRadiant, the scene runs on the CPU.
+  if (sim.P.vapourRadiant > 0) return false;
   for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] === 2 && sim.fuelMass[c] > 0) return false;
   return true;
 }

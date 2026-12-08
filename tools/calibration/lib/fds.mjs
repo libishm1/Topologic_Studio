@@ -275,7 +275,8 @@ function meshOf([x0, x1, y0, y1, z0, z1]) {
  *     is solid (an FDS mesh's sides are walls unless a vent opens them);
  *   - an OPEN vent on a mesh's side opens the solid beyond it, out to the
  *     domain's edge (the solver's open boundary); one on the floor is left
- *     closed (the solver's ground is closed);
+ *     closed (the solver's ground is closed), and so is one whose opening
+ *     would run under another mesh's floor (that space is solid in FDS);
  *   - each obstruction with a volume, less the holes through it.
  * Obstructions of no thickness (FDS's thin plates: trusses, pans, flanges)
  * have no volume here and are left out, as the app's voxelisation would.
@@ -315,6 +316,10 @@ export function solidBoxes(geo, h, { only = null } = {}) {
       const cut = xb.slice();
       cut[2 * axis] = d & 1 ? xb[2 * axis] : domain[2 * axis];
       cut[2 * axis + 1] = d & 1 ? domain[2 * axis + 1] : xb[2 * axis + 1];
+      // Nor is a vent opened under another mesh's floor (fixed 2026-11-30): FSE's vent on mesh 2's y = 0 face,
+      // below the ISO room (z -0.3 to 0), was cut along +y under the whole room, which opened the room's floor
+      // to a channel out to the open boundary. In FDS that space is outside every mesh, so solid.
+      if (m.some((b) => b[4] >= cut[5] - 1e-9 && b[0] < cut[1] && b[1] > cut[0] && b[2] < cut[3] && b[3] > cut[2])) continue;
       openings.push(cut);
       outside = subtractAll(outside, cut);
     }
@@ -337,7 +342,8 @@ export function solidBoxes(geo, h, { only = null } = {}) {
  * `snap` is occupancy's rule: "seal" (the default) or "nearest" (plan 13.21,
  * item 9: every face to its nearest cell plane, voxelize.js snapNearest),
  * which needs a voxeliser that has it (a --solver-rev snapshot older than
- * the item does not).
+ * the item does not), or "holes" (2026-12-01): the seal rule, then each HOLE
+ * and open vent to its nearest cell planes (voxelize.js snapHoles).
  * Returns {grid, fraction, solid, domain, bbox, toCell, centre}.
  */
 export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
@@ -349,6 +355,10 @@ export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
   const fraction = Vx.volumeFractions(grid, meshes, { rays: Vx.raysFor(grid) });
   if (snap === "nearest" && !Vx.snapNearest) throw new Error('snap "nearest": this voxeliser has no snapNearest (plan 13.21); run on a solver that holds it');
   const solid = Vx.occupancy(grid, fraction, { snap, meshes });
+  // "holes" (2026-12-01): the seal rule, then each HOLE and open vent snapped to its nearest cell planes (snapHoles).
+  // FDS (x, y, z) to the grid's local axes (x, z, y).
+  const local = (xb) => [xb[0], xb[1], xb[4], xb[5], xb[2], xb[3]];
+  const holes = snap === "holes" ? Vx.snapHoles(grid, solid, fraction, [...geo.holes, ...openings].map(local)) : null;
   const at = (i, j, k) => i + grid.nx * (j + grid.ny * k);
   /** The cell (i, j, k) holding an FDS point (x, y, z), clamped to the grid. */
   const toCell = (x, y, z) => [
@@ -358,7 +368,7 @@ export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
   ];
   /** A cell's centre in FDS coordinates. */
   const centre = (i, j, k) => [origin[0] + (i + 0.5) * h, origin[2] + (k + 0.5) * h, origin[1] + (j + 0.5) * h];
-  return { grid, fraction, solid, domain, bbox, openings, at, toCell, centre, boxes: boxes.length };
+  return { grid, fraction, solid, domain, bbox, openings, at, toCell, centre, boxes: boxes.length, ...(holes ? { holes } : {}) };
 }
 
 /**

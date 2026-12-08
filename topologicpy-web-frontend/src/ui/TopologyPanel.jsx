@@ -78,7 +78,7 @@ export function TopologyPanel({
       </Section>
 
       <Section title="Server-side floor extraction" defaultOpen={false}>
-        <p className="field__hint">
+        <p className="field__hint field__hint--about">
           Applies when an IFC file is processed by the backend rather than loaded
           into the 3D viewer. Changing these re-runs the extraction.
         </p>
