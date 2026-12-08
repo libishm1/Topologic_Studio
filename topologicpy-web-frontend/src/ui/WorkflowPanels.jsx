@@ -875,6 +875,13 @@ export function RunPanel({
                 hintAbout={overheadCount === null}
               />
               <Toggle
+                label="Layered walls (from the IFC)"
+                checked={settings.flamescapesLayeredWalls}
+                onChange={(flamescapesLayeredWalls) => setSettings({ flamescapesLayeredWalls })}
+                hint="Reads each wall's IFC layers and runs on CPU (slower). Layered walls pass the validation suite, but IFC material name mapping is not validated."
+                hintAbout={false}
+              />
+              <Toggle
                 label="Record soot, CO2 and O2 too"
                 checked={settings.flamescapesMeasures}
                 onChange={(flamescapesMeasures) => setSettings({ flamescapesMeasures })}

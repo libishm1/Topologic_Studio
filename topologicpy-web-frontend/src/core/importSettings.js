@@ -17,8 +17,9 @@
  * whether they close themselves. 5: sprinkler heads and their properties
  * (ifcSemantics' `sprinklers`). 6: the model's frame (site and building
  * placement, TrueNorth, IfcMapConversion) for federating a second model.
+ * 7: wall, slab, roof and covering material layer sets (`semantics.materials`).
  */
-export const IMPORT_SETTINGS = 6;
+export const IMPORT_SETTINGS = 7;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {

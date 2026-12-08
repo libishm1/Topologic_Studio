@@ -10,6 +10,7 @@ import { graphIsSplit, reachablePct } from "./graph.js";
 import { describeExcludedSpaces } from "./outdoorSpaces.js";
 import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
+import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "./wallMaterials.js";
 
 /** The three primary steps of the IFC workflow (Dr Jabi item 7). */
 export const WORKFLOW_TABS = Object.freeze([
@@ -173,7 +174,9 @@ export function hiddenSettingsPatch(settings, defaults, { research = false } = {
 export function solverOptionsWithRun(settings = {}) {
   const base = solverOptionsFor(settings.flamescapesSolver);
   const vapourOn = settings.flamescapesVapourBurner !== false;
-  return vapourOn ? { ...base, burnerVapour: 1 } : { ...base };
+  const out = vapourOn ? { ...base, burnerVapour: 1 } : { ...base };
+  if (settings.flamescapesLayeredWalls) out.thickWalls = 1;
+  return out;
 }
 
 /**
@@ -200,13 +203,19 @@ export function classifyRunConfig({
   preview = false,
   combustionInfo = null,
 } = {}) {
+  const lw = combustionInfo?.layeredWalls || null;
+  const layeredDetail = lw
+    ? ` ${layeredWallsSummaryLine(lw)}; ${layeredWallsUnmatchedLine(lw)}.`
+    : settings.flamescapesLayeredWalls
+      ? " Layered walls (from the IFC) enabled on CPU."
+      : "";
   const isPreview = Boolean(preview || combustionInfo?.policy === "preview");
   if (isPreview) {
     return {
       kind: "preview",
       isValidated: false,
       badge: "Quick preview (coarse, 60 s)",
-      detail: "Coarse preview grid for fast inspection; not at validation resolution.",
+      detail: `Coarse preview grid for fast inspection; not at validation resolution.${layeredDetail}`,
     };
   }
   if (fireModel === "zone") {
@@ -252,7 +261,7 @@ export function classifyRunConfig({
     kind: "validated",
     isValidated: true,
     badge: "Validated configuration",
-    detail: "Flamescapes baseline (doors snapped, vapour burner, non-conserving baseline).",
+    detail: `Flamescapes baseline (doors snapped, vapour burner, non-conserving baseline).${layeredDetail}`,
   };
 }
 

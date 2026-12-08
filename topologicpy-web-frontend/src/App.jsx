@@ -27,6 +27,7 @@ import { findRoute, snap } from "./core/route.js";
 import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js";
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
+import { resolveWallMaterials } from "./core/wallMaterials.js";
 import { healthReason } from "./core/runHealth.js";
 import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
@@ -1782,6 +1783,11 @@ export default function App() {
       const geometry = geometryRef.current;
       if (!geometry || !activeGraph) throw new Error("Build the walkable graph first.");
       const clone = (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice() }));
+      const layeredOn = Boolean(settings.flamescapesLayeredWalls);
+      const cloneEnclosure = layeredOn
+        ? (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice(), itemId: m.itemId }))
+        : clone;
+      const layeredWalls = layeredOn ? resolveWallMaterials(geometry, studio.semantics?.materials) : null;
       // Openings for the smoke: open windows leave the obstacles (their walls
       // are cut round them), closed doors join the solids.
       const ids = viewerRef.current?.categoryIds || {};
@@ -1812,19 +1818,19 @@ export default function App() {
       const spaceNames = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
       const isVoid = (m) => VOID_NAME.test(spaceNames.get(m.itemId) || "");
       const geo = {
-        walls: clone(geometry.walls),
+        walls: cloneEnclosure(geometry.walls),
         // A model whose floors are its spaces' bottoms (no slabs) gets them as
         // floor slabs, or the fire would have no floor to stand its contents on;
         // a void's would seal its atrium (the NIBS Clinic's smoke stopped there).
         floors: [
-          ...clone(geometry.floors),
+          ...cloneEnclosure(geometry.floors),
           ...(geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis: activeGraph.upAxis || "y" })
             ? floorsFromSpaces(geometry.spaces.filter((m) => !isVoid(m)), { upAxis: activeGraph.upAxis || "y" })
             : []),
         ],
         voids: clone((geometry.spaces || []).filter(isVoid)),
-        roofs: clone(geometry.roofMeshes),
-        ceilings: clone(geometry.ceilings),
+        roofs: cloneEnclosure(geometry.roofMeshes),
+        ceilings: cloneEnclosure(geometry.ceilings),
         stairs: clone(geometry.stairs),
         obstacles: [
           ...clone(windowsOpen ? (geometry.obstacles || []).filter((m) => !windowIds.has(m.itemId)) : geometry.obstacles),
@@ -1884,6 +1890,7 @@ export default function App() {
         snapDoors: Boolean(settings.flamescapesSnapDoors),
         solver: settings.flamescapesSolver,
         solverOptions,
+        ...(layeredWalls ? { layeredWalls: { inert: layeredWalls.inert, slotByItemId: layeredWalls.slotByItemId, summary: layeredWalls.summary } } : {}),
         gpuRate: gpuRateRef.current?.rate ?? null,
         gpuName: gpuRateRef.current?.name ?? null,
       };
@@ -1915,6 +1922,16 @@ export default function App() {
           : []),
         ...(payload.systems ? [["systems", payload.systems.rooms.map((r) => [r.id, r.system, Math.round(r.floor * 100), Math.round(r.ceiling * 100)].join(":")).join(";")]] : []),
         ...(payload.detectorEntryLag ? [["detectorEntryLag"]] : []),
+        ...(layeredWalls
+          ? [
+              [
+                "layeredWalls",
+                layeredWalls.summary.wallsMatched,
+                layeredWalls.summary.wallsTotal,
+                layeredWalls.inert.map((m) => [m.name, +m.rho.toFixed(3), +m.c.toFixed(3), m.k, m.eps, m.layers?.length ?? 0]),
+              ],
+            ]
+          : []),
       ]);
       return { payload, transfers, key };
     },

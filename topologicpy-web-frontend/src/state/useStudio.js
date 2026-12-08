@@ -241,6 +241,9 @@ export const DEFAULT_SETTINGS = {
   // grid (ViewerManager.overheadMeshes); off, the ceilings are as the walls
   // and slabs make them.
   flamescapesOverhead: false,
+  // Layered wall, slab, roof and covering build-ups read from the IFC
+  // (core/wallMaterials.js, thickWalls: 1 on the CPU); off by default at zero cost.
+  flamescapesLayeredWalls: false,
   // Open doors snapped to the nearest cell plane, as FDS snaps a hole (voxelize.js snapHoles); on in validated baseline (Q2).
   flamescapesSnapDoors: true,
   // Vapour burner formulation (burnerVapour: 1); on in validated baseline (Q2), while conserveMass stays off.
@@ -344,6 +347,7 @@ export const PLAN_SETTINGS = [
   "flamescapesSolver",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
+  "flamescapesLayeredWalls",
 ];
 
 export const planSettings = (settings) => Object.fromEntries(PLAN_SETTINGS.map((key) => [key, settings[key]]));
@@ -372,6 +376,7 @@ export const RUN_SETTINGS = [
   "flamescapesTerminalFlow",
   "flamescapesMeasures",
   "flamescapesOverhead",
+  "flamescapesLayeredWalls",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
   "sprinklers",
