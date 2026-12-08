@@ -31,6 +31,8 @@
  *     {at: [x, y, z]} (the viewer frame, y the floor's height), or null for
  *     the first room's centre;
  *   doors "open" (every leaf left out) or "closed" (every IfcDoor solid);
+ *   snapDoors false (or --snap-doors): pass open doors as geometry.openings so
+ *     buildScene snaps them to the nearest cell plane (voxelize.js snapHoles);
  *   furniture "spread" (the app's fire load, fireLoad MJ/m^2, 780), "on"
  *     (the furniture as contents; furnitureLoads {class: {mass | perArea}}
  *     overrides lib/furniture.mjs's table, furnitureScale multiplies every
@@ -81,6 +83,7 @@ export const DEFAULTS = Object.freeze({
   growth: "class",
   fire: null,
   doors: "open",
+  snapDoors: false,
   furniture: "spread",
   fireLoad: 780,
   furnitureLoads: {},
@@ -175,6 +178,8 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
   const isVoid = (m) => rooms.find((r) => r.id === m.itemId)?.void;
   const spaces = geo.spaces || [];
   const floors = [...(geo.floors || []), ...(spaces.length && SF.slabsMissing(geo.floors, spaces, { upAxis: "y" }) ? SF.floorsFromSpaces(spaces.filter((m) => !isVoid(m)), { upAxis: "y" }) : [])];
+  const leaves = (geo.doors || []).filter((m) => m.kind !== "opening");
+  const openDoors = (geo.doors || []).filter((m) => v.doors !== "closed" || m.kind === "opening");
   const geometry = {
     walls: geo.walls || [],
     floors,
@@ -183,7 +188,8 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
     ceilings: geo.ceilings || [],
     stairs: geo.stairs || [],
     obstacles: geo.obstacles || [],
-    ...(v.doors === "closed" ? { doors: geo.doors || [] } : {}),
+    ...(v.doors === "closed" ? { doors: leaves } : {}),
+    ...(v.snapDoors && openDoors.length ? { openings: openDoors } : {}),
   };
   if (!["open", "closed"].includes(v.doors)) throw new Error(`doors: "open" or "closed", not ${v.doors}`);
 
@@ -293,6 +299,7 @@ export async function runVariant({ geo, rooms, variant, revision, model }) {
     revision,
     seed: { contents: v.seed, solver: v.solver?.seed ?? 1 },
     grid: { nx: g.nx, ny: g.ny, nz: g.nz, h: +g.h.toFixed(4), cells: g.cells, clipped: scene.clipped },
+    ...(scene.openingsSnapped ? { openingsSnapped: scene.openingsSnapped } : {}),
     linings: linings ? { slots: linings.slots(), notes: linings.notes() } : null,
     contents: { ...scene.contentsSummary, ...(scene.contentsSummary.items ? { items: scene.contentsSummary.items.map((it, q) => ({ ...it, name: items?.[q]?.name, class: items?.[q]?.class, source: items?.[q]?.source })) } : {}) },
     fire: { origin: fire.map((x) => +x.toFixed(3)), ignitionCell: scene.ignition.cell, designFire: out.designFire ?? null },
@@ -329,18 +336,20 @@ async function main() {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : fallback;
   };
-  const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1].startsWith("--")));
+  const VAL_FLAGS = new Set(["--out", "--jobs", "--only", "--horizon"]);
+  const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && VAL_FLAGS.has(args[i - 1])));
   const [ifcPath, variantsPath] = positional;
   const outDir = flag("--out");
   if (!ifcPath || !variantsPath || !outDir) {
-    console.error("usage: node tools/studies/materials-study.mjs model.ifc variants.json --out DIR [--jobs N] [--only REGEX] [--horizon S]");
+    console.error("usage: node tools/studies/materials-study.mjs model.ifc variants.json --out DIR [--jobs N] [--only REGEX] [--horizon S] [--snap-doors]");
     process.exit(2);
   }
   const jobs = Math.max(1, Math.min(8, Number(flag("--jobs", 1)) || 1));
   const only = flag("--only") ? new RegExp(flag("--only")) : null;
   const horizonCap = flag("--horizon") ? Number(flag("--horizon")) : null;
+  const snapDoorsCli = args.includes("--snap-doors");
   const spec = JSON.parse(readFileSync(variantsPath, "utf8"));
-  const list = (spec.variants || [{ id: "default" }]).map((v, q) => ({ ...DEFAULTS, ...(spec.defaults || {}), ...v, id: String(v.id ?? `variant-${q + 1}`) })).filter((v) => !only || only.test(v.id));
+  const list = (spec.variants || [{ id: "default" }]).map((v, q) => ({ ...DEFAULTS, ...(spec.defaults || {}), ...v, ...(snapDoorsCli ? { snapDoors: true } : {}), id: String(v.id ?? `variant-${q + 1}`) })).filter((v) => !only || only.test(v.id));
   if (horizonCap) for (const v of list) v.horizon = Math.min(v.horizon, horizonCap);
   const ids = new Set();
   for (const v of list) {
