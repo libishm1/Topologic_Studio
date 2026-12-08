@@ -2901,9 +2901,11 @@ export default function App() {
           console.warn("Automatic code check skipped", error);
         }
 
-        // Enable crowd automatically on this graph without the graph-change effect resetting it.
+        // Enable crowd automatically on this graph without the graph-change effect resetting it,
+        // linked to the fire: people keep its clock and avoid where it makes the air untenable
+        // (the three steps had left them unlinked, with no switch to link them, 2026-12-08).
         crowdGraphRef.current = activeGraph.nodes;
-        setSettings({ crowd: true, crowdWithFire: false });
+        setSettings({ crowd: true, crowdWithFire: true });
 
         // Switch immediately to Step 3: Results and start the fire simulation.
         setTab("results");
@@ -2982,10 +2984,10 @@ export default function App() {
   const crowdPlanRoute = forecastPlan.result && forecastPlan.nodes === graph?.nodes ? forecastPlan.result.earliest : null;
   const crowdRunnerKind = settings.crowdRunner === "forecast" && crowdPlanRoute ? "forecast" : "stair";
   const crowdRunner = useMemo(() => {
-    if (!crowdResult || !settings.crowdStairRunner) return null;
+    if (!crowdResult || !settings.crowdRunnerOn) return null;
     if (crowdRunnerKind === "forecast") return crowdState.forecastRunner?.(graph, crowdPlanRoute) ?? null;
     return crowdState.runner;
-  }, [crowdResult, settings.crowdStairRunner, crowdRunnerKind, crowdState, graph, crowdPlanRoute]);
+  }, [crowdResult, settings.crowdRunnerOn, crowdRunnerKind, crowdState, graph, crowdPlanRoute]);
   // The inputs as they read now, for the effect below, which runs on the key
   // alone: depending on its own state too, its cleanup cancelled the walk it
   // had just scheduled when it marked itself busy.
@@ -4264,7 +4266,7 @@ export default function App() {
             setSettings(
               run.people === "walk"
                 ? { crowd: true, crowdWithFire: false, crowdStyle: style }
-                : { crowd: true, crowdWithFire: true, crowdStairRunner: true, crowdRunner: "forecast", crowdStyle: style },
+                : { crowd: true, crowdWithFire: true, crowdRunnerOn: true, crowdRunner: "forecast", crowdStyle: style },
             ),
           null,
         );

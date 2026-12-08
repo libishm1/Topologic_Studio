@@ -10,7 +10,9 @@
 import { DEFAULT_SERVICE_RESPONSE, SERVICE_PRESET_IDS, SERVICE_RESPONSE_MAX, SERVICE_RESPONSE_MIN } from "./fireService.js";
 
 export function migrateSettings(stored) {
+  // The runner was crowdStairRunner, on by default, until 2026-12-08: it is now crowdRunnerOn, off by default, so a stored "on" is dropped.
   const { flamescapesGrid, ...rest } = stored || {};
+  delete rest.crowdStairRunner;
   if (rest.flamescapesGridPolicy === undefined && flamescapesGrid === "finest") rest.flamescapesGridPolicy = "finest";
   // Only the values this version offers: a grid it does not know ("calibrated",
   // stored by a build of 2026-11-12 before it had its own key) becomes the

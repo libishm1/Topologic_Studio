@@ -1534,6 +1534,12 @@ export function ResultsPanel({
 
       {hasAnyResult && advanced && (
         <>
+          <Toggle
+            label="Show a runner"
+            checked={Boolean(settings.crowdRunnerOn)}
+            onChange={(crowdRunnerOn) => setSettings({ crowdRunnerOn })}
+            hint="One person running the way out on a loop, beside the people."
+          />
           {flamescapes && fire.combustion && (
             <Section title="Fire run details" defaultOpen={false}>
               <CombustionStatus combustion={fire.combustion} running={fire.running} />
