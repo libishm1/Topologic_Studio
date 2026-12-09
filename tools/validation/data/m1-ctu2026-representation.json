@@ -1,0 +1,288 @@
+{
+  "id": "m1-ctu2026-representation",
+  "stage": "M1",
+  "role": "held_out",
+  "laboratory": "Czech Technical University in Prague (CTU)",
+  "citation": "Hrabak, P., Najmanova, H., Kramny, D., and Verichova, T. (2026). 25-Representation: Dataset from Pedestrian Bottleneck Experiment. Zenodo. https://doi.org/10.5281/zenodo.22796394",
+  "doi": "10.5281/zenodo.22796394",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/legalcode",
+  "sourceFiles": "25-Representation_trajectories.zip (runs.csv, geometry.csv) and Participants_in_trials.csv",
+  "tableOrSection": "11 bottleneck runs through 1.00 m doorway (y = 3.0 m), middle 80 % steady core on ET_hat [s] (with ET_body cross-check)",
+  "units": {
+    "width": "m",
+    "flow": "persons/s",
+    "specificFlow": "persons/(s*m)",
+    "time": "s"
+  },
+  "summary": {
+    "totalRuns": 11,
+    "controlRuns": 2,
+    "heterogeneousRuns": 9,
+    "controlSpecificFlowMean": 2.906,
+    "controlSpecificFlowRange": [
+      2.636,
+      3.176
+    ],
+    "heterogeneousSpecificFlowMean": 1.709,
+    "heterogeneousSpecificFlowRange": [
+      1.393,
+      2.182
+    ]
+  },
+  "runs": [
+    {
+      "run": "E01-00",
+      "runNumber": 1,
+      "group": "control",
+      "widthM": 1.0,
+      "onCrutches": 0,
+      "inWheelchair": 0,
+      "arrangement": "Control run, no mobility aids",
+      "fps": 59.736,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 5.691,
+      "totalDurationS": 7.326,
+      "flowPerS": 2.636,
+      "specificFlow": 2.636,
+      "band10to90": [
+        2.347,
+        3.52
+      ],
+      "medianHeadwayS": 0.368,
+      "windowDn": 3,
+      "bodySpecificFlow": 2.739
+    },
+    {
+      "run": "E02-23",
+      "runNumber": 2,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 2,
+      "inWheelchair": 3,
+      "arrangement": "Mobility aids right by the exit",
+      "fps": 59.778,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 9.496,
+      "totalDurationS": 13.535,
+      "flowPerS": 1.58,
+      "specificFlow": 1.58,
+      "band10to90": [
+        0.774,
+        3.314
+      ],
+      "medianHeadwayS": 0.667,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.655
+    },
+    {
+      "run": "E03-23",
+      "runNumber": 3,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 2,
+      "inWheelchair": 3,
+      "arrangement": "Random arrangement of mobility aids",
+      "fps": 59.848,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 10.765,
+      "totalDurationS": 13.902,
+      "flowPerS": 1.393,
+      "specificFlow": 1.393,
+      "band10to90": [
+        0.895,
+        2.984
+      ],
+      "medianHeadwayS": 0.684,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.457
+    },
+    {
+      "run": "E04-23",
+      "runNumber": 4,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 2,
+      "inWheelchair": 3,
+      "arrangement": "Random arrangement of mobility aids",
+      "fps": 59.824,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 8.829,
+      "totalDurationS": 11.615,
+      "flowPerS": 1.699,
+      "specificFlow": 1.699,
+      "band10to90": [
+        1.081,
+        2.99
+      ],
+      "medianHeadwayS": 0.468,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.691
+    },
+    {
+      "run": "E05-32",
+      "runNumber": 5,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 3,
+      "inWheelchair": 2,
+      "arrangement": "Mobility aids right by the exit",
+      "fps": 59.84,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 8.411,
+      "totalDurationS": 11.815,
+      "flowPerS": 1.783,
+      "specificFlow": 1.783,
+      "band10to90": [
+        1.221,
+        3.021
+      ],
+      "medianHeadwayS": 0.534,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.908
+    },
+    {
+      "run": "E06-32",
+      "runNumber": 6,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 3,
+      "inWheelchair": 2,
+      "arrangement": "Random arrangement of mobility aids",
+      "fps": 59.836,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 6.875,
+      "totalDurationS": 11.699,
+      "flowPerS": 2.182,
+      "specificFlow": 2.182,
+      "band10to90": [
+        1.671,
+        2.872
+      ],
+      "medianHeadwayS": 0.434,
+      "windowDn": 3,
+      "bodySpecificFlow": 2.36
+    },
+    {
+      "run": "E07-32",
+      "runNumber": 7,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 3,
+      "inWheelchair": 2,
+      "arrangement": "Mobility aids on the left side of the crowd",
+      "fps": 59.825,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 8.161,
+      "totalDurationS": 11.132,
+      "flowPerS": 1.838,
+      "specificFlow": 1.838,
+      "band10to90": [
+        1.334,
+        2.845
+      ],
+      "medianHeadwayS": 0.568,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.904
+    },
+    {
+      "run": "E08-32",
+      "runNumber": 8,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 3,
+      "inWheelchair": 2,
+      "arrangement": "Crutches furthest from the exit, semicircle start",
+      "fps": 59.789,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 8.595,
+      "totalDurationS": 10.898,
+      "flowPerS": 1.745,
+      "specificFlow": 1.745,
+      "band10to90": [
+        1.516,
+        2.431
+      ],
+      "medianHeadwayS": 0.551,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.721
+    },
+    {
+      "run": "E09-00",
+      "runNumber": 9,
+      "group": "control",
+      "widthM": 1.0,
+      "onCrutches": 0,
+      "inWheelchair": 0,
+      "arrangement": "Learning effect, no mobility aids",
+      "fps": 59.843,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 4.723,
+      "totalDurationS": 5.757,
+      "flowPerS": 3.176,
+      "specificFlow": 3.176,
+      "band10to90": [
+        2.505,
+        4.72
+      ],
+      "medianHeadwayS": 0.3,
+      "windowDn": 3,
+      "bodySpecificFlow": 3.218
+    },
+    {
+      "run": "E10-23",
+      "runNumber": 10,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 2,
+      "inWheelchair": 3,
+      "arrangement": "Random arrangement of mobility aids",
+      "fps": 59.871,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 8.561,
+      "totalDurationS": 11.065,
+      "flowPerS": 1.752,
+      "specificFlow": 1.752,
+      "band10to90": [
+        1.247,
+        2.919
+      ],
+      "medianHeadwayS": 0.517,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.783
+    },
+    {
+      "run": "E11-23",
+      "runNumber": 11,
+      "group": "heterogeneous",
+      "widthM": 1.0,
+      "onCrutches": 2,
+      "inWheelchair": 3,
+      "arrangement": "Random arrangement of mobility aids, repeat of E04-23",
+      "fps": 59.813,
+      "people": 20,
+      "steadyPeople": 16,
+      "steadyDurationS": 10.631,
+      "totalDurationS": 13.585,
+      "flowPerS": 1.411,
+      "specificFlow": 1.411,
+      "band10to90": [
+        0.873,
+        2.348
+      ],
+      "medianHeadwayS": 0.567,
+      "windowDn": 3,
+      "bodySpecificFlow": 1.413
+    }
+  ]
+}

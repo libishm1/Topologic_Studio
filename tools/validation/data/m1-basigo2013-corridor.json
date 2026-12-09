@@ -1,0 +1,324 @@
+{
+  "id": "m1-basigo2013-corridor",
+  "stage": "M1",
+  "role": "held_out",
+  "laboratory": "Messe Duesseldorf / FZ Juelich / University of Wuppertal (BaSiGo 2013)",
+  "citation": "Holl, S., Boltes, M., Mehner, W., and Seyfried, A. (2013). Corridor, unidirectional flow (BaSiGo campaign). Pedestrian Dynamics Data Archive, FZ Juelich. https://doi.org/10.34735/ped.2013.6",
+  "doi": "10.34735/ped.2013.6",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/deed.en",
+  "sourceFiles": "2013unidirectional_metadata.json and 2013unidirectional_trajectories_txt.zip (9 trajectory files, 16 fps, metres)",
+  "tableOrSection": "9 unidirectional 5.0 m corridor runs (142 to 926 participants), measurement box x in [-3.0, +3.0] m, y in [0.0, 5.0] m (30 m2), 0.5 s sampling, 1.0 s central forward velocity, 0.25 p/m2 density bins",
+  "units": {
+    "density": "persons/m2",
+    "speed": "m/s",
+    "specificFlow": "persons/(s*m)",
+    "width": "m"
+  },
+  "summary": {
+    "runsUsed": 9,
+    "totalSamples": 3419,
+    "corridorWidthM": 5.0,
+    "densityBinsWithAtLeast5Samples": 14,
+    "maxDensityBinHi": 3.5
+  },
+  "runs": [
+    {
+      "run": "uni_corr_500_01",
+      "participants": 142,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 1.0,
+      "exitWidthM": 5.0,
+      "movementDirection": "right to left",
+      "samples": 150,
+      "densityMax_per_m2": 0.433,
+      "speedMedian_mps": 1.463
+    },
+    {
+      "run": "uni_corr_500_02",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 2.0,
+      "exitWidthM": 5.0,
+      "movementDirection": "right to left",
+      "samples": 588,
+      "densityMax_per_m2": 1.0,
+      "speedMedian_mps": 0.733
+    },
+    {
+      "run": "uni_corr_500_03",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 3.0,
+      "exitWidthM": 5.0,
+      "movementDirection": "left to right",
+      "samples": 315,
+      "densityMax_per_m2": 1.867,
+      "speedMedian_mps": 0.886
+    },
+    {
+      "run": "uni_corr_500_04",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 4.0,
+      "exitWidthM": 5.0,
+      "movementDirection": "right to left",
+      "samples": 317,
+      "densityMax_per_m2": 2.5,
+      "speedMedian_mps": 0.582
+    },
+    {
+      "run": "uni_corr_500_05",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 5.0,
+      "exitWidthM": 5.0,
+      "movementDirection": "left to right",
+      "samples": 307,
+      "densityMax_per_m2": 2.467,
+      "speedMedian_mps": 0.578
+    },
+    {
+      "run": "uni_corr_500_06",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 5.0,
+      "exitWidthM": 4.0,
+      "movementDirection": "right to left",
+      "samples": 336,
+      "densityMax_per_m2": 2.533,
+      "speedMedian_mps": 0.466
+    },
+    {
+      "run": "uni_corr_500_07",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 5.0,
+      "exitWidthM": 3.0,
+      "movementDirection": "left to right",
+      "samples": 403,
+      "densityMax_per_m2": 2.867,
+      "speedMedian_mps": 0.375
+    },
+    {
+      "run": "uni_corr_500_08",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 5.0,
+      "exitWidthM": 2.0,
+      "movementDirection": "right to left",
+      "samples": 422,
+      "densityMax_per_m2": 3.2,
+      "speedMedian_mps": 0.472
+    },
+    {
+      "run": "uni_corr_500_09",
+      "participants": 926,
+      "corridorWidthM": 5.0,
+      "entranceWidthM": 5.0,
+      "exitWidthM": 1.0,
+      "movementDirection": "left to right",
+      "samples": 581,
+      "densityMax_per_m2": 3.467,
+      "speedMedian_mps": 0.069
+    }
+  ],
+  "bins": [
+    {
+      "densityRange": [
+        0.0,
+        0.25
+      ],
+      "densityMid": 0.125,
+      "n": 146,
+      "p10": 0.286,
+      "median": 1.379,
+      "p90": 1.648,
+      "mean": 1.063,
+      "specificFlowMedian": 0.172,
+      "specificFlowMean": 0.133
+    },
+    {
+      "densityRange": [
+        0.25,
+        0.5
+      ],
+      "densityMid": 0.375,
+      "n": 138,
+      "p10": 0.508,
+      "median": 1.406,
+      "p90": 1.563,
+      "mean": 1.232,
+      "specificFlowMedian": 0.527,
+      "specificFlowMean": 0.462
+    },
+    {
+      "densityRange": [
+        0.5,
+        0.75
+      ],
+      "densityMid": 0.625,
+      "n": 379,
+      "p10": 0.636,
+      "median": 0.726,
+      "p90": 0.815,
+      "mean": 0.734,
+      "specificFlowMedian": 0.454,
+      "specificFlowMean": 0.459
+    },
+    {
+      "densityRange": [
+        0.75,
+        1.0
+      ],
+      "densityMid": 0.875,
+      "n": 275,
+      "p10": 0.677,
+      "median": 0.773,
+      "p90": 1.009,
+      "mean": 0.794,
+      "specificFlowMedian": 0.677,
+      "specificFlowMean": 0.695
+    },
+    {
+      "densityRange": [
+        1.0,
+        1.25
+      ],
+      "densityMid": 1.125,
+      "n": 131,
+      "p10": 0.498,
+      "median": 0.998,
+      "p90": 1.287,
+      "mean": 0.925,
+      "specificFlowMedian": 1.123,
+      "specificFlowMean": 1.041
+    },
+    {
+      "densityRange": [
+        1.25,
+        1.5
+      ],
+      "densityMid": 1.375,
+      "n": 181,
+      "p10": 0.542,
+      "median": 0.967,
+      "p90": 1.127,
+      "mean": 0.912,
+      "specificFlowMedian": 1.33,
+      "specificFlowMean": 1.254
+    },
+    {
+      "densityRange": [
+        1.5,
+        1.75
+      ],
+      "densityMid": 1.625,
+      "n": 236,
+      "p10": 0.483,
+      "median": 0.81,
+      "p90": 1.027,
+      "mean": 0.781,
+      "specificFlowMedian": 1.316,
+      "specificFlowMean": 1.269
+    },
+    {
+      "densityRange": [
+        1.75,
+        2.0
+      ],
+      "densityMid": 1.875,
+      "n": 265,
+      "p10": 0.486,
+      "median": 0.645,
+      "p90": 0.794,
+      "mean": 0.635,
+      "specificFlowMedian": 1.21,
+      "specificFlowMean": 1.191
+    },
+    {
+      "densityRange": [
+        2.0,
+        2.25
+      ],
+      "densityMid": 2.125,
+      "n": 432,
+      "p10": 0.394,
+      "median": 0.536,
+      "p90": 0.635,
+      "mean": 0.525,
+      "specificFlowMedian": 1.139,
+      "specificFlowMean": 1.116
+    },
+    {
+      "densityRange": [
+        2.25,
+        2.5
+      ],
+      "densityMid": 2.375,
+      "n": 404,
+      "p10": 0.358,
+      "median": 0.442,
+      "p90": 0.542,
+      "mean": 0.428,
+      "specificFlowMedian": 1.049,
+      "specificFlowMean": 1.015
+    },
+    {
+      "densityRange": [
+        2.5,
+        2.75
+      ],
+      "densityMid": 2.625,
+      "n": 300,
+      "p10": -0.002,
+      "median": 0.292,
+      "p90": 0.388,
+      "mean": 0.209,
+      "specificFlowMedian": 0.767,
+      "specificFlowMean": 0.549
+    },
+    {
+      "densityRange": [
+        2.75,
+        3.0
+      ],
+      "densityMid": 2.875,
+      "n": 212,
+      "p10": 0.002,
+      "median": 0.222,
+      "p90": 0.329,
+      "mean": 0.175,
+      "specificFlowMedian": 0.638,
+      "specificFlowMean": 0.503
+    },
+    {
+      "densityRange": [
+        3.0,
+        3.25
+      ],
+      "densityMid": 3.125,
+      "n": 284,
+      "p10": 0.005,
+      "median": 0.082,
+      "p90": 0.217,
+      "mean": 0.093,
+      "specificFlowMedian": 0.257,
+      "specificFlowMean": 0.29
+    },
+    {
+      "densityRange": [
+        3.25,
+        3.5
+      ],
+      "densityMid": 3.375,
+      "n": 36,
+      "p10": 0.046,
+      "median": 0.068,
+      "p90": 0.093,
+      "mean": 0.07,
+      "specificFlowMedian": 0.23,
+      "specificFlowMean": 0.237
+    }
+  ]
+}
