@@ -2044,9 +2044,12 @@ export class ViewerManager {
 
   /** Recolour graph edges from a node temperature map, in place. */
   /** The heat map last drawn, as a figure on its own (heatFigure.js); null if none. */
+  // options.heat ({ temperatures, ambient, peak }) draws the run's own heat, whatever the view shows.
   heatFigure(caption = "", options = {}) {
-    if (!this._lastHeat || !this._graphNodes || !this._graphEdges) return null;
-    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...this._lastHeat, ...options });
+    const { heat, ...rest } = options;
+    const source = heat?.temperatures?.size ? heat : this._lastHeat;
+    if (!source || !this._graphNodes || !this._graphEdges) return null;
+    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...source, ...rest });
   }
 
   setTemperatures(temperatures, { ambient = 20, peak = 120 } = {}) {

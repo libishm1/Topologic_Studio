@@ -61,6 +61,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&
  * @param temperatures Map node -> degrees C
  * @param ambient, peak the colour range in degrees C (as on screen)
  * @param caption a line under the panels (model, time, solver)
+ * @param title the figure's heading (what is shown and when); none if empty
+ * @param fireNode the node the fire started at, marked and named in the legend
+ * @param note a closing line (the research-tool disclaimer by default)
  * @returns { svg, width, height, storeys } or null when there is nothing to draw
  */
 export function heatMapSVG({
@@ -71,6 +74,9 @@ export function heatMapSVG({
   peak = 120,
   caption = "",
   measureLabel = "Gas temperature at the graph's nodes (°C)",
+  title = "",
+  fireNode = null,
+  note = "Topologic Studio is an experimental research tool, not tested for life-safety decisions.",
 }) {
   if (!nodes?.length || !edges?.length || !temperatures?.size) return null;
   const bands = storeysOf(nodes);
@@ -102,11 +108,13 @@ export function heatMapSVG({
   const cell = (finite[Math.floor(finite.length / 2)] || 0.5) * k;
 
   const panels = bands.map(() => ({ cold: [], hot: [] }));
+  let hottest = -1, hottestT = -Infinity;
   const scratch = new Color();
   for (let n = 0; n < nodes.length / 3; n += 1) {
     const s = storeyOf(n);
     if (s < 0) continue; // stair nodes are not drawn in plan
     const t = temperatures.get(n) ?? ambient;
+    if (t > hottestT) { hottestT = t; hottest = n; }
     const r = `M${(px(nodes[n * 3]) - cell / 2).toFixed(1)} ${(py(-nodes[n * 3 + 2]) - cell / 2).toFixed(1)}h${cell.toFixed(1)}v${cell.toFixed(1)}h${(-cell).toFixed(1)}z`;
     if (t <= ambient + 1) panels[s].cold.push(r);
     else {
@@ -116,16 +124,27 @@ export function heatMapSVG({
   }
 
   const width = Math.max(460, MARGIN * 2 + bands.length * PANEL_W + (bands.length - 1) * GAP);
-  const top = MARGIN + 14 + cell / 2;
+  const titleH = title ? 20 : 0;
+  const top = MARGIN + titleH + 14 + cell / 2;
   const barTop = top + panelH + cell / 2 + 18 * MM;
-  const height = barTop + cell / 2 + BAR_H + 12 * MM + (caption ? 14 : 0);
+  const legendY = barTop + BAR_H + 32;
+  const height = legendY + 10 + 6 * MM + (caption ? 14 : 0) + (note ? 14 : 0);
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width.toFixed(0)}" height="${height.toFixed(0)}" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}">`);
   out.push(`<rect width="100%" height="100%" fill="#ffffff"/>`);
+  if (title) out.push(`<text x="${MARGIN}" y="${(MARGIN + 12).toFixed(1)}" ${FONT} font-size="14" font-weight="bold" fill="#18181b">${esc(title)}</text>`);
+  // Markers drawn on top of the cells: the fire's start (ring) and the hottest node (cross).
+  const marker = (n) => {
+    const s = n != null && n >= 0 && n < nodes.length / 3 ? storeyOf(n) : -1;
+    return s < 0 ? null : { s, x: px(nodes[n * 3]), y: py(-nodes[n * 3 + 2]) };
+  };
+  const fireAt = marker(fireNode);
+  const hotAt = hottestT > ambient + 1 ? marker(hottest) : null;
+  const ringR = Math.max(4, cell * 0.9);
   bands.forEach((band, s) => {
     const x0 = MARGIN + s * (PANEL_W + GAP);
     const level = bands.length > 1 ? `Storey ${s + 1} (+${(band.min - bands[0].min).toFixed(1)} m)` : "Plan";
-    out.push(`<text x="${x0.toFixed(1)}" y="${(top - 6).toFixed(1)}" ${FONT} font-size="11" fill="#18181b">${esc(level)}</text>`);
+    out.push(`<text x="${x0.toFixed(1)}" y="${(top - cell / 2 - 4).toFixed(1)}" ${FONT} font-size="11" fill="#18181b">${esc(level)}</text>`);
     out.push(`<g transform="translate(${x0.toFixed(1)} ${top.toFixed(1)})" stroke="none">`);
     if (panels[s].cold.length) out.push(`<path d="${panels[s].cold.join("")}" fill="#e4e4e7"/>`);
     // Draw cooler cells first so hotter cells stay on top; one path per colour keeps the file small.
@@ -133,6 +152,8 @@ export function heatMapSVG({
     const byColour = new Map();
     for (const h of panels[s].hot) byColour.set(h.c, (byColour.get(h.c) || "") + h.r);
     for (const [c, d] of byColour) out.push(`<path d="${d}" fill="${c}"/>`);
+    if (fireAt?.s === s) out.push(`<circle cx="${fireAt.x.toFixed(1)}" cy="${fireAt.y.toFixed(1)}" r="${ringR.toFixed(1)}" fill="none" stroke="#18181b" stroke-width="1.5"/>`);
+    if (hotAt?.s === s) out.push(`<path d="M${(hotAt.x - ringR).toFixed(1)} ${hotAt.y.toFixed(1)}h${(2 * ringR).toFixed(1)}M${hotAt.x.toFixed(1)} ${(hotAt.y - ringR).toFixed(1)}v${(2 * ringR).toFixed(1)}" stroke="#18181b" stroke-width="1.5"/>`);
     out.push(`</g>`);
   });
 
@@ -143,7 +164,7 @@ export function heatMapSVG({
   out.push(`<text x="${MARGIN}" y="${(sbY + 13).toFixed(1)}">${len} m</text>`);
   // North: page up is IFC +y (the model's own north, not true north).
   const nx = width - MARGIN - 4;
-  out.push(`<path d="M${nx} ${sbY - 14}l-4 10h8z" fill="#18181b"/><text x="${nx}" y="${(sbY + 13).toFixed(1)}" text-anchor="middle">+y</text></g>`);
+  out.push(`<path d="M${nx} ${sbY - 14}l-4 10h8z" fill="#18181b"/><text x="${nx}" y="${(sbY + 13).toFixed(1)}" text-anchor="end">+y (model north)</text></g>`);
 
   // Colour bar, ambient to peak, with ticks.
   const barW = Math.min(100 * MM, width - 2 * MARGIN);
@@ -152,13 +173,30 @@ export function heatMapSVG({
   const step = niceStep(safePeak - ambient);
   const ticks = [];
   for (let t = Math.ceil(ambient / step) * step; t <= safePeak + 1e-9; t += step) ticks.push(t);
+  // The bar starts at ambient: label it unless a round tick sits on it already.
+  if (!ticks.length || ticks[0] - ambient > step * 0.4) ticks.unshift(Math.round(ambient));
   out.push(`<g ${FONT} font-size="11" fill="#18181b" text-anchor="middle">`);
   for (const t of ticks) {
     const x = MARGIN + ((t - ambient) / (safePeak - ambient)) * barW;
     out.push(`<path d="M${x.toFixed(1)} ${(barTop + BAR_H).toFixed(1)}v3" stroke="#18181b" stroke-width="0.75"/><text x="${x.toFixed(1)}" y="${(barTop + BAR_H + 14).toFixed(1)}">${t}</text>`);
   }
-  out.push(`<text x="${MARGIN}" y="${(barTop - 5).toFixed(1)}" text-anchor="start">${esc(measureLabel)}; grey: walkable, within 1 °C of ambient</text></g>`);
-  if (caption) out.push(`<text x="${MARGIN}" y="${(height - 6).toFixed(1)}" ${FONT} font-size="11" fill="#52525b">${esc(caption)}</text>`);
+  out.push(`<text x="${(MARGIN + barW + 6).toFixed(1)}" y="${(barTop + BAR_H - 1).toFixed(1)}" text-anchor="start">°C</text>`);
+  out.push(`<text x="${MARGIN}" y="${(barTop - 5).toFixed(1)}" text-anchor="start">${esc(measureLabel)}</text></g>`);
+  // Legend: every mark on the panels, named.
+  const lg = [`<g ${FONT} font-size="11" fill="#18181b">`];
+  let lx = MARGIN;
+  lg.push(`<rect x="${lx}" y="${(legendY - 9).toFixed(1)}" width="10" height="10" fill="#e4e4e7"/><text x="${lx + 14}" y="${legendY.toFixed(1)}">walkable, within 1 °C of ambient</text>`);
+  lx += 200;
+  if (fireAt) {
+    lg.push(`<circle cx="${lx + 5}" cy="${(legendY - 4).toFixed(1)}" r="5" fill="none" stroke="#18181b" stroke-width="1.5"/><text x="${lx + 14}" y="${legendY.toFixed(1)}">fire origin</text>`);
+    lx += 90;
+  }
+  if (hotAt) lg.push(`<path d="M${lx} ${(legendY - 4).toFixed(1)}h10M${lx + 5} ${(legendY - 9).toFixed(1)}v10" stroke="#18181b" stroke-width="1.5"/><text x="${lx + 14}" y="${legendY.toFixed(1)}">hottest node, ${Math.round(hottestT)} °C</text>`);
+  lg.push(`</g>`);
+  out.push(lg.join(""));
+  const footY = height - 6 - (note ? 14 : 0);
+  if (caption) out.push(`<text x="${MARGIN}" y="${footY.toFixed(1)}" ${FONT} font-size="11" fill="#52525b">${esc(caption)}</text>`);
+  if (note) out.push(`<text x="${MARGIN}" y="${(height - 6).toFixed(1)}" ${FONT} font-size="10" fill="#71717a">${esc(note)}</text>`);
   out.push(`</svg>`);
   return { svg: out.join("\n"), width, height, storeys: bands.length };
 }
