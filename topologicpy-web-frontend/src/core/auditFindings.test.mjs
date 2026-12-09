@@ -118,7 +118,6 @@ function makeGridScene({
 
 test(
   "F-01: WebGPU must either reject burnerVapour=1 or implement 3rd fuel row and vapour burner shader",
-  { todo: "REPORT-044 F-01: live default burnerVapour=1 silently ignored on WebGPU (TASK-054)" },
   () => {
   const at = cellAt(3, 3);
   const { scene } = makeGridScene({

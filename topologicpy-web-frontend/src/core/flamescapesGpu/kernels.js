@@ -218,18 +218,22 @@ export const PARAMS = [
   ["porousRate", "u32"], ["porousE1", "f32"], ["porousE2", "f32"], ["porousPhi1", "f32"], ["porousPhi2", "f32"],
   // The corridor switches (flamescapes.js confinementWallFree, wallConvectionFds; on by default since 2026-12-06).
   ["confinementWallFree", "u32"], ["wallConvectionFds", "u32"],
+  // Burner vapour (flamescapes.js burnerVapour, vapourMixing; TASK-054): when on, unburnt burner fuel becomes vapour
+  // of kind burnerVapourKind in the burner's own cells instead of walking reach; vapourMixing adds FDS's mixing rate.
+  ["burnerVapour", "u32"], ["burnerVapourKind", "u32"], ["vapourMixing", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
 /**
  * Scalars padded to a 16-byte boundary; the fuel table follows, four vec4
- * per fuel (contents 0, first item 1): (o2, co2, co, soot), (h2o, heat,
- * ignition K, embers), (liquid, boiling K, latent J/kg, ash kg/kg),
- * (specific heat J/(kg K), pool m''_inf kg/(m^2 s) or -1, pool k beta /m or -1, 0).
+ * per fuel (contents 0, first item 1, burner vapour 2): (o2, co2, co, soot),
+ * (h2o, heat, ignition K, embers), (liquid, boiling K, latent J/kg, ash kg/kg),
+ * (specific heat J/(kg K), pool m''_inf kg/(m^2 s) or -1, pool k beta /m or -1, water flags).
  */
 export const PARAM_SCALARS = Math.ceil(PARAMS.length / 4) * 4;
 export const FUEL_VEC4 = 4;
-export const PARAM_BYTES = PARAM_SCALARS * 4 + 2 * FUEL_VEC4 * 16;
+export const MAX_FUELS = 3;
+export const PARAM_BYTES = PARAM_SCALARS * 4 + MAX_FUELS * FUEL_VEC4 * 16;
 
 /** Per-cell float fields, each N long, in the `cf` buffer (D: the gas's expansion, proposal F). */
 export const CF = Object.freeze({ T: 0, Ts: 1, rho: 2, p: 3, fuel: 4, moist: 5, area: 6, inertC: 7, inertK: 8, eps: 9, loss: 10, div: 11, wx: 12, wy: 13, wz: 14, mag: 15, fx: 16, fy: 17, fz: 18, D: 19 });
@@ -659,7 +663,7 @@ export function buildShader() {
   return /* wgsl */ `
 struct Params {
 ${scalars.join("\n")}
-  fuel: array<vec4<f32>, ${2 * FUEL_VEC4}>,
+  fuel: array<vec4<f32>, ${MAX_FUELS * FUEL_VEC4}>,
 }
 struct Particle { p: vec4<f32>, v: vec4<f32>, q: vec4<f32> }
 struct Fuel { o2: f32, co2: f32, co: f32, soot: f32, h2o: f32, heat: f32, ign: f32, embers: f32, liquid: f32, boiling: f32, latent: f32, ash: f32, cp: f32, mInf: f32, kBeta: f32, water: f32 }
@@ -1005,12 +1009,13 @@ fn burnIn(c: u32, fuel: f32, st: Fuel) -> f32 {
  * in the CPU's order, so the cells burn as the CPU's do.
  *
  * In red from U.redBurner: the frame's heat released (J, cleared by
- * readFrame), the last step's, the heat waiting for oxygen (J), and the last
- * step's flame cells.
+ * readFrame), the last step's, the heat waiting for oxygen (J), the last
+ * step's flame cells, and the frame's burner vapour mass (kg, cleared by
+ * readFrame).
  */
 @compute @workgroup_size(1)
 fn burner() {
-  let st = fuelOf(1u);
+  let st = fuelOf(select(1u, U.burnerVapourKind, U.burnerVapour != 0u));
   let E = U.burnerHeat + red[U.redBurner + 2u];
   red[U.redBurner + 1u] = 0.0;
   red[U.redBurner + 3u] = 0.0;
@@ -1025,6 +1030,20 @@ fn burner() {
   var left = 0.0;
   for (var q = 0u; q < n; q++) { left += each - burnIn(io[U.burnerAt + q], each, st); }
   for (var q = n; q < U.burnerN && left > 1e-12; q++) { left -= burnIn(io[U.burnerAt + q], left, st); }
+  var vapourHeat = 0.0;
+  if (U.burnerVapour != 0u && left > 1e-12) {
+    let share = left / f32(U.burnerN);
+    for (var q = 0u; q < U.burnerN; q++) {
+      let c = io[U.burnerAt + q];
+      let excess = cf[ix(fRho, c)] * U.V * mixtureCp(c) * (cf[ix(fT, c)] - U.ambient);
+      addGas(c, 0u, share);
+      cf[ix(fT, c)] = U.ambient + excess / (cf[ix(fRho, c)] * U.V * mixtureCp(c));
+      ci[ix(iVapour, c)] = U.burnerVapourKind;
+    }
+    red[U.redBurner + 4u] += left;
+    vapourHeat = left * st.heat;
+    left = 0.0;
+  }
   if (left > 1e-12) {
     let far = u32(max(1.0, ceil(flameHeight(E / U.dt, U.burnerDUsed) / U.h)));
     for (var q = 0u; q < U.reachN && left > 1e-12 && io[U.reachAt + U.reachN + q] <= far; q++) {
@@ -1032,7 +1051,7 @@ fn burner() {
     }
   }
   let pending = max(0.0, left) * st.heat;
-  let burnt = E - pending;
+  let burnt = select(E - pending, max(0.0, E - pending - vapourHeat), U.burnerVapour != 0u);
   red[U.redBurner + 2u] = pending;
   red[U.redBurner + 3u] = f32(n);
   if (!(burnt > 0.0)) { return; }
@@ -2329,13 +2348,19 @@ fn chemCell(c: u32) -> vec2<f32> {
     if (yF > 1e-7 && yO > 1e-6 && !flooded(c)) {
       let rho = cf[ix(fRho, c)];
       let mass = rho * U.V;
-      let st = fuelOf(ci[ix(iVapour, c)]);
+      let kindF = ci[ix(iVapour, c)];
+      let st = fuelOf(kindF);
       // Flame-front particles and embers supersede the cell's temperature when hotter.
       let Teff = max(cf[ix(fT, c)], bitcast<f32>(atomPlain[ix(aFlame, c)]));
       let cF = (rho * yF) / 0.03;
       let cO = (rho * yO) / 0.032;
       let omega = arrhenius(U.gasA, U.gasE, Teff) * pow(cF, U.gasFuelExp - 1.0) * pow(cO, U.gasOxExp);
       var dF = yF * mass * omexp(max(0.0, omega) * dt);
+      if (U.vapourMixing != 0u && U.burnerVapour != 0u && kindF == U.burnerVapourKind && Teff >= st.ign) {
+        let D = U.diffusivity * pow(cf[ix(fT, c)] / U.ambient, 1.75);
+        let tau = min((U.h * U.h) / max(D, 1e-12), sqrt((2.0 * U.h) / max(abs(U.gravity), 1e-12)));
+        dF = max(dF, mass * min(yF, yO / st.o2) * omexp(dt / tau));
+      }
       dF = min(dF, (yO * mass) / st.o2);
       if (dF > 1e-12) {
         addProducts(c, st, dF, true);
