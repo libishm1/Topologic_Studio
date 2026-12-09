@@ -40,6 +40,7 @@ import {
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "../core/wallMaterials.js";
+import { smokeControlLine } from "../core/smokeControl.js";
 import { TURNSTILE_SITE_KEY, mountHumanCheck, unmountHumanCheck } from "../lib/turnstile.js";
 import {
   Button,
@@ -2951,12 +2952,13 @@ function FasterGpuLink() {
  * the openings, embers, measures, first item, grid, the full statement and
  * the backend's notes are under More (the card was 1,600 px long).
  */
-export function CombustionStatus({ combustion, running }) {
+export function CombustionStatus({ combustion, running, smokeControl = null }) {
   if (!combustion) return null;
   const done = combustion.time >= (combustion.horizon ?? Infinity) - 1e-6;
   // A run the health guard stopped (core/flamescapes.js HEALTH) says why and when.
   const stopped = combustion.health && combustion.health.ok === false ? combustion.health : null;
   const integrated = combustion.backend?.kind === "gpu" && integratedGpu(combustion.backend.name);
+  const smokeNote = smokeControlLine(combustion.smokeControl || smokeControl);
   const verdict =
     combustion.cell > 0
       ? combustion.solver === "previous"
@@ -3038,6 +3040,7 @@ export function CombustionStatus({ combustion, running }) {
           </div>
         )}
       </dl>
+      {smokeNote && <p className="result__note" role="note">{smokeNote}</p>}
       {combustion.backend && (
         <p className="result__note">
           Running on {combustion.backend.kind === "gpu" ? "the GPU (WebGPU)" : "one CPU core"}: {combustion.backend.name}

@@ -24,6 +24,13 @@
  */
 import { componentLabels } from "./route.js";
 import { selfClosingRating } from "./doorStates.js";
+import {
+  FAN_NAME_RE,
+  NOT_A_FAN_RE,
+  SMOKE_DAMPER_NAME_RE,
+  SMOKE_DAMPER_TYPES,
+  SMOKE_EXTRACT_RE,
+} from "./smokeControl.js";
 
 const val = (a) => (a && typeof a === "object" && "value" in a ? a.value : a);
 const truthy = (v) => v === true || v === "T" || v === ".T." || v === "TRUE" || v === 1;
@@ -127,6 +134,7 @@ export function ifcSemantics(api, modelID, W) {
     spaces,
     sprinklers: sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }),
     materials: elementMaterials(api, modelID, W, { ids, line, typeOf, scale }),
+    smokeControl: smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }),
     lengthScale: scale,
     frame: modelFrame(W, ids, line, scale),
   };
@@ -761,4 +769,192 @@ function elementMaterials(api, modelID, W, { ids, line, typeOf, scale }) {
   }
 
   return out;
+}
+
+/**
+ * Fans, fire/smoke dampers, and smoke-extract air terminals from the IFC
+ * (TASK-037 Step 1), supporting both IFC4 classes (IfcFan, IfcDamper,
+ * IfcAirTerminal) and IFC2x3 base classes typed by IfcFanType, IfcDamperType,
+ * or IfcAirTerminalType. Cached with model semantics so the run card can tell
+ * the user when smoke-control hardware is present but not simulated.
+ */
+function smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }) {
+  const exact = (type) => {
+    if (type === undefined) return [];
+    const vec = api.GetLineIDsWithType(modelID, type, false);
+    const out = new Array(vec.size());
+    for (let i = 0; i < out.length; i += 1) out[i] = vec.get(i);
+    return out;
+  };
+  const safeLine = (id) => {
+    if (!id) return null;
+    try {
+      return line(id);
+    } catch {
+      return null;
+    }
+  };
+  const enumOf = (rec) => String(val(rec?.PredefinedType) ?? "").toUpperCase();
+  const typeCache = new Map();
+  const typeLine = (id) => {
+    if (!typeCache.has(id)) typeCache.set(id, safeLine(id));
+    return typeCache.get(id);
+  };
+
+  const units = projectUnits(W, ids, line);
+  const flowScale = unitScale(units.get("VOLUMETRICFLOWRATEUNIT"), line);
+
+  const psetCache = new Map();
+  const inspectSet = (setId) => {
+    if (psetCache.has(setId)) return psetCache.get(setId);
+    const set = safeLine(setId);
+    if (!set) {
+      psetCache.set(setId, null);
+      return null;
+    }
+    const setName = String(val(set.Name) ?? "");
+    let smokeExtract = SMOKE_EXTRACT_RE.test(setName);
+    let smokeDamper = SMOKE_DAMPER_NAME_RE.test(setName);
+    let nominalAirFlowM3s = null;
+    const isFanPset = /Pset_FanTypeCommon/i.test(setName);
+    for (const h of set.HasProperties || []) {
+      const p = safeLine(val(h));
+      if (!p) continue;
+      const pName = String(val(p.Name) ?? "");
+      const rawVal = p.NominalValue ?? p.EnumerationValues?.[0] ?? null;
+      const v = val(rawVal);
+      const sVal = typeof v === "string" ? v : "";
+      if (SMOKE_EXTRACT_RE.test(pName) || SMOKE_EXTRACT_RE.test(sVal)) smokeExtract = true;
+      if (SMOKE_DAMPER_NAME_RE.test(pName) || SMOKE_DAMPER_NAME_RE.test(sVal)) smokeDamper = true;
+      if (nominalAirFlowM3s === null && (isFanPset || /Fan/i.test(setName)) && /^NominalAirFlowRate$/i.test(pName)) {
+        const num = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+        if (Number.isFinite(num) && num > 0) nominalAirFlowM3s = num * flowScale;
+      }
+    }
+    const entry = { smokeExtract, smokeDamper, nominalAirFlowM3s };
+    psetCache.set(setId, entry);
+    return entry;
+  };
+
+  const psetsFor = (id, typeId, typeRec) => {
+    const setIds = [
+      ...(ownSets.get(id) || []),
+      ...(typeId ? [...(typeRec?.HasPropertySets || []).map(val), ...(ownSets.get(typeId) || [])] : []),
+    ];
+    let smokeExtract = false;
+    let smokeDamper = false;
+    let nominalAirFlowM3s = null;
+    for (const sid of setIds) {
+      const info = inspectSet(sid);
+      if (!info) continue;
+      if (info.smokeExtract) smokeExtract = true;
+      if (info.smokeDamper) smokeDamper = true;
+      if (nominalAirFlowM3s === null && info.nominalAirFlowM3s != null) nominalAirFlowM3s = info.nominalAirFlowM3s;
+    }
+    return { smokeExtract, smokeDamper, nominalAirFlowM3s };
+  };
+
+  const textsOf = (occ, typeRec) =>
+    [occ?.Name, occ?.ObjectType, occ?.Description, typeRec?.Name, typeRec?.ElementType, typeRec?.Description]
+      .map((x) => String(val(x) ?? ""))
+      .filter(Boolean);
+
+  const effectiveEnum = (occ, typeRec) => {
+    const o = enumOf(occ);
+    if (o && o !== "NOTDEFINED" && o !== "USERDEFINED") return o;
+    const t = enumOf(typeRec);
+    if (t && t !== "NOTDEFINED" && t !== "USERDEFINED") return t;
+    return o || t || null;
+  };
+
+  // 1. Fans: IFC4 IfcFan, or IFC2x3 IfcFlowMovingDevice typed by IfcFanType (or named as a fan).
+  const fanCandidates = new Set([
+    ...(W.IFCFAN !== undefined ? ids(W.IFCFAN) : []),
+    ...exact(W.IFCFLOWMOVINGDEVICE),
+  ]);
+  const fans = [];
+  for (const id of fanCandidates) {
+    const occ = safeLine(id);
+    if (!occ) continue;
+    const typeId = typeOf.get(id);
+    const typeRec = typeId ? typeLine(typeId) : null;
+    const isIfcFan = W.IFCFAN !== undefined && occ.type === W.IFCFAN;
+    const isFanType = W.IFCFANTYPE !== undefined && typeRec?.type === W.IFCFANTYPE;
+    const texts = textsOf(occ, typeRec);
+    const untypedFan = !typeRec && texts.some((t) => FAN_NAME_RE.test(t)) && !texts.some((t) => NOT_A_FAN_RE.test(t));
+    if (!isIfcFan && !isFanType && !untypedFan) continue;
+    const pinfo = psetsFor(id, typeId, typeRec);
+    const smokeExtract = pinfo.smokeExtract || texts.some((t) => SMOKE_EXTRACT_RE.test(t));
+    fans.push({
+      id,
+      name: val(occ.Name) ?? null,
+      typeName: val(typeRec?.Name) ?? val(typeRec?.ElementType) ?? null,
+      predefinedType: effectiveEnum(occ, typeRec),
+      smokeExtract,
+      nominalAirFlowM3s: pinfo.nominalAirFlowM3s,
+    });
+  }
+
+  // 2. Smoke / fire dampers: IfcDamper or IfcFlowController+IfcDamperType with SMOKEDAMPER/FIREDAMPER/FIRESMOKEDAMPER
+  //    (or USERDEFINED/NOTDEFINED explicitly named as a smoke/fire damper).
+  const damperCandidates = new Set([
+    ...(W.IFCDAMPER !== undefined ? ids(W.IFCDAMPER) : []),
+    ...exact(W.IFCFLOWCONTROLLER),
+  ]);
+  const smokeDampers = [];
+  for (const id of damperCandidates) {
+    const occ = safeLine(id);
+    if (!occ) continue;
+    const typeId = typeOf.get(id);
+    const typeRec = typeId ? typeLine(typeId) : null;
+    const isIfcDamper = W.IFCDAMPER !== undefined && occ.type === W.IFCDAMPER;
+    const isDamperType = W.IFCDAMPERTYPE !== undefined && typeRec?.type === W.IFCDAMPERTYPE;
+    const texts = textsOf(occ, typeRec);
+    const untypedDamper = !typeRec && texts.some((t) => SMOKE_DAMPER_NAME_RE.test(t));
+    if (!isIfcDamper && !isDamperType && !untypedDamper) continue;
+    const kind = effectiveEnum(occ, typeRec);
+    const pinfo = psetsFor(id, typeId, typeRec);
+    const byEnum = kind != null && SMOKE_DAMPER_TYPES.has(kind);
+    const byText =
+      (!kind || kind === "NOTDEFINED" || kind === "USERDEFINED") &&
+      (pinfo.smokeDamper || texts.some((t) => SMOKE_DAMPER_NAME_RE.test(t)));
+    if (!byEnum && !byText) continue;
+    smokeDampers.push({
+      id,
+      name: val(occ.Name) ?? null,
+      typeName: val(typeRec?.Name) ?? val(typeRec?.ElementType) ?? null,
+      predefinedType: kind,
+    });
+  }
+
+  // 3. Air terminals marked as smoke extract / exhaust by name, ObjectType, type, or property sets.
+  const terminalCandidates = new Set([
+    ...(W.IFCAIRTERMINAL !== undefined ? ids(W.IFCAIRTERMINAL) : []),
+    ...exact(W.IFCFLOWTERMINAL),
+  ]);
+  const smokeTerminals = [];
+  for (const id of terminalCandidates) {
+    const occ = safeLine(id);
+    if (!occ) continue;
+    const typeId = typeOf.get(id);
+    const typeRec = typeId ? typeLine(typeId) : null;
+    if (W.IFCFIRESUPPRESSIONTERMINAL !== undefined && occ.type === W.IFCFIRESUPPRESSIONTERMINAL) continue;
+    if (W.IFCFIRESUPPRESSIONTERMINALTYPE !== undefined && typeRec?.type === W.IFCFIRESUPPRESSIONTERMINALTYPE) continue;
+    const isAirTerminal =
+      (W.IFCAIRTERMINAL !== undefined && occ.type === W.IFCAIRTERMINAL) ||
+      (W.IFCAIRTERMINALTYPE !== undefined && typeRec?.type === W.IFCAIRTERMINALTYPE) ||
+      !typeRec;
+    if (!isAirTerminal) continue;
+    const texts = textsOf(occ, typeRec);
+    const pinfo = psetsFor(id, typeId, typeRec);
+    if (!pinfo.smokeExtract && !texts.some((t) => SMOKE_EXTRACT_RE.test(t))) continue;
+    smokeTerminals.push({
+      id,
+      name: val(occ.Name) ?? null,
+      typeName: val(typeRec?.Name) ?? val(typeRec?.ElementType) ?? null,
+      predefinedType: effectiveEnum(occ, typeRec),
+    });
+  }
+
+  return { fans, smokeDampers, smokeTerminals };
 }

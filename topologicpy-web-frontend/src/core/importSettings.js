@@ -18,8 +18,9 @@
  * (ifcSemantics' `sprinklers`). 6: the model's frame (site and building
  * placement, TrueNorth, IfcMapConversion) for federating a second model.
  * 7: wall, slab, roof and covering material layer sets (`semantics.materials`).
+ * 8: fans, fire/smoke dampers and smoke-extract air terminals (`semantics.smokeControl`).
  */
-export const IMPORT_SETTINGS = 7;
+export const IMPORT_SETTINGS = 8;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {

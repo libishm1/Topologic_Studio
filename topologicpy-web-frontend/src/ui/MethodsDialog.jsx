@@ -481,6 +481,14 @@ export function MethodsDialog({ open, onClose, studio }) {
                   grid is sized to the GPU&apos;s speed unless the finest is asked for; compare runs on one grid.
                 </li>
                 <li>
+                  <strong>Natural ventilation only; no smoke control.</strong> Flamescapes models buoyancy-driven
+                  flow through open doors, windows and vents, and its calibration covers natural ventilation only.
+                  The optional running-ventilation setting exchanges gas across air terminals through one well-mixed
+                  volume to represent ordinary HVAC ductwork, not a mechanical smoke-exhaust or pressurisation system.
+                  Where a model includes fans, smoke dampers or smoke-extract terminals, the run card notes them and
+                  smoke spreads as if they were off.
+                </li>
+                <li>
                   <strong>People leaving is an illustration.</strong> Everyone sets off within 10 s of the plan&apos;s
                   departure; pre-movement, smoke and heat slow no one, every door is taken as 0.9 m wide, and no one helps or
                   follows another. The performance check, not the animation, gives escape times.

@@ -28,6 +28,7 @@ import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
 import { resolveWallMaterials } from "./core/wallMaterials.js";
+import { summarizeSmokeControl } from "./core/smokeControl.js";
 import { healthReason } from "./core/runHealth.js";
 import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
@@ -1525,6 +1526,10 @@ export default function App() {
   const [linked, setLinked] = useState({ owner: null, list: NO_LINKED, busy: null });
   const linkedList = linked.owner === modelInfo ? linked.list : NO_LINKED;
   const linkedBusy = linked.owner === modelInfo ? linked.busy : null;
+  const smokeControl = useMemo(
+    () => summarizeSmokeControl(studio.semantics, linkedList),
+    [studio.semantics, linkedList],
+  );
   const mainName = file?.name || "the model";
   const addLinkedModel = useCallback(
     async (linkedFile) => {
@@ -1891,6 +1896,7 @@ export default function App() {
         solver: settings.flamescapesSolver,
         solverOptions,
         ...(layeredWalls ? { layeredWalls: { inert: layeredWalls.inert, slotByItemId: layeredWalls.slotByItemId, summary: layeredWalls.summary } } : {}),
+        ...(smokeControl ? { smokeControl } : {}),
         gpuRate: gpuRateRef.current?.rate ?? null,
         gpuName: gpuRateRef.current?.name ?? null,
       };
@@ -1935,7 +1941,7 @@ export default function App() {
       ]);
       return { payload, transfers, key };
     },
-    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes],
+    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes, smokeControl],
   );
 
   // Start the Flamescapes solver, or return the run already made for the
@@ -5403,6 +5409,7 @@ export default function App() {
               {activeTab === "run" && (
                 <RunPanel
                   studio={studio}
+                  smokeControl={smokeControl}
                   fdsReady={fdsReady}
                   exits={exits}
                   doors={doorList}
@@ -5453,6 +5460,7 @@ export default function App() {
               {activeTab === "results" && (
                 <ResultsPanel
                   studio={studio}
+                  smokeControl={smokeControl}
                   describe={{ ...describe, facts: describeFactsText, cloud: Boolean(CLOUD_URL) }}
                   onDescribe={runDescribe}
                   onStopDescribe={stopDescribe}
