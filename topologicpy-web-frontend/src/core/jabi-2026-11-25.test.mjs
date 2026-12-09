@@ -565,7 +565,11 @@ describe("jabi-2026-11-25", () => {
     const setGraph = vmSrc.match(/setGraph\([\s\S]*?\n  \}\n\n  \/\*\* The heat ramp/);
     assert.ok(setGraph && (setGraph[0].match(/this\._lastHeat = null;/g) || []).length >= 2, "setGraph() must clear this._lastHeat on graph clear and rebuild");
     const heatFigFn = vmSrc.match(/heatFigure\([\s\S]*?\n  \}/);
-    assert.ok(heatFigFn && /if \(!this\._lastHeat/.test(heatFigFn[0]), "heatFigure() must return null when no heat map is active for the current model");
+    assert.ok(heatFigFn && /if \(!source/.test(heatFigFn[0]) && /this\._lastHeat/.test(heatFigFn[0]), "heatFigure() must return null when neither the run's heat nor a drawn heat map exists");
+    // The run's heat is used only when the run belongs to the graph on screen (no old model's heat after a switch).
+    const appSrc = fs.readFileSync(path.join(SRC, "App.jsx"), "utf8").replace(/\r\n/g, "\n");
+    const build = appSrc.match(/const buildHeatFigure = useCallback\([\s\S]*?\n  \}, \[/);
+    assert.ok(build && /run\.graph\.nodes === graph\?\.nodes/.test(build[0]), "buildHeatFigure must use the run's heat only on the current graph");
   });
 
   test('J7 ("you have to put a disclaimer on your app... I would always put a disclaimer"): standing disclaimer on welcome screen, every step, and Topology JSON mode', () => {

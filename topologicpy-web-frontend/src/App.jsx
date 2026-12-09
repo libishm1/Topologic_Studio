@@ -3309,7 +3309,15 @@ export default function App() {
     const fireNow = withFire ? slimeFire() : null;
     const closes = fireNow?.closes ?? null;
     if (withFire && !closes) {
-      toast("Start a fire in Simulate first; a Flamescapes run must have finished.", { variant: "warning" });
+      const run = combustionRef.current;
+      let why = "Run a fire first.";
+      if (isFlamescapes(fire.model)) {
+        if (run && !run.done) why = "The fire run is still computing: wait for it to finish.";
+        else if (run?.failed || run?.result?.health?.ok === false) why = "The last fire run failed its health check, so it cannot steer the paths: run it again.";
+        else if (run?.done && run.graph?.nodes !== graph.nodes) why = "The walkable graph was rebuilt after the fire ran: run the fire again on this graph.";
+      } else if (fire.model === "zone") why = "The two-zone model gives no node-by-node forecast: choose Flamescapes or a graph fire model.";
+      else if (fire.step > 0 && !points.fire) why = "Place the fire point again: the graph fire needs it.";
+      toast(why, { variant: "warning" });
       return;
     }
     slimeRef.current ||= workerClient(
@@ -3344,7 +3352,7 @@ export default function App() {
         if (!isCancelled(error)) setSlimeState((s) => (s.nodes === nodes ? { ...s, busy: false, error: error?.message || String(error) } : s));
       },
     );
-  }, [graph, buildingExitNodes, points.start, settings.slimeFire, settings.useWalls, settings.perfOccupantArea, settings.codeSprinklered, settings.flamescapesVisibility, studio.semantics, slimeFire, toast]);
+  }, [graph, buildingExitNodes, points.start, settings.slimeFire, settings.useWalls, settings.perfOccupantArea, settings.codeSprinklered, settings.flamescapesVisibility, studio.semantics, slimeFire, fire.model, fire.step, points.fire, toast]);
   const clearSlime = useCallback(() => setSlimeState(SLIME_NONE), []);
   // The weights on the graph, slime yellow, and the route along the tubes.
   useEffect(() => {
@@ -3535,26 +3543,47 @@ export default function App() {
   // ------------------------------------------------------- heat map figure (split SVG / PNG)
 
   const buildHeatFigure = useCallback(() => {
-    const caption = [
-      "Topologic Studio",
-      file?.name,
-      fire.model,
-      fire.step ? `step ${fire.step}` : null,
-      new Date().toISOString().slice(0, 10),
-    ]
-      .filter(Boolean)
-      .join(" | ");
+    const run0 = combustionRef.current;
+    const onGraph = Boolean(run0?.frames?.length && run0.graph?.nodes && run0.graph.nodes === graph?.nodes);
+    // Time in seconds where the run knows its frame length; the step otherwise.
+    const frameSeconds = onGraph ? run0.result?.frameSeconds ?? runHorizon(settings) / Math.max(1, run0.frames.length) : null;
+    const when = fire.step > 0 ? (frameSeconds ? `${Math.round(fire.step * frameSeconds)} s after ignition` : `step ${fire.step}`) : null;
+    const solver = isFlamescapes(fire.model) ? "Flamescapes" : fire.model === "zone" ? "two-zone model" : fire.model === "temperature" ? "graph temperature model" : fire.model;
+    const caption = [file?.name, solver, when, new Date().toISOString().slice(0, 10)].filter(Boolean).join(" | ");
     const measureLabel =
       fire.model === "temperature"
         ? "Model temperature index (not physical °C)"
-        : "Gas temperature at the graph's nodes (°C)";
-    const figure = viewerRef.current?.heatFigure(caption, { measureLabel });
+        : isFlamescapes(fire.model)
+          ? "Gas temperature 1.8 m above each node's floor (°C)"
+          : "Gas temperature at the graph's nodes (°C)";
+    const title = [fire.model === "temperature" ? "Fire spread index" : fire.model === "zone" ? "Room gas temperature (two-zone model)" : "Gas temperature at head height", when].filter(Boolean).join(", ");
+    const fireNode = graph && points.fire ? snap(graph, points.fire) : null;
+    // From the run, not from what the viewer last drew: a smoke, gas or index view, a stopped
+    // playback or a rebuilt graph left the screen without a heat map though the run had one.
+    const run = combustionRef.current;
+    let heat = null;
+    // Only a run on the graph on screen: after a model switch or a rebuilt graph an old run's nodes no longer match.
+    if (run?.frames?.length && run.graph?.nodes && run.graph.nodes === graph?.nodes) {
+      const frame = run.frames[Math.min(Math.max(fire.step || 0, 0), run.frames.length - 1)];
+      const temperatures = new Map();
+      if (frame?.T) for (let i = 0; i < frame.T.length; i += 1) if (frame.T[i] > 21) temperatures.set(i, frame.T[i]);
+      if (temperatures.size) heat = { temperatures, ambient: 20, peak: showRef.current?.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK };
+    } else if (temperatureRef.current?.size) {
+      heat = { temperatures: new Map(temperatureRef.current), ambient: 20, ...(fire.model === "zone" ? { peak: ZONE_COLOUR_PEAK } : {}) };
+    }
+    const figure = viewerRef.current?.heatFigure(caption, { measureLabel, heat, title, fireNode });
     if (!figure) {
-      toast("Run a fire first: the figure is the heat map on screen.", { variant: "warning" });
+      const ran = Boolean((run?.frames?.length && run.graph?.nodes === graph?.nodes) || fire.step > 0);
+      toast(
+        ran
+          ? "This run has no heat above ambient yet at this step, so there is no heat map to export. Move the playhead later and try again."
+          : "Run a fire first: the figure is the run's heat map.",
+        { variant: "warning" },
+      );
       return null;
     }
     return figure;
-  }, [file?.name, fire.model, fire.step, toast]);
+  }, [file?.name, fire.model, fire.step, graph, points.fire, settings, toast]);
 
   const exportHeatSvg = useCallback(() => {
     const figure = buildHeatFigure();
