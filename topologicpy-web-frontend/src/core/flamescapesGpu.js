@@ -64,7 +64,7 @@ import {
   KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
 import {
-  AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_SIZE, HEAT_UNIT, KERNELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
+  AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_SIZE, HEAT_UNIT, KERNELS, MAX_FUELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
   PARTICLE_FLOATS, SWEEP_BYTES, WG, buildShader,
   SUP, SYS, WALL, ZONE_BLOCKS,
 } from "./flamescapesGpu/kernels.js";
@@ -311,11 +311,11 @@ class GpuSim {
     // After the step sums, four floats: the pilot's added heat over the frame, then padding.
     red.pilot = red.steps + 4 * this.slots;
     // Then each sealed region's mean expansion this step (sealedMean).
-    // Then a design-fire item's four (kernels.js burner): the frame's heat
-    // released, the last step's, the heat waiting for oxygen and the last
-    // step's flame cells.
+    // Then a design-fire item's five (kernels.js burner): the frame's heat
+    // released, the last step's, the heat waiting for oxygen, the last step's
+    // flame cells, and the frame's burner vapour mass (kg).
     red.burner = red.pilot + 4;
-    red.mean = red.burner + 4;
+    red.mean = red.burner + 5;
     // Then each pressure zone's pi - 1, mass, last ratio and kappa, and the share of its gas it takes in as air at its next update; and each cell's mass source since the last update.
     red.zone = red.mean + d.sealedN;
     red.zoneSrc = red.zone + (this.zonesOn ? 5 * d.sealedN : 0);
@@ -395,7 +395,7 @@ class GpuSim {
         entries: k.uses.map((binding) => ({ binding, resource: binding === B.sweep ? { buffer: byBinding[binding], size: SWEEP_BYTES } : { buffer: byBinding[binding] } })),
       });
     }
-    this.staging = device.createBuffer({ label: "frame readback", size: Math.max(16, (6 * d.nNodes + this.nSpeed + CTR_SIZE + this.gsSlots + 4 * this.slots + 4 + 4 + (this.surfaceRaysOn ? 2 : 0) + 1 + 5 * d.snapMax) * 4), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    this.staging = device.createBuffer({ label: "frame readback", size: Math.max(16, (6 * d.nNodes + this.nSpeed + CTR_SIZE + this.gsSlots + 4 * this.slots + 4 + 5 + (this.surfaceRaysOn ? 2 : 0) + 1 + 5 * d.snapMax) * 4), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
 
     // ---- parameters
     this.paramBytes = new ArrayBuffer(PARAM_BYTES);
@@ -406,9 +406,12 @@ class GpuSim {
       const st = sim.stoich[k];
       const fuel = sim.fuels[k];
       const liquid = fuel.liquid;
-      return [st.o2, st.co2, st.co, st.soot, st.h2o, st.heat, fuel.ignitionTemperature + KELVIN, fuel.embers ? 1 : 0, liquid ? 1 : 0, liquid?.boiling ?? 0, liquid?.latent ?? 1, st.ash ?? 0, fuel.heatCapacity ?? P.fuelHeatCapacity, liquid?.mInf ?? -1, liquid?.kBeta ?? -1, waterFlags(fuel)];
+      return [st.o2, st.co2, st.co, st.soot, st.h2o, st.heat, (fuel.ignitionTemperature ?? 0) + KELVIN, fuel.embers ? 1 : 0, liquid ? 1 : 0, liquid?.boiling ?? 0, liquid?.latent ?? 1, st.ash ?? 0, fuel.heatCapacity ?? P.fuelHeatCapacity, liquid?.mInf ?? -1, liquid?.kBeta ?? -1, waterFlags(fuel)];
     };
-    this.paramF.set([...fuelRow(0), ...fuelRow(1)], PARAM_SCALARS);
+    const emptyFuel = new Array(16).fill(0);
+    const fuelRows = [];
+    for (let k = 0; k < MAX_FUELS; k += 1) fuelRows.push(...(k < sim.fuels.length ? fuelRow(k) : emptyFuel));
+    this.paramF.set(fuelRows, PARAM_SCALARS);
     this.setParams({
       nx, ny, nz, N, nu: d.nu, nv: d.nv, nw: d.nw, stepNo: 0, slot: 0,
       rays: Math.max(0, P.rays | 0), rayReach: Math.max(0, P.rayReach | 0), cap: d.cap,
@@ -434,6 +437,9 @@ class GpuSim {
       burnerN: b ? b.cells.length : 0, burnerAt: io.burner, burnerLayers: b ? b.layerStart.length - 1 : 0, burnerLayerAt: io.burnerLayers,
       reachN: b ? b.reach.length : 0, reachAt: io.reach, burnerD: b?.diameter ?? 0, burnerDUsed: b?.diameterUsed ?? 0,
       burnerRf: b?.radiantFraction ?? 0, burnerHeat: 0, redBurner: red.burner,
+      burnerVapour: b && b.vapourKind !== undefined ? 1 : 0,
+      burnerVapourKind: b?.vapourKind ?? 0,
+      vapourMixing: P.vapourMixing > 0 ? 1 : 0,
       conservative: this.conservativeOn ? 1 : 0, expansion: this.expansionOn ? 1 : 0, gasAt: snapAt.gas, expandAt: snapAt.expand,
       sealedN: d.sealedN, sealedAt: io.sealed, redMean: red.mean,
       wallN: d.wallN, wallNodes: Wn, wallStacks: Ws, wallDepAt: AT_FIELDS * N + this.gsSlots,
@@ -822,9 +828,9 @@ class GpuSim {
     // The pilot's added heat over the frame (and its padding), straight after the step sums.
     enc.copyBufferToBuffer(buf.red, this.red.pilot * 4, this.staging, o, 16);
     o += 16;
-    // A design-fire item's four (kernels.js burner), straight after.
-    enc.copyBufferToBuffer(buf.red, this.red.burner * 4, this.staging, o, 16);
-    o += 16;
+    // A design-fire item's five (kernels.js burner), straight after.
+    enc.copyBufferToBuffer(buf.red, this.red.burner * 4, this.staging, o, 20);
+    o += 20;
     // With surfaceRayStart, the frame's clamped deposits (how many, and their J beyond the clamp), then they start afresh.
     if (this.surfaceRaysOn) {
       enc.copyBufferToBuffer(buf.atom, this.radClampAt * 4, this.staging, o, 8);
@@ -836,6 +842,7 @@ class GpuSim {
     // The frame's sums start afresh; the item's heat waiting for oxygen does not.
     enc.clearBuffer(buf.red, this.red.steps * 4, stepBytes + 16);
     enc.clearBuffer(buf.red, this.red.burner * 4, 4);
+    enc.clearBuffer(buf.red, (this.red.burner + 4) * 4, 4);
     // The smoke cloud needs the gas density and the species (soot among them),
     // read into their own buffer only when it is drawn.
     if (smoke) {
@@ -894,8 +901,9 @@ class GpuSim {
       b.pending = f[at + 2];
       b.flameCells = f[at + 3];
       b.flameRate = f[at + 1] / this.lastDt;
+      if (b.vapour !== undefined) b.vapour += f[at + 4];
     }
-    at += 4;
+    at += 5;
     let radClamps = null, radClampJ = null;
     if (this.surfaceRaysOn) {
       radClamps = u[at];
@@ -997,6 +1005,7 @@ class GpuSim {
     at += 6 * N;
     const kind = u.slice(at + CI.kind * N, at + (CI.kind + 1) * N);
     const burning = u.slice(at + CI.burning * N, at + (CI.burning + 1) * N);
+    const fuelVapourKind = u.slice(at + CI.vapour * N, at + (CI.vapour + 1) * N);
     at += CI_FIELDS * N;
     const vel = f.slice(at, at + nuvw);
     at += nuvw;
@@ -1008,7 +1017,7 @@ class GpuSim {
     const zones = zoneWords ? { pi: Float64Array.from(f.subarray(zoneAt, zoneAt + zoneWords / 2), (e) => 1 + e), mass: f.slice(zoneAt + zoneWords / 2, zoneAt + zoneWords) } : null;
     return {
       T: field(CF.T), Ts: field(CF.Ts), rho: field(CF.rho), p: field(CF.p), fuelMass: field(CF.fuel), moisture: field(CF.moist),
-      sootDeposit, Y, kind, burning, u: vel.subarray(0, d.nu), v: vel.subarray(d.nu, d.nu + d.nv), w: vel.subarray(d.nu + d.nv),
+      sootDeposit, Y, kind, burning, fuelVapourKind, u: vel.subarray(0, d.nu), v: vel.subarray(d.nu, d.nu + d.nv), w: vel.subarray(d.nu + d.nv),
       particles: Math.min(u[at + CTR.count], d.cap),
       sweeps: this.stepCount > 0 ? this.sweepsFrom(f.subarray(at + CTR_SIZE, at + CTR_SIZE + this.gsSlots)) : 0,
       wallT,
@@ -1187,6 +1196,8 @@ export function supported(sim) {
   if (sim.P.vapourRadiant > 0) return false;
   // With gasBurningFloor, the scene runs on the CPU.
   if (sim.P.gasBurningFloor > 0) return false;
+  // Fuel table holds MAX_FUELS entries (contents, ignition, and burner vapour).
+  if (sim.fuels.length > MAX_FUELS) return false;
   for (let c = 0; c < sim.N; c += 1) if (sim.kind[c] === 2 && sim.fuelMass[c] > 0) return false;
   return true;
 }

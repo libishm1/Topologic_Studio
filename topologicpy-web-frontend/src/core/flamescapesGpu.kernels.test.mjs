@@ -26,6 +26,7 @@ import {
   FUEL_VEC4,
   HEAT_UNIT,
   KERNELS,
+  MAX_FUELS,
   PARAMS,
   PARAM_BYTES,
   PARAM_SCALARS,
@@ -43,9 +44,10 @@ test("GPU uniform, field, counter, and fixed-point layout constants are self-con
   assert.equal(WG, 64);
   assert.equal(ZONE_BLOCKS, 32);
   assert.equal(FUEL_VEC4, 4);
+  assert.equal(MAX_FUELS, 3);
   assert.equal(PARAM_SCALARS % 4, 0, "PARAMS scalars must pad to a 16-byte boundary");
   assert.ok(PARAM_SCALARS >= PARAMS.length);
-  assert.equal(PARAM_BYTES, PARAM_SCALARS * 4 + 2 * FUEL_VEC4 * 16);
+  assert.equal(PARAM_BYTES, PARAM_SCALARS * 4 + MAX_FUELS * FUEL_VEC4 * 16);
   assert.equal(PARAM_BYTES % 16, 0);
 
   // Unique parameter names and valid WGSL scalar types.
