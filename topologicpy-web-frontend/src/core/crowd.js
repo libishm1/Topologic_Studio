@@ -222,8 +222,19 @@ export const CORRIDOR_BOUNDARY = 0.2;
 export const STAIR_BOUNDARY = 0.15;
 export const CORRIDOR_FLOW = (1 - SFPE.a * QUEUE_DENSITY) * SFPE.k * QUEUE_DENSITY;
 export const STAIR_FLOW = (1 - SFPE.a * QUEUE_DENSITY) * SFPE.kStair * QUEUE_DENSITY;
+/**
+ * Corridor passage capacity calibrated on the Caserne 2006 bottleneck dataset
+ * alone (doi:10.34735/ped.2006.2; 13 runs, widths 0.9 to 2.5 m and lengths 0.06
+ * to 4.0 m; tools/validation/m1-calibrate-and-eval.mjs). Off by default so the
+ * SFPE design defaults remain unchanged.
+ */
+export const PASSAGE_FLOW_CALIBRATED = { corridorFlow: 2.3, corridorBoundary: 0.1 };
 /** Persons a second a corridor (or a stair, going down) `width` m wide passes, less its boundary layers (at least 0.1 m left). */
-export const passageCapacity = (width, stair = false) => (stair ? STAIR_FLOW : CORRIDOR_FLOW) * Math.max(0.1, width - 2 * (stair ? STAIR_BOUNDARY : CORRIDOR_BOUNDARY));
+export const passageCapacity = (width, stair = false, opts = null) => {
+  const flow = stair ? (opts?.stairFlow ?? STAIR_FLOW) : (opts?.corridorFlow ?? CORRIDOR_FLOW);
+  const boundary = stair ? (opts?.stairBoundary ?? STAIR_BOUNDARY) : (opts?.corridorBoundary ?? CORRIDOR_BOUNDARY);
+  return flow * Math.max(0.1, width - 2 * boundary);
+};
 /**
  * Floor no wider than this (m) across is a passage with a capacity. Wider
  * floor is left alone: one person a node already passes less there than the
@@ -379,6 +390,10 @@ export const SMOKE_SPEED = {
   // figure (about 0.02): 0.92, 0.86 and 0.63 at extinction 0.5, 1.0 and 1.5 /m, held at 0.63 beyond (its
   // Fig. 20, another study, shows speeds falling further, to medians of about 0.4 m/s at 3.7 to 7.5 /m).
   akizukiDark: { by: "K", points: [[0, 1], [0.5, 0.92], [1.0, 0.86], [1.5, 0.63]] },
+  // Fridolf, Ronchi, Nilsson and Frantzich 2019 (Tunnelling and Underground Space Technology 90,
+  // doi:10.1016/j.tust.2019.04.016, Eq. 7): w = min(w_free, max(0.2, w_free - 0.34 * (3 - V))) m/s
+  // expressed here as a speed share on FREE_SPEED (1.19 m/s) against visibility V (m). Off by default.
+  fridolf2019: { by: "visibility", points: [[3 - (FREE_SPEED - 0.2) / 0.34, 0.2 / FREE_SPEED], [3, 1]] },
 };
 
 /** The share of their speed kept at extinction coefficient K (1/m) under a relation (SMOKE_SPEED's forms). */
@@ -485,7 +500,10 @@ function random(seed) {
  *   mouth: Uint8Array (a passage's nodes next to open floor, and a stair's with a width: the queue before
  *   them is fed as a door's is), corridors: number, stairs: number}}
  */
-export function passageSections(graph, { exits = [], blocked = null, passageWidths = null, maxWidth = PASSAGE_MAX_M } = {}) {
+export function passageSections(
+  graph,
+  { exits = [], blocked = null, passageWidths = null, maxWidth = PASSAGE_MAX_M, corridorFlow = CORRIDOR_FLOW, corridorBoundary = CORRIDOR_BOUNDARY } = {},
+) {
   const n = graph.nodes.length / 3;
   const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"] ?? 1;
   const [h1, h2] = [0, 1, 2].filter((c) => c !== up);
@@ -559,12 +577,12 @@ export function passageSections(graph, { exits = [], blocked = null, passageWidt
       id = capacity.length;
       keys.set(key, id);
       width.push(Math.max(best.length, 2) * spacing);
-      capacity.push(passageCapacity(width[id]));
+      capacity.push(passageCapacity(width[id], false, { corridorFlow, corridorBoundary }));
     }
     section[v] = id;
     if (own > 0) {
       width[id] = own;
-      capacity[id] = passageCapacity(own);
+      capacity[id] = passageCapacity(own, false, { corridorFlow, corridorBoundary });
     }
   }
   let stairs = 0;
@@ -972,11 +990,34 @@ export function simulateCrowd(graph, opts = {}) {
   // with its capacity and the earliest time it may be stepped on to next; kept on the graph.
   let passages = null;
   if (passageFlow) {
+    const pf = passageFlow === "calibrated" ? PASSAGE_FLOW_CALIBRATED : typeof passageFlow === "object" ? passageFlow : {};
+    const corridorFlow = pf.corridorFlow ?? CORRIDOR_FLOW;
+    const corridorBoundary = pf.corridorBoundary ?? CORRIDOR_BOUNDARY;
+    const maxWidth = pf.maxWidth ?? PASSAGE_MAX_M;
     const kept = graph._crowdPassages;
     const exitKey = exits.join(",");
-    passages = kept && kept.n === n && kept.blocked === blocked && kept.passageWidths === passageWidths && kept.widths === graph.widths && kept.exitKey === exitKey
-      ? kept.value
-      : (graph._crowdPassages = { n, blocked, passageWidths, widths: graph.widths, exitKey, value: passageSections(graph, { exits, blocked, passageWidths }) }).value;
+    passages =
+      kept &&
+      kept.n === n &&
+      kept.blocked === blocked &&
+      kept.passageWidths === passageWidths &&
+      kept.widths === graph.widths &&
+      kept.exitKey === exitKey &&
+      kept.corridorFlow === corridorFlow &&
+      kept.corridorBoundary === corridorBoundary &&
+      kept.maxWidth === maxWidth
+        ? kept.value
+        : (graph._crowdPassages = {
+            n,
+            blocked,
+            passageWidths,
+            widths: graph.widths,
+            exitKey,
+            corridorFlow,
+            corridorBoundary,
+            maxWidth,
+            value: passageSections(graph, { exits, blocked, passageWidths, maxWidth, corridorFlow, corridorBoundary }),
+          }).value;
   }
   const section = passages ? passages.section : null;
   const sectionFree = passages ? new Float64Array(passages.capacity.length) : null;

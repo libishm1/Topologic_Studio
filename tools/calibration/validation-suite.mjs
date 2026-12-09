@@ -58,7 +58,7 @@
  *
  *   node tools/calibration/validation-suite.mjs [--datasets steckler,nbs,nistnrc,wtc]
  *        [--cells 0.20,0.27,0.34] [--solver vorticity=6,cfl=1] [--jobs N (default 4)]
- *        [--tests REGEX] [--json out.json] [--summary out.json]
+ *        [--shift dx,dy] [--tests REGEX] [--json out.json] [--summary out.json]
  *
  * --tests filters "dataset/test" ids (e.g. "steckler/(14|410|610)$");
  * --summary file.json recomputes and prints the statistics of an earlier
@@ -262,6 +262,10 @@ export const PLAN = Object.freeze({
   // Added 2026-11-13 (plan 15.4; prepared, held out, not yet run): fsri's run with Suppression in Burner Off's
   // place (validation-data.mjs fsriChairs); its data file lists the choices to record in the plan before a run.
   "fsri-chairs": { horizon: (t) => t.horizon },
+  // Added 2026-12-08 (egress-calibration-plan-2026-12-06.md, Addendum 1, Stage V smoke):
+  "fm-datacenter": { horizon: (t) => t.horizon ?? 1000, skipCells: [0.2] },
+  hasenheide: { horizon: (t) => t.horizon ?? 600, skipCells: [0.2] },
+  "faa-cargo": { horizon: (t) => t.horizon ?? 180 },
 });
 
 /** The independent test series and what makes each independent (plan section 12). */
@@ -275,6 +279,9 @@ export const SERIES = Object.freeze({
   ulnist: "NIST at UL 2012, Opert; gas fires in a 6.1 x 4.3 m room with a door and ceiling vents, first interval (NIST's fire fighting group; UL's building)",
   fse: "NIST 2008, Lock et al.; an ISO 9705 room, the tests with doors of 0.4 m or more, first window",
   "fsri-chairs": "UL FSRI 2018, Willi et al.; one upholstered chair or sofa in fsri's room, door open, its measured heat release prescribed (fsri's laboratory and room: a series, no new laboratory; plan 15.4)",
+  "fm-datacenter": "FM Global / FPRF 2014; 4 propylene fires in a 78/265 ACH forced-airflow data center mockup (Stage V calibration; physical caveats in data file)",
+  hasenheide: "BCL/VIB Leipzig 2025-2026, Osburg et al.; 14 heptane fires in a three-room apartment, 2.3 m LEM paths (Stage V held out; CC BY 4.0)",
+  "faa-cargo": "FAA 2003-2008, Blake and Suo-Anttila; 3 mixed-polymer fires in a B707 cargo hold, 6 transmission paths (Stage V second held-out set)",
 });
 
 /**
@@ -282,7 +289,7 @@ export const SERIES = Object.freeze({
  * one. The verdict counts series (12.6); the laboratories of the in-band
  * series are reported beside it.
  */
-export const LAB = Object.freeze({ steckler: "NBS/NIST", nbs: "NBS/NIST", nistnrc: "NBS/NIST", wtc: "NBS/NIST", atf: "ATF", fsri: "UL FSRI", ulnist: "NBS/NIST", delco: "NBS/NIST", fse: "NBS/NIST", "fsri-chairs": "UL FSRI" });
+export const LAB = Object.freeze({ steckler: "NBS/NIST", nbs: "NBS/NIST", nistnrc: "NBS/NIST", wtc: "NBS/NIST", atf: "ATF", fsri: "UL FSRI", ulnist: "NBS/NIST", delco: "NBS/NIST", fse: "NBS/NIST", "fsri-chairs": "UL FSRI", "fm-datacenter": "FM Global", hasenheide: "BCL/VIB", "faa-cargo": "FAA" });
 
 /** Which sigma_E (lib/stats.mjs SIGMA_E) each quantity takes. */
 // doorMassFlow takes the velocity's 0.08: the guide gives none for a mass flow (this project's assumption, 2026-11-12).
@@ -332,7 +339,7 @@ async function runCase(c) {
   const t0 = performance.now();
   const { test: T, h, horizon, dataset } = c;
   const geo = { ...T.geometry, fire: [] };
-  const G = L.gridFor(geo, h, VX, { snap: c.snap });
+  const G = L.gridFor(geo, h, VX, { snap: c.snap, ...(c.shift ? { shift: c.shift } : {}) });
   const { grid, solid } = G;
   const KELVIN = 273.15;
   const Ta = T.ambientC + KELVIN;
@@ -950,7 +957,7 @@ async function runCase(c) {
         if (!p.cell || !series) return;
         const pre = M.times.map((t, iq) => (t <= 0 && series[iq] != null && series[iq] > 0.01 ? series[iq] : null)).filter((x) => x != null);
         const x0 = pre.length ? pre.reduce((a, b) => a + b, 0) / pre.length : p.quantity === "o2" ? 0.209 : 0;
-        let best = null, bestM = null;
+        let best = null, bestM = null, sum = 0, sumM = 0, count = 0;
         for (const [t, iq] of inWindow(T.windows[p.quantity])) {
           const rows = at(t, pointV[q].map((x) => [x]));
           const meas = series[iq];
@@ -958,10 +965,18 @@ async function runCase(c) {
           const mv = mean(rows)[0];
           const model = p.quantity === "o2" ? x0O2 - mv : p.quantity === "co2" || p.quantity === "smoke" || p.quantity === "soot" ? mv : mv - Ta;
           const measured = p.quantity === "o2" ? x0 - meas : p.quantity === "co2" || p.quantity === "smoke" || p.quantity === "soot" ? meas - x0 : meas - T.ambientC;
-          best = best == null ? model : Math.max(best, model);
-          bestM = bestM == null ? measured : Math.max(bestM, measured);
+          if (p.metric === "mean") {
+            sum += model;
+            sumM += measured;
+            count += 1;
+          } else {
+            best = best == null ? model : Math.max(best, model);
+            bestM = bestM == null ? measured : Math.max(bestM, measured);
+          }
         }
-        push(p.quantity, p.id, best, bestM, { moved: p.cell.moved });
+        const mVal = p.metric === "mean" ? (count ? sum / count : null) : best;
+        const eVal = p.metric === "mean" ? (count ? sumM / count : null) : bestM;
+        push(p.quantity, p.id, mVal, eVal, { moved: p.cell.moved });
       });
     }
   }
@@ -985,6 +1000,7 @@ async function runCase(c) {
     // The voxeliser's rule (plan 13.21) and the trees' (plan 13.22).
     snap: c.snap ?? "seal",
     pockets: c.pockets ?? "drop",
+    ...(c.shift ? { shift: c.shift } : {}),
     grid: [grid.nx, grid.ny, grid.nz],
     cells: grid.cells,
     openCells: solid.reduce((a, s) => a + (s ? 0 : 1), 0),
@@ -1334,6 +1350,14 @@ async function main() {
   const pocketRule = flag("--pockets", "drop");
   if (!["seal", "nearest", "holes"].includes(snapRule)) throw new Error(`--snap ${snapRule}: seal, nearest or holes`);
   if (!["drop", "keep"].includes(pocketRule)) throw new Error(`--pockets ${pocketRule}: drop or keep`);
+  // --shift dx,dy (TASK-019): translate FDS geometry by (dx, dy) m against the grid planes (shifts grid origin by -dx, -dy mod h).
+  const shiftRaw = flag("--shift", null);
+  let shift = null;
+  if (shiftRaw != null) {
+    const parts = shiftRaw.split(",").map(Number);
+    if (parts.length !== 2 || !parts.every(Number.isFinite)) throw new Error(`--shift ${shiftRaw}: expected dx,dy in metres (two finite numbers)`);
+    if (parts[0] !== 0 || parts[1] !== 0) shift = parts;
+  }
   // --surface-emit-floor (plan 13.26, item 11) acts only with item 10: refused without --surface-ray-start.
   const surfaceEmitFloorOn = args.includes("--surface-emit-floor");
   if (surfaceEmitFloorOn && !args.includes("--surface-ray-start")) throw new Error("--surface-emit-floor needs --surface-ray-start: item 11 acts only with item 10 (plan 13.26)");
@@ -1434,7 +1458,7 @@ async function main() {
         const bb = T.geometry.meshes.reduce((a, m) => [Math.min(a[0], m[0]), Math.max(a[1], m[1]), Math.min(a[2], m[2]), Math.max(a[3], m[3]), Math.min(a[4], m[4]), Math.max(a[5], m[5])], [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]);
         const vol = (bb[1] - bb[0] + 2 * h) * (bb[3] - bb[2] + 2 * h) * (bb[5] - bb[4] + 2 * h);
         const cost = (vol / h ** 3) * horizon * Math.max(2, Math.sqrt(T.burner.peakW / 1e5));
-        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}), ...(oxygenLimitOn ? { oxygenLimit: true } : {}), ...(twoStepCOOn ? { twoStepCO: true } : {}), ...(burnerVapourOn ? { burnerVapour: true } : {}), ...(vapourMixingOn ? { vapourMixing: true } : {}) });
+        cases.push({ id: `${id}@${h}`, dataset: d, test: T, h, horizon, solver, steadyFrom: plan.steadyFrom, cost, core: snapshot.core, walls, fuelRule, wallLayers, leakage: leakageOn, snap: snapRule, pockets: pocketRule, ...(shift ? { shift } : {}), surfaceRayStart: surfaceRayStartOn, surfaceEmitFloor: surfaceEmitFloorOn, burnerFlameRays: burnerFlameRaysOn, flameRadiantOnce: flameRadiantOnceOn, gasRadiation: gasRadiationOn, gasTables: gasTablesFile ? path.resolve(gasTablesFile) : null, sourceExpansion: sourceExpansionOn, burnoutHeat: burnoutHeatOn, ...(storeBeadOn ? { storeBead: true } : {}), ...(pressureStatsOn ? { pressureStats: true } : {}), ...(storeSpeciesOn ? { storeSpecies: true } : {}), ...(oxygenLimitOn ? { oxygenLimit: true } : {}), ...(twoStepCOOn ? { twoStepCO: true } : {}), ...(burnerVapourOn ? { burnerVapour: true } : {}), ...(vapourMixingOn ? { vapourMixing: true } : {}) });
       }
     }
   }
@@ -1484,7 +1508,7 @@ async function main() {
     wallSeconds: (performance.now() - t0) / 1000,
     git: { ...git, solverRev: snapshot.rev, snapshotDigests: snapshot.digests, snapshotLfDigests: snapshot.lfDigests, harnessDigests: snapshot.harnessDigests },
     solver: { overrides: solver, defaults: { ...F.DEFAULTS }, health: { ...F.HEALTH } },
-    settings: { datasets, cells: cellsArg, tests: only, snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : snapRule === "holes" ? "holes: the seal rule, then each HOLE and open vent to its nearest cell planes (snapHoles, 2026-12-01)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), ...(twoStepCOOn ? { twoStepCO: "on: the burner's fuel burns in two steps, to CO first (--two-step-co; plan 16.61, item 5)" } : {}), ...(burnerVapourOn ? { burnerVapour: "on: the burner's unburnt fuel becomes vapour in its cells, carried and burnt by the gas (--burner-vapour)" } : {}), ...(vapourMixingOn ? { vapourMixing: "on: the burner's vapour burns at least at FDS's mixing rate (--vapour-mixing)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
+    settings: { datasets, cells: cellsArg, tests: only, ...(shift ? { shift } : {}), snap: snapRule === "nearest" ? "nearest: every face to its nearest cell plane (plan 13.21)" : snapRule === "holes" ? "holes: the seal rule, then each HOLE and open vent to its nearest cell planes (snapHoles, 2026-12-01)" : "seal (the voxeliser's rule before plan 13.21)", pockets: pocketRule === "keep" ? "kept (the trees as before plan 13.22)" : "a tree ends below its first pocket (plan 13.22)", fuel: fuelRule === "app" ? "class A, CO2 per joule matched (diagnostic)" : "each test's own fuel: heat of combustion and yields (plan 12.9)", walls: walls === "stone" ? "the solver's stone (diagnostic)" : `each test's own surfaces from its FDS input, areal heat capacity matched over one cell${wallLayers ? "; and their layers passed to the solver (--wall-layers)" : " (lumped; no layers passed)"}`, surfaceRayStart: surfaceRayStartOn ? "on: a surface's rays start on its emitting face (--surface-ray-start; plan 13.25, item 10)" : "off", surfaceEmitFloor: surfaceEmitFloorOn ? "on: a surface emits from just above ambient (--surface-emit-floor; plan 13.26, item 11)" : "off", burnerFlameRays: burnerFlameRaysOn ? "on: the burner's radiant part leaves from its flame (--burner-flame-rays; plan 16.10, item 12)" : "off", flameRadiantOnce: flameRadiantOnceOn ? "on: the burner's flame radiates its radiant fraction once (--flame-radiant-once; plan 16.14, item 14)" : "off", ...(gasRadiationOn ? { gasRadiation: "on: the gas's CO2 and H2O radiate, on the CPU (--gas-radiation; plan 16.43, item 8, second attempt)" } : {}), sourceExpansion: sourceExpansionOn ? "on: the gas a source adds pushes out the gas it displaces (--source-expansion; plan 16.19, item 16)" : "off", ...(burnoutHeatOn ? { burnoutHeat: "on: burn-out's last heat to the cell's gas, and no flame front from a solid of no capacity (--burnout-heat; plan 16.33, item 18)" } : {}), ...(storeBeadOn ? { storeBead: "on: each temperature device's gas temperature, gas speed and nearest wall surface temperature stored each second (--store-bead; plan 16.61, item 3)" } : {}), ...(pressureStatsOn ? { pressureStats: "on: each run records the pressure step's sweeps and the divergence error it leaves (--pressure-stats; plan 16.61, item 1)" } : {}), ...(storeSpeciesOn ? { storeSpecies: "on: each run keeps series.species, the model's temperature, soot density, CO, CO2 and O2 each second at the head-height cells and at the analysers' and smoke meters' cells (--store-species; plan 16.54; lib/species.mjs); nothing stored is compared" } : {}), ...(oxygenLimitOn ? { oxygenLimit: "on: no gas fuel burns under FDS's oxygen limit for its fuel (--oxygen-limit; plan 16.61, item 4)" } : {}), ...(twoStepCOOn ? { twoStepCO: "on: the burner's fuel burns in two steps, to CO first (--two-step-co; plan 16.61, item 5)" } : {}), ...(burnerVapourOn ? { burnerVapour: "on: the burner's unburnt fuel becomes vapour in its cells, carried and burnt by the gas (--burner-vapour)" } : {}), ...(vapourMixingOn ? { vapourMixing: "on: the burner's vapour burns at least at FDS's mixing rate (--vapour-mixing)" } : {}), plan: Object.fromEntries(Object.entries(PLAN).map(([k, v]) => [k, { horizon: String(v.horizon), steadyFrom: v.steadyFrom ?? null, skipCells: v.skipCells ?? [] }])), skipped, series: SERIES, verdictRule: VERDICT, claimRule: CLAIM, sigmaE: S.SIGMA_E, measures: Object.fromEntries(Object.entries(measures).map(([d, q]) => [d, [...q]])) },
     runs,
   };
   await bothWays(report, S, measures, Object.fromEntries(cases.map((cs) => [`${cs.dataset}/${cs.test.id}`, cs.test])), Rsnap);

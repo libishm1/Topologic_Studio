@@ -1,0 +1,3231 @@
+{
+  "generated": "2026-12-08",
+  "tool": "tools/validation/m1-calibrate-and-eval.mjs",
+  "plan": "wiki/research/egress-calibration-plan-2026-12-06.md, Stage M1 and Addendum 1",
+  "defaultsUnchanged": true,
+  "calibratedPreset": {
+    "corridorFlow": 2.3,
+    "corridorBoundary": 0.1
+  },
+  "calibration": {
+    "chosenPassage": {
+      "corridorFlow": 2.3,
+      "corridorBoundary": 0.1
+    },
+    "chosenReading": {
+      "centre": "ahead",
+      "radius": 1,
+      "area": "all",
+      "floor": 0.15,
+      "changedFromDefault": 0,
+      "tiedCountWithin5PctJ": 7
+    },
+    "passageGridTop5": [
+      {
+        "corridorFlow": 2.3,
+        "corridorBoundary": 0.1,
+        "inBand": 13,
+        "inBandWidths": 10,
+        "objectiveJ": 0.0645,
+        "rmsRelErrorPct": 5.86
+      },
+      {
+        "corridorFlow": 2.1,
+        "corridorBoundary": 0.05,
+        "inBand": 13,
+        "inBandWidths": 10,
+        "objectiveJ": 0.0821,
+        "rmsRelErrorPct": 6.39
+      },
+      {
+        "corridorFlow": 1.9,
+        "corridorBoundary": 0,
+        "inBand": 13,
+        "inBandWidths": 10,
+        "objectiveJ": 0.0917,
+        "rmsRelErrorPct": 6.57
+      },
+      {
+        "corridorFlow": 2.4,
+        "corridorBoundary": 0.1,
+        "inBand": 13,
+        "inBandWidths": 10,
+        "objectiveJ": 0.0965,
+        "rmsRelErrorPct": 6.87
+      },
+      {
+        "corridorFlow": 2.2,
+        "corridorBoundary": 0.05,
+        "inBand": 13,
+        "inBandWidths": 10,
+        "objectiveJ": 0.1339,
+        "rmsRelErrorPct": 7.51
+      }
+    ],
+    "densityGridCount": 36
+  },
+  "results": {
+    "default": {
+      "options": {
+        "passageFlow": false,
+        "densityReading": null
+      },
+      "caserne2006": {
+        "inBand": 0,
+        "total": 13,
+        "inBandWidths": 0,
+        "widthCount": 10,
+        "pass": false,
+        "objectiveJ": 3.9811,
+        "rmsRelErrorPct": 39.98,
+        "runs": [
+          {
+            "run": "b090",
+            "series": "width",
+            "widthM": 0.9,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.296,
+            "measuredJs": 1.751,
+            "band10to90": [
+              1.479,
+              2.102
+            ],
+            "relErrorPct": -26,
+            "insideBand": false
+          },
+          {
+            "run": "b100",
+            "series": "width",
+            "widthM": 1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.169,
+            "measuredJs": 1.849,
+            "band10to90": [
+              1.56,
+              2.21
+            ],
+            "relErrorPct": -36.8,
+            "insideBand": false
+          },
+          {
+            "run": "b110",
+            "series": "width",
+            "widthM": 1.1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.054,
+            "measuredJs": 1.814,
+            "band10to90": [
+              1.604,
+              2.223
+            ],
+            "relErrorPct": -41.9,
+            "insideBand": false
+          },
+          {
+            "run": "b120",
+            "series": "width",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.974,
+            "measuredJs": 1.904,
+            "band10to90": [
+              1.614,
+              2.456
+            ],
+            "relErrorPct": -48.8,
+            "insideBand": false
+          },
+          {
+            "run": "b140",
+            "series": "width",
+            "widthM": 1.4,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.314,
+            "measuredJs": 1.947,
+            "band10to90": [
+              1.64,
+              2.36
+            ],
+            "relErrorPct": -32.5,
+            "insideBand": false
+          },
+          {
+            "run": "b160",
+            "series": "width",
+            "widthM": 1.6,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.145,
+            "measuredJs": 1.815,
+            "band10to90": [
+              1.482,
+              2.366
+            ],
+            "relErrorPct": -36.9,
+            "insideBand": false
+          },
+          {
+            "run": "b180",
+            "series": "width",
+            "widthM": 1.8,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.408,
+            "measuredJs": 1.991,
+            "band10to90": [
+              1.666,
+              2.626
+            ],
+            "relErrorPct": -29.3,
+            "insideBand": false
+          },
+          {
+            "run": "b200",
+            "series": "width",
+            "widthM": 2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.309,
+            "measuredJs": 1.795,
+            "band10to90": [
+              1.336,
+              2.485
+            ],
+            "relErrorPct": -27.1,
+            "insideBand": false
+          },
+          {
+            "run": "b220",
+            "series": "width",
+            "widthM": 2.2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.166,
+            "measuredJs": 1.941,
+            "band10to90": [
+              1.52,
+              2.623
+            ],
+            "relErrorPct": -39.9,
+            "insideBand": false
+          },
+          {
+            "run": "b250",
+            "series": "width",
+            "widthM": 2.5,
+            "lengthM": 4,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.305,
+            "measuredJs": 2.13,
+            "band10to90": [
+              1.625,
+              2.786
+            ],
+            "relErrorPct": -38.7,
+            "insideBand": false
+          },
+          {
+            "run": "l0",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 0.06,
+            "latticeWidthM": 1,
+            "modelJs": 1.045,
+            "measuredJs": 2.248,
+            "band10to90": [
+              1.866,
+              2.788
+            ],
+            "relErrorPct": -53.5,
+            "insideBand": false
+          },
+          {
+            "run": "l2",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 2,
+            "latticeWidthM": 1,
+            "modelJs": 0.974,
+            "measuredJs": 1.89,
+            "band10to90": [
+              1.634,
+              2.196
+            ],
+            "relErrorPct": -48.5,
+            "insideBand": false
+          },
+          {
+            "run": "l4",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.974,
+            "measuredJs": 1.872,
+            "band10to90": [
+              1.588,
+              2.366
+            ],
+            "relErrorPct": -48,
+            "insideBand": false
+          }
+        ]
+      },
+      "hermes2009": {
+        "inBand": 0,
+        "total": 5,
+        "inBandWidths": 0,
+        "widthCount": 5,
+        "pass": false,
+        "objectiveJ": 5.3341,
+        "rmsRelErrorPct": 45.64,
+        "runs": [
+          {
+            "run": "ao-240-400",
+            "series": "width",
+            "widthM": 2.4,
+            "lengthM": 1,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.383,
+            "measuredJs": 2.523,
+            "band10to90": [
+              2.153,
+              2.977
+            ],
+            "relErrorPct": -45.2,
+            "insideBand": false
+          },
+          {
+            "run": "ao-300-400",
+            "series": "width",
+            "widthM": 3,
+            "lengthM": 1,
+            "latticeWidthM": 3,
+            "modelJs": 1.373,
+            "measuredJs": 2.387,
+            "band10to90": [
+              1.998,
+              2.918
+            ],
+            "relErrorPct": -42.5,
+            "insideBand": false
+          },
+          {
+            "run": "ao-360-400",
+            "series": "width",
+            "widthM": 3.6,
+            "lengthM": 1,
+            "latticeWidthM": 3.5,
+            "modelJs": 1.327,
+            "measuredJs": 2.485,
+            "band10to90": [
+              2.075,
+              2.989
+            ],
+            "relErrorPct": -46.6,
+            "insideBand": false
+          },
+          {
+            "run": "ao-440-400",
+            "series": "width",
+            "widthM": 4.4,
+            "lengthM": 1,
+            "latticeWidthM": 4.5,
+            "modelJs": 1.411,
+            "measuredJs": 2.463,
+            "band10to90": [
+              2.06,
+              3.073
+            ],
+            "relErrorPct": -42.7,
+            "insideBand": false
+          },
+          {
+            "run": "ao-500-400",
+            "series": "width",
+            "widthM": 5,
+            "lengthM": 1,
+            "latticeWidthM": 5,
+            "modelJs": 1.362,
+            "measuredJs": 2.763,
+            "band10to90": [
+              2.121,
+              3.637
+            ],
+            "relErrorPct": -50.7,
+            "insideBand": false
+          }
+        ]
+      },
+      "corridor2009": {
+        "lengthM": 60,
+        "totalSamples": 969,
+        "byDataset": {
+          "open2009": {
+            "passBins": 3,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 27.7,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 62,
+                "modelMeanSpeed": 1.169,
+                "measuredMedianSpeed": 1.46,
+                "relErrorPct": -19.9,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 76,
+                "modelMeanSpeed": 1.138,
+                "measuredMedianSpeed": 1.413,
+                "relErrorPct": -19.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 1.089,
+                "measuredMedianSpeed": 1.356,
+                "relErrorPct": -19.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.058,
+                "measuredMedianSpeed": 1.227,
+                "relErrorPct": -13.8,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.98,
+                "measuredMedianSpeed": 1.159,
+                "relErrorPct": -15.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.919,
+                "measuredMedianSpeed": 1.028,
+                "relErrorPct": -10.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 0.827,
+                "measuredMedianSpeed": 0.841,
+                "relErrorPct": -1.7,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 71,
+                "modelMeanSpeed": 0.732,
+                "measuredMedianSpeed": 0.573,
+                "relErrorPct": 27.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 51,
+                "modelMeanSpeed": 0.592,
+                "measuredMedianSpeed": 0.514,
+                "relErrorPct": 15.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.496,
+                "measuredMedianSpeed": 0.389,
+                "relErrorPct": 27.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.4,
+                "measuredMedianSpeed": 0.318,
+                "relErrorPct": 25.6,
+                "within15Pct": false
+              }
+            ]
+          },
+          "closed2009": {
+            "passBins": 4,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 100.2,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 62,
+                "modelMeanSpeed": 1.169,
+                "measuredMedianSpeed": 1.275,
+                "relErrorPct": -8.3,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 76,
+                "modelMeanSpeed": 1.138,
+                "measuredMedianSpeed": 1.292,
+                "relErrorPct": -11.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 1.089,
+                "measuredMedianSpeed": 0.98,
+                "relErrorPct": 11.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.058,
+                "measuredMedianSpeed": 0.921,
+                "relErrorPct": 14.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.98,
+                "measuredMedianSpeed": 0.803,
+                "relErrorPct": 22,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.919,
+                "measuredMedianSpeed": 0.591,
+                "relErrorPct": 55.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 0.827,
+                "measuredMedianSpeed": 0.496,
+                "relErrorPct": 66.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 71,
+                "modelMeanSpeed": 0.732,
+                "measuredMedianSpeed": 0.418,
+                "relErrorPct": 75.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 51,
+                "modelMeanSpeed": 0.592,
+                "measuredMedianSpeed": 0.303,
+                "relErrorPct": 95.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.496,
+                "measuredMedianSpeed": 0.248,
+                "relErrorPct": 100.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.4,
+                "measuredMedianSpeed": 0.219,
+                "relErrorPct": 82.4,
+                "within15Pct": false
+              }
+            ]
+          },
+          "combined": {
+            "passBins": 3,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 60.7,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 62,
+                "modelMeanSpeed": 1.169,
+                "measuredMedianSpeed": 1.394,
+                "relErrorPct": -16.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 76,
+                "modelMeanSpeed": 1.138,
+                "measuredMedianSpeed": 1.385,
+                "relErrorPct": -17.8,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 1.089,
+                "measuredMedianSpeed": 1.297,
+                "relErrorPct": -16.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.058,
+                "measuredMedianSpeed": 1.139,
+                "relErrorPct": -7.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.98,
+                "measuredMedianSpeed": 0.923,
+                "relErrorPct": 6.2,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.919,
+                "measuredMedianSpeed": 0.813,
+                "relErrorPct": 13.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 0.827,
+                "measuredMedianSpeed": 0.685,
+                "relErrorPct": 20.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 71,
+                "modelMeanSpeed": 0.732,
+                "measuredMedianSpeed": 0.502,
+                "relErrorPct": 45.8,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 51,
+                "modelMeanSpeed": 0.592,
+                "measuredMedianSpeed": 0.415,
+                "relErrorPct": 42.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.496,
+                "measuredMedianSpeed": 0.309,
+                "relErrorPct": 60.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.4,
+                "measuredMedianSpeed": 0.28,
+                "relErrorPct": 42.7,
+                "within15Pct": false
+              }
+            ]
+          }
+        }
+      },
+      "heldOutPass": false
+    },
+    "sfpePassage": {
+      "options": {
+        "passageFlow": true,
+        "densityReading": null
+      },
+      "caserne2006": {
+        "inBand": 0,
+        "total": 13,
+        "inBandWidths": 0,
+        "widthCount": 10,
+        "pass": false,
+        "objectiveJ": 6.7943,
+        "rmsRelErrorPct": 51.93,
+        "runs": [
+          {
+            "run": "b090",
+            "series": "width",
+            "widthM": 0.9,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.731,
+            "measuredJs": 1.751,
+            "band10to90": [
+              1.479,
+              2.102
+            ],
+            "relErrorPct": -58.3,
+            "insideBand": false
+          },
+          {
+            "run": "b100",
+            "series": "width",
+            "widthM": 1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.789,
+            "measuredJs": 1.849,
+            "band10to90": [
+              1.56,
+              2.21
+            ],
+            "relErrorPct": -57.3,
+            "insideBand": false
+          },
+          {
+            "run": "b110",
+            "series": "width",
+            "widthM": 1.1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.837,
+            "measuredJs": 1.814,
+            "band10to90": [
+              1.604,
+              2.223
+            ],
+            "relErrorPct": -53.9,
+            "insideBand": false
+          },
+          {
+            "run": "b120",
+            "series": "width",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.877,
+            "measuredJs": 1.904,
+            "band10to90": [
+              1.614,
+              2.456
+            ],
+            "relErrorPct": -53.9,
+            "insideBand": false
+          },
+          {
+            "run": "b140",
+            "series": "width",
+            "widthM": 1.4,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 0.939,
+            "measuredJs": 1.947,
+            "band10to90": [
+              1.64,
+              2.36
+            ],
+            "relErrorPct": -51.7,
+            "insideBand": false
+          },
+          {
+            "run": "b160",
+            "series": "width",
+            "widthM": 1.6,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 0.986,
+            "measuredJs": 1.815,
+            "band10to90": [
+              1.482,
+              2.366
+            ],
+            "relErrorPct": -45.7,
+            "insideBand": false
+          },
+          {
+            "run": "b180",
+            "series": "width",
+            "widthM": 1.8,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.023,
+            "measuredJs": 1.991,
+            "band10to90": [
+              1.666,
+              2.626
+            ],
+            "relErrorPct": -48.6,
+            "insideBand": false
+          },
+          {
+            "run": "b200",
+            "series": "width",
+            "widthM": 2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.051,
+            "measuredJs": 1.795,
+            "band10to90": [
+              1.336,
+              2.485
+            ],
+            "relErrorPct": -41.4,
+            "insideBand": false
+          },
+          {
+            "run": "b220",
+            "series": "width",
+            "widthM": 2.2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.076,
+            "measuredJs": 1.941,
+            "band10to90": [
+              1.52,
+              2.623
+            ],
+            "relErrorPct": -44.6,
+            "insideBand": false
+          },
+          {
+            "run": "b250",
+            "series": "width",
+            "widthM": 2.5,
+            "lengthM": 4,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.104,
+            "measuredJs": 2.13,
+            "band10to90": [
+              1.625,
+              2.786
+            ],
+            "relErrorPct": -48.2,
+            "insideBand": false
+          },
+          {
+            "run": "l0",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 0.06,
+            "latticeWidthM": 1,
+            "modelJs": 0.877,
+            "measuredJs": 2.248,
+            "band10to90": [
+              1.866,
+              2.788
+            ],
+            "relErrorPct": -61,
+            "insideBand": false
+          },
+          {
+            "run": "l2",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 2,
+            "latticeWidthM": 1,
+            "modelJs": 0.877,
+            "measuredJs": 1.89,
+            "band10to90": [
+              1.634,
+              2.196
+            ],
+            "relErrorPct": -53.6,
+            "insideBand": false
+          },
+          {
+            "run": "l4",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 0.877,
+            "measuredJs": 1.872,
+            "band10to90": [
+              1.588,
+              2.366
+            ],
+            "relErrorPct": -53.1,
+            "insideBand": false
+          }
+        ]
+      },
+      "hermes2009": {
+        "inBand": 0,
+        "total": 5,
+        "inBandWidths": 0,
+        "widthCount": 5,
+        "pass": false,
+        "objectiveJ": 7.6246,
+        "rmsRelErrorPct": 53.95,
+        "runs": [
+          {
+            "run": "ao-240-400",
+            "series": "width",
+            "widthM": 2.4,
+            "lengthM": 1,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.096,
+            "measuredJs": 2.523,
+            "band10to90": [
+              2.153,
+              2.977
+            ],
+            "relErrorPct": -56.5,
+            "insideBand": false
+          },
+          {
+            "run": "ao-300-400",
+            "series": "width",
+            "widthM": 3,
+            "lengthM": 1,
+            "latticeWidthM": 3,
+            "modelJs": 1.14,
+            "measuredJs": 2.387,
+            "band10to90": [
+              1.998,
+              2.918
+            ],
+            "relErrorPct": -52.2,
+            "insideBand": false
+          },
+          {
+            "run": "ao-360-400",
+            "series": "width",
+            "widthM": 3.6,
+            "lengthM": 1,
+            "latticeWidthM": 3.5,
+            "modelJs": 1.167,
+            "measuredJs": 2.485,
+            "band10to90": [
+              2.075,
+              2.989
+            ],
+            "relErrorPct": -53,
+            "insideBand": false
+          },
+          {
+            "run": "ao-440-400",
+            "series": "width",
+            "widthM": 4.4,
+            "lengthM": 1,
+            "latticeWidthM": 4.5,
+            "modelJs": 1.195,
+            "measuredJs": 2.463,
+            "band10to90": [
+              2.06,
+              3.073
+            ],
+            "relErrorPct": -51.5,
+            "insideBand": false
+          },
+          {
+            "run": "ao-500-400",
+            "series": "width",
+            "widthM": 5,
+            "lengthM": 1,
+            "latticeWidthM": 5,
+            "modelJs": 1.209,
+            "measuredJs": 2.763,
+            "band10to90": [
+              2.121,
+              3.637
+            ],
+            "relErrorPct": -56.2,
+            "insideBand": false
+          }
+        ]
+      },
+      "corridor2009": {
+        "lengthM": 60,
+        "totalSamples": 970,
+        "byDataset": {
+          "open2009": {
+            "passBins": 2,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 39.3,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.064,
+                "measuredMedianSpeed": 1.46,
+                "relErrorPct": -27.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.006,
+                "measuredMedianSpeed": 1.413,
+                "relErrorPct": -28.8,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.977,
+                "measuredMedianSpeed": 1.356,
+                "relErrorPct": -27.9,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.887,
+                "measuredMedianSpeed": 1.227,
+                "relErrorPct": -27.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 69,
+                "modelMeanSpeed": 0.759,
+                "measuredMedianSpeed": 1.159,
+                "relErrorPct": -34.5,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.624,
+                "measuredMedianSpeed": 1.028,
+                "relErrorPct": -39.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 0.562,
+                "measuredMedianSpeed": 0.841,
+                "relErrorPct": -33.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 68,
+                "modelMeanSpeed": 0.472,
+                "measuredMedianSpeed": 0.573,
+                "relErrorPct": -17.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 58,
+                "modelMeanSpeed": 0.425,
+                "measuredMedianSpeed": 0.514,
+                "relErrorPct": -17.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.356,
+                "measuredMedianSpeed": 0.389,
+                "relErrorPct": -8.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.31,
+                "measuredMedianSpeed": 0.318,
+                "relErrorPct": -2.4,
+                "within15Pct": true
+              }
+            ]
+          },
+          "closed2009": {
+            "passBins": 6,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 43.4,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.064,
+                "measuredMedianSpeed": 1.275,
+                "relErrorPct": -16.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.006,
+                "measuredMedianSpeed": 1.292,
+                "relErrorPct": -22.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.977,
+                "measuredMedianSpeed": 0.98,
+                "relErrorPct": -0.3,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.887,
+                "measuredMedianSpeed": 0.921,
+                "relErrorPct": -3.7,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 69,
+                "modelMeanSpeed": 0.759,
+                "measuredMedianSpeed": 0.803,
+                "relErrorPct": -5.5,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.624,
+                "measuredMedianSpeed": 0.591,
+                "relErrorPct": 5.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 0.562,
+                "measuredMedianSpeed": 0.496,
+                "relErrorPct": 13.2,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 68,
+                "modelMeanSpeed": 0.472,
+                "measuredMedianSpeed": 0.418,
+                "relErrorPct": 12.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 58,
+                "modelMeanSpeed": 0.425,
+                "measuredMedianSpeed": 0.303,
+                "relErrorPct": 40.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.356,
+                "measuredMedianSpeed": 0.248,
+                "relErrorPct": 43.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.31,
+                "measuredMedianSpeed": 0.219,
+                "relErrorPct": 41.7,
+                "within15Pct": false
+              }
+            ]
+          },
+          "combined": {
+            "passBins": 3,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 27.4,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.064,
+                "measuredMedianSpeed": 1.394,
+                "relErrorPct": -23.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 1.006,
+                "measuredMedianSpeed": 1.385,
+                "relErrorPct": -27.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.977,
+                "measuredMedianSpeed": 1.297,
+                "relErrorPct": -24.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.887,
+                "measuredMedianSpeed": 1.139,
+                "relErrorPct": -22.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 69,
+                "modelMeanSpeed": 0.759,
+                "measuredMedianSpeed": 0.923,
+                "relErrorPct": -17.8,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.624,
+                "measuredMedianSpeed": 0.813,
+                "relErrorPct": -23.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 64,
+                "modelMeanSpeed": 0.562,
+                "measuredMedianSpeed": 0.685,
+                "relErrorPct": -18,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 68,
+                "modelMeanSpeed": 0.472,
+                "measuredMedianSpeed": 0.502,
+                "relErrorPct": -6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 58,
+                "modelMeanSpeed": 0.425,
+                "measuredMedianSpeed": 0.415,
+                "relErrorPct": 2.5,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.356,
+                "measuredMedianSpeed": 0.309,
+                "relErrorPct": 15.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 65,
+                "modelMeanSpeed": 0.31,
+                "measuredMedianSpeed": 0.28,
+                "relErrorPct": 10.8,
+                "within15Pct": true
+              }
+            ]
+          }
+        }
+      },
+      "heldOutPass": false
+    },
+    "m1Calibrated": {
+      "options": {
+        "passageFlow": "calibrated",
+        "densityReading": null
+      },
+      "caserne2006": {
+        "inBand": 13,
+        "total": 13,
+        "inBandWidths": 10,
+        "widthCount": 10,
+        "pass": true,
+        "objectiveJ": 0.0622,
+        "rmsRelErrorPct": 5.44,
+        "runs": [
+          {
+            "run": "b090",
+            "series": "width",
+            "widthM": 0.9,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.789,
+            "measuredJs": 1.751,
+            "band10to90": [
+              1.479,
+              2.102
+            ],
+            "relErrorPct": 2.2,
+            "insideBand": true
+          },
+          {
+            "run": "b100",
+            "series": "width",
+            "widthM": 1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.84,
+            "measuredJs": 1.849,
+            "band10to90": [
+              1.56,
+              2.21
+            ],
+            "relErrorPct": -0.5,
+            "insideBand": true
+          },
+          {
+            "run": "b110",
+            "series": "width",
+            "widthM": 1.1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.862,
+            "measuredJs": 1.814,
+            "band10to90": [
+              1.604,
+              2.223
+            ],
+            "relErrorPct": 2.7,
+            "insideBand": true
+          },
+          {
+            "run": "b120",
+            "series": "width",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.904,
+            "band10to90": [
+              1.614,
+              2.456
+            ],
+            "relErrorPct": -1.3,
+            "insideBand": true
+          },
+          {
+            "run": "b140",
+            "series": "width",
+            "widthM": 1.4,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.971,
+            "measuredJs": 1.947,
+            "band10to90": [
+              1.64,
+              2.36
+            ],
+            "relErrorPct": 1.3,
+            "insideBand": true
+          },
+          {
+            "run": "b160",
+            "series": "width",
+            "widthM": 1.6,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.86,
+            "measuredJs": 1.815,
+            "band10to90": [
+              1.482,
+              2.366
+            ],
+            "relErrorPct": 2.5,
+            "insideBand": true
+          },
+          {
+            "run": "b180",
+            "series": "width",
+            "widthM": 1.8,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 2.044,
+            "measuredJs": 1.991,
+            "band10to90": [
+              1.666,
+              2.626
+            ],
+            "relErrorPct": 2.7,
+            "insideBand": true
+          },
+          {
+            "run": "b200",
+            "series": "width",
+            "widthM": 2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.875,
+            "measuredJs": 1.795,
+            "band10to90": [
+              1.336,
+              2.485
+            ],
+            "relErrorPct": 4.5,
+            "insideBand": true
+          },
+          {
+            "run": "b220",
+            "series": "width",
+            "widthM": 2.2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.843,
+            "measuredJs": 1.941,
+            "band10to90": [
+              1.52,
+              2.623
+            ],
+            "relErrorPct": -5.1,
+            "insideBand": true
+          },
+          {
+            "run": "b250",
+            "series": "width",
+            "widthM": 2.5,
+            "lengthM": 4,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.978,
+            "measuredJs": 2.13,
+            "band10to90": [
+              1.625,
+              2.786
+            ],
+            "relErrorPct": -7.1,
+            "insideBand": true
+          },
+          {
+            "run": "l0",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 0.06,
+            "latticeWidthM": 1,
+            "modelJs": 1.886,
+            "measuredJs": 2.248,
+            "band10to90": [
+              1.866,
+              2.788
+            ],
+            "relErrorPct": -16.1,
+            "insideBand": true
+          },
+          {
+            "run": "l2",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 2,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.89,
+            "band10to90": [
+              1.634,
+              2.196
+            ],
+            "relErrorPct": -0.6,
+            "insideBand": true
+          },
+          {
+            "run": "l4",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.872,
+            "band10to90": [
+              1.588,
+              2.366
+            ],
+            "relErrorPct": 0.3,
+            "insideBand": true
+          }
+        ]
+      },
+      "hermes2009": {
+        "inBand": 0,
+        "total": 5,
+        "inBandWidths": 0,
+        "widthCount": 5,
+        "pass": false,
+        "objectiveJ": 1.2721,
+        "rmsRelErrorPct": 23.86,
+        "runs": [
+          {
+            "run": "ao-240-400",
+            "series": "width",
+            "widthM": 2.4,
+            "lengthM": 1,
+            "latticeWidthM": 2.5,
+            "modelJs": 2.05,
+            "measuredJs": 2.523,
+            "band10to90": [
+              2.153,
+              2.977
+            ],
+            "relErrorPct": -18.7,
+            "insideBand": false
+          },
+          {
+            "run": "ao-300-400",
+            "series": "width",
+            "widthM": 3,
+            "lengthM": 1,
+            "latticeWidthM": 3,
+            "modelJs": 1.977,
+            "measuredJs": 2.387,
+            "band10to90": [
+              1.998,
+              2.918
+            ],
+            "relErrorPct": -17.2,
+            "insideBand": false
+          },
+          {
+            "run": "ao-360-400",
+            "series": "width",
+            "widthM": 3.6,
+            "lengthM": 1,
+            "latticeWidthM": 3.5,
+            "modelJs": 1.926,
+            "measuredJs": 2.485,
+            "band10to90": [
+              2.075,
+              2.989
+            ],
+            "relErrorPct": -22.5,
+            "insideBand": false
+          },
+          {
+            "run": "ao-440-400",
+            "series": "width",
+            "widthM": 4.4,
+            "lengthM": 1,
+            "latticeWidthM": 4.5,
+            "modelJs": 1.921,
+            "measuredJs": 2.463,
+            "band10to90": [
+              2.06,
+              3.073
+            ],
+            "relErrorPct": -22,
+            "insideBand": false
+          },
+          {
+            "run": "ao-500-400",
+            "series": "width",
+            "widthM": 5,
+            "lengthM": 1,
+            "latticeWidthM": 5,
+            "modelJs": 1.801,
+            "measuredJs": 2.763,
+            "band10to90": [
+              2.121,
+              3.637
+            ],
+            "relErrorPct": -34.8,
+            "insideBand": false
+          }
+        ]
+      },
+      "corridor2009": {
+        "lengthM": 60,
+        "totalSamples": 964,
+        "byDataset": {
+          "open2009": {
+            "passBins": 2,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 27.3,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 48,
+                "modelMeanSpeed": 1.08,
+                "measuredMedianSpeed": 1.46,
+                "relErrorPct": -26,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 1.027,
+                "measuredMedianSpeed": 1.413,
+                "relErrorPct": -27.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 1,
+                "measuredMedianSpeed": 1.356,
+                "relErrorPct": -26.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 72,
+                "modelMeanSpeed": 0.972,
+                "measuredMedianSpeed": 1.227,
+                "relErrorPct": -20.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.923,
+                "measuredMedianSpeed": 1.159,
+                "relErrorPct": -20.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.864,
+                "measuredMedianSpeed": 1.028,
+                "relErrorPct": -16,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 92,
+                "modelMeanSpeed": 0.757,
+                "measuredMedianSpeed": 0.841,
+                "relErrorPct": -10,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 104,
+                "modelMeanSpeed": 0.667,
+                "measuredMedianSpeed": 0.573,
+                "relErrorPct": 16.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 53,
+                "modelMeanSpeed": 0.561,
+                "measuredMedianSpeed": 0.514,
+                "relErrorPct": 9.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.46,
+                "measuredMedianSpeed": 0.389,
+                "relErrorPct": 18.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 57,
+                "modelMeanSpeed": 0.386,
+                "measuredMedianSpeed": 0.318,
+                "relErrorPct": 21.4,
+                "within15Pct": false
+              }
+            ]
+          },
+          "closed2009": {
+            "passBins": 3,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 85.3,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 48,
+                "modelMeanSpeed": 1.08,
+                "measuredMedianSpeed": 1.275,
+                "relErrorPct": -15.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 1.027,
+                "measuredMedianSpeed": 1.292,
+                "relErrorPct": -20.5,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 1,
+                "measuredMedianSpeed": 0.98,
+                "relErrorPct": 2.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 72,
+                "modelMeanSpeed": 0.972,
+                "measuredMedianSpeed": 0.921,
+                "relErrorPct": 5.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.923,
+                "measuredMedianSpeed": 0.803,
+                "relErrorPct": 14.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.864,
+                "measuredMedianSpeed": 0.591,
+                "relErrorPct": 46.1,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 92,
+                "modelMeanSpeed": 0.757,
+                "measuredMedianSpeed": 0.496,
+                "relErrorPct": 52.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 104,
+                "modelMeanSpeed": 0.667,
+                "measuredMedianSpeed": 0.418,
+                "relErrorPct": 59.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 53,
+                "modelMeanSpeed": 0.561,
+                "measuredMedianSpeed": 0.303,
+                "relErrorPct": 85.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.46,
+                "measuredMedianSpeed": 0.248,
+                "relErrorPct": 85.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 57,
+                "modelMeanSpeed": 0.386,
+                "measuredMedianSpeed": 0.219,
+                "relErrorPct": 76.3,
+                "within15Pct": false
+              }
+            ]
+          },
+          "combined": {
+            "passBins": 4,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 48.7,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 48,
+                "modelMeanSpeed": 1.08,
+                "measuredMedianSpeed": 1.394,
+                "relErrorPct": -22.5,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 83,
+                "modelMeanSpeed": 1.027,
+                "measuredMedianSpeed": 1.385,
+                "relErrorPct": -25.8,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 1,
+                "measuredMedianSpeed": 1.297,
+                "relErrorPct": -22.9,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 72,
+                "modelMeanSpeed": 0.972,
+                "measuredMedianSpeed": 1.139,
+                "relErrorPct": -14.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 0.923,
+                "measuredMedianSpeed": 0.923,
+                "relErrorPct": 0,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 78,
+                "modelMeanSpeed": 0.864,
+                "measuredMedianSpeed": 0.813,
+                "relErrorPct": 6.2,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 92,
+                "modelMeanSpeed": 0.757,
+                "measuredMedianSpeed": 0.685,
+                "relErrorPct": 10.5,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 104,
+                "modelMeanSpeed": 0.667,
+                "measuredMedianSpeed": 0.502,
+                "relErrorPct": 32.9,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 53,
+                "modelMeanSpeed": 0.561,
+                "measuredMedianSpeed": 0.415,
+                "relErrorPct": 35.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 61,
+                "modelMeanSpeed": 0.46,
+                "measuredMedianSpeed": 0.309,
+                "relErrorPct": 48.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 57,
+                "modelMeanSpeed": 0.386,
+                "measuredMedianSpeed": 0.28,
+                "relErrorPct": 37.9,
+                "within15Pct": false
+              }
+            ]
+          }
+        }
+      },
+      "heldOutPass": false
+    },
+    "m1CalibratedWithRimea16Density": {
+      "options": {
+        "passageFlow": "calibrated",
+        "densityReading": "calibrated"
+      },
+      "caserne2006": {
+        "inBand": 13,
+        "total": 13,
+        "inBandWidths": 10,
+        "widthCount": 10,
+        "pass": true,
+        "objectiveJ": 0.068,
+        "rmsRelErrorPct": 5.96,
+        "runs": [
+          {
+            "run": "b090",
+            "series": "width",
+            "widthM": 0.9,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.789,
+            "measuredJs": 1.751,
+            "band10to90": [
+              1.479,
+              2.102
+            ],
+            "relErrorPct": 2.2,
+            "insideBand": true
+          },
+          {
+            "run": "b100",
+            "series": "width",
+            "widthM": 1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.84,
+            "measuredJs": 1.849,
+            "band10to90": [
+              1.56,
+              2.21
+            ],
+            "relErrorPct": -0.5,
+            "insideBand": true
+          },
+          {
+            "run": "b110",
+            "series": "width",
+            "widthM": 1.1,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.865,
+            "measuredJs": 1.814,
+            "band10to90": [
+              1.604,
+              2.223
+            ],
+            "relErrorPct": 2.8,
+            "insideBand": true
+          },
+          {
+            "run": "b120",
+            "series": "width",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.904,
+            "band10to90": [
+              1.614,
+              2.456
+            ],
+            "relErrorPct": -1.3,
+            "insideBand": true
+          },
+          {
+            "run": "b140",
+            "series": "width",
+            "widthM": 1.4,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.971,
+            "measuredJs": 1.947,
+            "band10to90": [
+              1.64,
+              2.36
+            ],
+            "relErrorPct": 1.3,
+            "insideBand": true
+          },
+          {
+            "run": "b160",
+            "series": "width",
+            "widthM": 1.6,
+            "lengthM": 4,
+            "latticeWidthM": 1.5,
+            "modelJs": 1.854,
+            "measuredJs": 1.815,
+            "band10to90": [
+              1.482,
+              2.366
+            ],
+            "relErrorPct": 2.1,
+            "insideBand": true
+          },
+          {
+            "run": "b180",
+            "series": "width",
+            "widthM": 1.8,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 2.042,
+            "measuredJs": 1.991,
+            "band10to90": [
+              1.666,
+              2.626
+            ],
+            "relErrorPct": 2.5,
+            "insideBand": true
+          },
+          {
+            "run": "b200",
+            "series": "width",
+            "widthM": 2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.981,
+            "measuredJs": 1.795,
+            "band10to90": [
+              1.336,
+              2.485
+            ],
+            "relErrorPct": 10.4,
+            "insideBand": true
+          },
+          {
+            "run": "b220",
+            "series": "width",
+            "widthM": 2.2,
+            "lengthM": 4,
+            "latticeWidthM": 2,
+            "modelJs": 1.857,
+            "measuredJs": 1.941,
+            "band10to90": [
+              1.52,
+              2.623
+            ],
+            "relErrorPct": -4.3,
+            "insideBand": true
+          },
+          {
+            "run": "b250",
+            "series": "width",
+            "widthM": 2.5,
+            "lengthM": 4,
+            "latticeWidthM": 2.5,
+            "modelJs": 1.983,
+            "measuredJs": 2.13,
+            "band10to90": [
+              1.625,
+              2.786
+            ],
+            "relErrorPct": -6.9,
+            "insideBand": true
+          },
+          {
+            "run": "l0",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 0.06,
+            "latticeWidthM": 1,
+            "modelJs": 1.885,
+            "measuredJs": 2.248,
+            "band10to90": [
+              1.866,
+              2.788
+            ],
+            "relErrorPct": -16.1,
+            "insideBand": true
+          },
+          {
+            "run": "l2",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 2,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.89,
+            "band10to90": [
+              1.634,
+              2.196
+            ],
+            "relErrorPct": -0.6,
+            "insideBand": true
+          },
+          {
+            "run": "l4",
+            "series": "length",
+            "widthM": 1.2,
+            "lengthM": 4,
+            "latticeWidthM": 1,
+            "modelJs": 1.879,
+            "measuredJs": 1.872,
+            "band10to90": [
+              1.588,
+              2.366
+            ],
+            "relErrorPct": 0.3,
+            "insideBand": true
+          }
+        ]
+      },
+      "hermes2009": {
+        "inBand": 0,
+        "total": 5,
+        "inBandWidths": 0,
+        "widthCount": 5,
+        "pass": false,
+        "objectiveJ": 1.7253,
+        "rmsRelErrorPct": 28.29,
+        "runs": [
+          {
+            "run": "ao-240-400",
+            "series": "width",
+            "widthM": 2.4,
+            "lengthM": 1,
+            "latticeWidthM": 2.5,
+            "modelJs": 2.037,
+            "measuredJs": 2.523,
+            "band10to90": [
+              2.153,
+              2.977
+            ],
+            "relErrorPct": -19.3,
+            "insideBand": false
+          },
+          {
+            "run": "ao-300-400",
+            "series": "width",
+            "widthM": 3,
+            "lengthM": 1,
+            "latticeWidthM": 3,
+            "modelJs": 1.952,
+            "measuredJs": 2.387,
+            "band10to90": [
+              1.998,
+              2.918
+            ],
+            "relErrorPct": -18.2,
+            "insideBand": false
+          },
+          {
+            "run": "ao-360-400",
+            "series": "width",
+            "widthM": 3.6,
+            "lengthM": 1,
+            "latticeWidthM": 3.5,
+            "modelJs": 1.834,
+            "measuredJs": 2.485,
+            "band10to90": [
+              2.075,
+              2.989
+            ],
+            "relErrorPct": -26.2,
+            "insideBand": false
+          },
+          {
+            "run": "ao-440-400",
+            "series": "width",
+            "widthM": 4.4,
+            "lengthM": 1,
+            "latticeWidthM": 4.5,
+            "modelJs": 1.762,
+            "measuredJs": 2.463,
+            "band10to90": [
+              2.06,
+              3.073
+            ],
+            "relErrorPct": -28.5,
+            "insideBand": false
+          },
+          {
+            "run": "ao-500-400",
+            "series": "width",
+            "widthM": 5,
+            "lengthM": 1,
+            "latticeWidthM": 5,
+            "modelJs": 1.59,
+            "measuredJs": 2.763,
+            "band10to90": [
+              2.121,
+              3.637
+            ],
+            "relErrorPct": -42.5,
+            "insideBand": false
+          }
+        ]
+      },
+      "corridor2009": {
+        "lengthM": 60,
+        "totalSamples": 966,
+        "byDataset": {
+          "open2009": {
+            "passBins": 4,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 27.7,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 1.081,
+                "measuredMedianSpeed": 1.46,
+                "relErrorPct": -25.9,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 77,
+                "modelMeanSpeed": 1.021,
+                "measuredMedianSpeed": 1.413,
+                "relErrorPct": -27.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.011,
+                "measuredMedianSpeed": 1.356,
+                "relErrorPct": -25.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 73,
+                "modelMeanSpeed": 0.949,
+                "measuredMedianSpeed": 1.227,
+                "relErrorPct": -22.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.896,
+                "measuredMedianSpeed": 1.159,
+                "relErrorPct": -22.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 101,
+                "modelMeanSpeed": 0.79,
+                "measuredMedianSpeed": 1.028,
+                "relErrorPct": -23.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.673,
+                "measuredMedianSpeed": 0.841,
+                "relErrorPct": -20,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 91,
+                "modelMeanSpeed": 0.578,
+                "measuredMedianSpeed": 0.573,
+                "relErrorPct": 0.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.465,
+                "measuredMedianSpeed": 0.514,
+                "relErrorPct": -9.5,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 0.338,
+                "measuredMedianSpeed": 0.389,
+                "relErrorPct": -13.2,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 0.274,
+                "measuredMedianSpeed": 0.318,
+                "relErrorPct": -13.9,
+                "within15Pct": true
+              }
+            ]
+          },
+          "closed2009": {
+            "passBins": 3,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 53.5,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 1.081,
+                "measuredMedianSpeed": 1.275,
+                "relErrorPct": -15.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 77,
+                "modelMeanSpeed": 1.021,
+                "measuredMedianSpeed": 1.292,
+                "relErrorPct": -21,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.011,
+                "measuredMedianSpeed": 0.98,
+                "relErrorPct": 3.2,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 73,
+                "modelMeanSpeed": 0.949,
+                "measuredMedianSpeed": 0.921,
+                "relErrorPct": 3,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.896,
+                "measuredMedianSpeed": 0.803,
+                "relErrorPct": 11.6,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 101,
+                "modelMeanSpeed": 0.79,
+                "measuredMedianSpeed": 0.591,
+                "relErrorPct": 33.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.673,
+                "measuredMedianSpeed": 0.496,
+                "relErrorPct": 35.6,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 91,
+                "modelMeanSpeed": 0.578,
+                "measuredMedianSpeed": 0.418,
+                "relErrorPct": 38.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.465,
+                "measuredMedianSpeed": 0.303,
+                "relErrorPct": 53.5,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 0.338,
+                "measuredMedianSpeed": 0.248,
+                "relErrorPct": 36.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 0.274,
+                "measuredMedianSpeed": 0.219,
+                "relErrorPct": 25,
+                "within15Pct": false
+              }
+            ]
+          },
+          "combined": {
+            "passBins": 6,
+            "totalBins": 11,
+            "pass": false,
+            "maxAbsErrPct": 26.3,
+            "bins": [
+              {
+                "densityRange": [
+                  0.25,
+                  0.5
+                ],
+                "samples": 52,
+                "modelMeanSpeed": 1.081,
+                "measuredMedianSpeed": 1.394,
+                "relErrorPct": -22.4,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.5,
+                  0.75
+                ],
+                "samples": 77,
+                "modelMeanSpeed": 1.021,
+                "measuredMedianSpeed": 1.385,
+                "relErrorPct": -26.3,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  0.75,
+                  1
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 1.011,
+                "measuredMedianSpeed": 1.297,
+                "relErrorPct": -22,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1,
+                  1.25
+                ],
+                "samples": 73,
+                "modelMeanSpeed": 0.949,
+                "measuredMedianSpeed": 1.139,
+                "relErrorPct": -16.7,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  1.25,
+                  1.5
+                ],
+                "samples": 46,
+                "modelMeanSpeed": 0.896,
+                "measuredMedianSpeed": 0.923,
+                "relErrorPct": -2.9,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.5,
+                  1.75
+                ],
+                "samples": 101,
+                "modelMeanSpeed": 0.79,
+                "measuredMedianSpeed": 0.813,
+                "relErrorPct": -2.8,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  1.75,
+                  2
+                ],
+                "samples": 86,
+                "modelMeanSpeed": 0.673,
+                "measuredMedianSpeed": 0.685,
+                "relErrorPct": -1.8,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2,
+                  2.25
+                ],
+                "samples": 91,
+                "modelMeanSpeed": 0.578,
+                "measuredMedianSpeed": 0.502,
+                "relErrorPct": 15.2,
+                "within15Pct": false
+              },
+              {
+                "densityRange": [
+                  2.25,
+                  2.5
+                ],
+                "samples": 55,
+                "modelMeanSpeed": 0.465,
+                "measuredMedianSpeed": 0.415,
+                "relErrorPct": 12.1,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.5,
+                  2.75
+                ],
+                "samples": 56,
+                "modelMeanSpeed": 0.338,
+                "measuredMedianSpeed": 0.309,
+                "relErrorPct": 9.3,
+                "within15Pct": true
+              },
+              {
+                "densityRange": [
+                  2.75,
+                  3
+                ],
+                "samples": 49,
+                "modelMeanSpeed": 0.274,
+                "measuredMedianSpeed": 0.28,
+                "relErrorPct": -2.3,
+                "within15Pct": true
+              }
+            ]
+          }
+        }
+      },
+      "heldOutPass": false
+    }
+  },
+  "corridor14mCheck": {
+    "lengthM": 14,
+    "totalSamples": 690,
+    "byDataset": {
+      "open2009": {
+        "passBins": 2,
+        "totalBins": 11,
+        "pass": false,
+        "maxAbsErrPct": 28.2,
+        "bins": [
+          {
+            "densityRange": [
+              0.25,
+              0.5
+            ],
+            "samples": 36,
+            "modelMeanSpeed": 1.049,
+            "measuredMedianSpeed": 1.46,
+            "relErrorPct": -28.2,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.5,
+              0.75
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 1.05,
+            "measuredMedianSpeed": 1.413,
+            "relErrorPct": -25.7,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.75,
+              1
+            ],
+            "samples": 38,
+            "modelMeanSpeed": 1.028,
+            "measuredMedianSpeed": 1.356,
+            "relErrorPct": -24.2,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1,
+              1.25
+            ],
+            "samples": 46,
+            "modelMeanSpeed": 0.992,
+            "measuredMedianSpeed": 1.227,
+            "relErrorPct": -19.2,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1.25,
+              1.5
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.934,
+            "measuredMedianSpeed": 1.159,
+            "relErrorPct": -19.4,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1.5,
+              1.75
+            ],
+            "samples": 52,
+            "modelMeanSpeed": 0.86,
+            "measuredMedianSpeed": 1.028,
+            "relErrorPct": -16.4,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1.75,
+              2
+            ],
+            "samples": 42,
+            "modelMeanSpeed": 0.734,
+            "measuredMedianSpeed": 0.841,
+            "relErrorPct": -12.7,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              2,
+              2.25
+            ],
+            "samples": 53,
+            "modelMeanSpeed": 0.643,
+            "measuredMedianSpeed": 0.573,
+            "relErrorPct": 12.2,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              2.25,
+              2.5
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 0.601,
+            "measuredMedianSpeed": 0.514,
+            "relErrorPct": 16.9,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.5,
+              2.75
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.488,
+            "measuredMedianSpeed": 0.389,
+            "relErrorPct": 25.5,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.75,
+              3
+            ],
+            "samples": 33,
+            "modelMeanSpeed": 0.401,
+            "measuredMedianSpeed": 0.318,
+            "relErrorPct": 26,
+            "within15Pct": false
+          }
+        ]
+      },
+      "closed2009": {
+        "passBins": 2,
+        "totalBins": 11,
+        "pass": false,
+        "maxAbsErrPct": 98.3,
+        "bins": [
+          {
+            "densityRange": [
+              0.25,
+              0.5
+            ],
+            "samples": 36,
+            "modelMeanSpeed": 1.049,
+            "measuredMedianSpeed": 1.275,
+            "relErrorPct": -17.7,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.5,
+              0.75
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 1.05,
+            "measuredMedianSpeed": 1.292,
+            "relErrorPct": -18.7,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.75,
+              1
+            ],
+            "samples": 38,
+            "modelMeanSpeed": 1.028,
+            "measuredMedianSpeed": 0.98,
+            "relErrorPct": 4.9,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              1,
+              1.25
+            ],
+            "samples": 46,
+            "modelMeanSpeed": 0.992,
+            "measuredMedianSpeed": 0.921,
+            "relErrorPct": 7.7,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              1.25,
+              1.5
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.934,
+            "measuredMedianSpeed": 0.803,
+            "relErrorPct": 16.3,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1.5,
+              1.75
+            ],
+            "samples": 52,
+            "modelMeanSpeed": 0.86,
+            "measuredMedianSpeed": 0.591,
+            "relErrorPct": 45.5,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1.75,
+              2
+            ],
+            "samples": 42,
+            "modelMeanSpeed": 0.734,
+            "measuredMedianSpeed": 0.496,
+            "relErrorPct": 48.1,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2,
+              2.25
+            ],
+            "samples": 53,
+            "modelMeanSpeed": 0.643,
+            "measuredMedianSpeed": 0.418,
+            "relErrorPct": 53.8,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.25,
+              2.5
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 0.601,
+            "measuredMedianSpeed": 0.303,
+            "relErrorPct": 98.3,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.5,
+              2.75
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.488,
+            "measuredMedianSpeed": 0.248,
+            "relErrorPct": 96.9,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.75,
+              3
+            ],
+            "samples": 33,
+            "modelMeanSpeed": 0.401,
+            "measuredMedianSpeed": 0.219,
+            "relErrorPct": 82.9,
+            "within15Pct": false
+          }
+        ]
+      },
+      "combined": {
+        "passBins": 4,
+        "totalBins": 11,
+        "pass": false,
+        "maxAbsErrPct": 58,
+        "bins": [
+          {
+            "densityRange": [
+              0.25,
+              0.5
+            ],
+            "samples": 36,
+            "modelMeanSpeed": 1.049,
+            "measuredMedianSpeed": 1.394,
+            "relErrorPct": -24.7,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.5,
+              0.75
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 1.05,
+            "measuredMedianSpeed": 1.385,
+            "relErrorPct": -24.2,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              0.75,
+              1
+            ],
+            "samples": 38,
+            "modelMeanSpeed": 1.028,
+            "measuredMedianSpeed": 1.297,
+            "relErrorPct": -20.7,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              1,
+              1.25
+            ],
+            "samples": 46,
+            "modelMeanSpeed": 0.992,
+            "measuredMedianSpeed": 1.139,
+            "relErrorPct": -12.9,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              1.25,
+              1.5
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.934,
+            "measuredMedianSpeed": 0.923,
+            "relErrorPct": 1.2,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              1.5,
+              1.75
+            ],
+            "samples": 52,
+            "modelMeanSpeed": 0.86,
+            "measuredMedianSpeed": 0.813,
+            "relErrorPct": 5.7,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              1.75,
+              2
+            ],
+            "samples": 42,
+            "modelMeanSpeed": 0.734,
+            "measuredMedianSpeed": 0.685,
+            "relErrorPct": 7.2,
+            "within15Pct": true
+          },
+          {
+            "densityRange": [
+              2,
+              2.25
+            ],
+            "samples": 53,
+            "modelMeanSpeed": 0.643,
+            "measuredMedianSpeed": 0.502,
+            "relErrorPct": 28.1,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.25,
+              2.5
+            ],
+            "samples": 43,
+            "modelMeanSpeed": 0.601,
+            "measuredMedianSpeed": 0.415,
+            "relErrorPct": 44.8,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.5,
+              2.75
+            ],
+            "samples": 48,
+            "modelMeanSpeed": 0.488,
+            "measuredMedianSpeed": 0.309,
+            "relErrorPct": 58,
+            "within15Pct": false
+          },
+          {
+            "densityRange": [
+              2.75,
+              3
+            ],
+            "samples": 33,
+            "modelMeanSpeed": 0.401,
+            "measuredMedianSpeed": 0.28,
+            "relErrorPct": 43,
+            "within15Pct": false
+          }
+        ]
+      }
+    }
+  },
+  "stageM1Verdict": "FAIL"
+}

@@ -281,10 +281,20 @@ function meshOf([x0, x1, y0, y1, z0, z1]) {
  * Obstructions of no thickness (FDS's thin plates: trusses, pans, flanges)
  * have no volume here and are left out, as the app's voxelisation would.
  */
-export function solidBoxes(geo, h, { only = null } = {}) {
+export function solidBoxes(geo, h, { only = null, shift = null } = {}) {
   const m = geo.meshes;
   const bb = [Math.min(...m.map((b) => b[0])), Math.max(...m.map((b) => b[1])), Math.min(...m.map((b) => b[2])), Math.max(...m.map((b) => b[3])), Math.min(...m.map((b) => b[4])), Math.max(...m.map((b) => b[5]))];
-  const domain = [bb[0] - h, bb[1] + h, bb[2] - h, bb[3] + h, bb[4] - h, bb[5] + h];
+  const mod = (v) => {
+    const r = ((v % h) + h) % h;
+    return r < 1e-9 || h - r < 1e-9 ? 0 : r;
+  };
+  const sx = shift ? mod(shift[0] || 0) : 0;
+  const sy = shift ? mod(shift[1] || 0) : 0;
+  const x0 = bb[0] - h - sx;
+  const x1 = sx > 0 ? x0 + Math.ceil((bb[1] + h - x0) / h - 1e-6) * h : bb[1] + h;
+  const y0 = bb[2] - h - sy;
+  const y1 = sy > 0 ? y0 + Math.ceil((bb[3] + h - y0) / h - 1e-6) * h : bb[3] + h;
+  const domain = [x0, x1, y0, y1, bb[4] - h, bb[5] + h];
   let outside = [domain];
   for (const mesh of m) outside = subtractAll(outside, mesh);
   const inside = (x, y, z) => m.some((b) => x >= b[0] - 1e-9 && x <= b[1] + 1e-9 && y >= b[2] - 1e-9 && y <= b[3] + 1e-9 && z >= b[4] - 1e-9 && z <= b[5] + 1e-9);
@@ -346,8 +356,9 @@ export function solidBoxes(geo, h, { only = null } = {}) {
  * and open vent to its nearest cell planes (voxelize.js snapHoles).
  * Returns {grid, fraction, solid, domain, bbox, toCell, centre}.
  */
-export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
-  const { domain, boxes, bbox, openings } = solidBoxes(geo, h);
+export function gridFor(geo, h, Vx = V, { snap = "seal", shift = null } = {}) {
+  const shifted = Boolean(shift && (shift[0] || shift[1]));
+  const { domain, boxes, bbox, openings } = solidBoxes(geo, h, shifted ? { shift } : {});
   const n = [Math.ceil((domain[1] - domain[0]) / h - 1e-6), Math.ceil((domain[5] - domain[4]) / h - 1e-6), Math.ceil((domain[3] - domain[2]) / h - 1e-6)];
   const origin = [domain[0], domain[4], domain[2]];
   const grid = { nx: n[0], ny: n[1], nz: n[2], h, origin, axes: [0, 1, 2], upAxis: "y", cells: n[0] * n[1] * n[2] };
@@ -358,7 +369,16 @@ export function gridFor(geo, h, Vx = V, { snap = "seal" } = {}) {
   // "holes" (2026-12-01): the seal rule, then each HOLE and open vent snapped to its nearest cell planes (snapHoles).
   // FDS (x, y, z) to the grid's local axes (x, z, y).
   const local = (xb) => [xb[0], xb[1], xb[4], xb[5], xb[2], xb[3]];
-  const holes = snap === "holes" ? Vx.snapHoles(grid, solid, fraction, [...geo.holes, ...openings].map(local)) : null;
+  let holes = null;
+  if (snap === "holes") {
+    if (!shifted) holes = Vx.snapHoles(grid, solid, fraction, [...geo.holes, ...openings].map(local));
+    else {
+      // Shifted open vents extend up to 2h through the padded outer layer, so keep default maxThickness on holes only.
+      const a = Vx.snapHoles(grid, solid, fraction, geo.holes.map(local));
+      const b = Vx.snapHoles(grid, solid, fraction, openings.map(local), { maxThickness: Math.max(0.6, 2 * h + 1e-6) });
+      holes = { opened: a.opened + b.opened, cleared: a.cleared + b.cleared, narrow: a.narrow + b.narrow, skipped: a.skipped + b.skipped, outside: a.outside + b.outside };
+    }
+  }
   const at = (i, j, k) => i + grid.nx * (j + grid.ny * k);
   /** The cell (i, j, k) holding an FDS point (x, y, z), clamped to the grid. */
   const toCell = (x, y, z) => [
