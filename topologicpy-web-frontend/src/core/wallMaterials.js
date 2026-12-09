@@ -425,14 +425,17 @@ export function layeredWallsSummaryLine(summary) {
   return `layered walls: ${summary.wallsMatched} of ${summary.wallsTotal} walls matched, CPU`;
 }
 
-/** Unmatched material-name and wall count detail shown beside the headline and badge. */
+/**
+ * Detail beside the headline. A wall counts as matched when one of its layers is recognised, while the
+ * material names cover every element and layer, so a matched wall can still hold layers read as stone.
+ */
 export function layeredWallsUnmatchedLine(summary) {
   if (!summary) return "";
   const names = summary.unmatchedNames?.length ?? 0;
   const walls = summary.wallsUnmatched ?? 0;
-  if (names === 0 && walls === 0) return "0 unmatched materials";
+  if (names === 0 && walls === 0) return "every IFC material name recognised";
   const parts = [];
-  if (walls > 0) parts.push(`${walls} unmatched ${walls === 1 ? "wall" : "walls"}`);
-  if (names > 0) parts.push(`${names} unmatched IFC ${names === 1 ? "material name" : "material names"}`);
-  return `${parts.join(", ")} (stone fallback)`;
+  if (walls > 0) parts.push(`${walls} ${walls === 1 ? "wall" : "walls"} with no recognised material, read as stone`);
+  if (names > 0) parts.push(`${names} IFC material ${names === 1 ? "name" : "names"} not recognised, those layers read as stone`);
+  return parts.join("; ");
 }

@@ -229,8 +229,8 @@ test("resolveWallMaterials records unmatched names, deduplicates multi-mesh wall
     "Site - Grass",
   ]);
   assert.equal(layeredWallsSummaryLine(resolved.summary), "layered walls: 6 of 7 walls matched, CPU");
-  assert.match(layeredWallsUnmatchedLine(resolved.summary), /1 unmatched wall/);
-  assert.match(layeredWallsUnmatchedLine(resolved.summary), /4 unmatched IFC material names/);
+  assert.match(layeredWallsUnmatchedLine(resolved.summary), /1 wall with no recognised material, read as stone/);
+  assert.match(layeredWallsUnmatchedLine(resolved.summary), /4 IFC material names not recognised, those layers read as stone/);
 
   // Direct single-entry check: all-unmatched layer set stays unmatched.
   const bad = mapIfcMaterial(semanticsMaterials[7]);
@@ -364,5 +364,5 @@ test("run key, settings lists, and validated badge handle flamescapesLayeredWall
   assert.equal(cfg.isValidated, true);
   assert.equal(cfg.badge, "Validated configuration");
   assert.match(cfg.detail, /layered walls: 57 of 57 walls matched, CPU/);
-  assert.match(cfg.detail, /2 unmatched IFC material names/);
+  assert.match(cfg.detail, /2 IFC material names not recognised/);
 });
