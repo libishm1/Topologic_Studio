@@ -356,7 +356,7 @@ export function solidBoxes(geo, h, { only = null, shift = null } = {}) {
  * and open vent to its nearest cell planes (voxelize.js snapHoles).
  * Returns {grid, fraction, solid, domain, bbox, toCell, centre}.
  */
-export function gridFor(geo, h, Vx = V, { snap = "seal", shift = null } = {}) {
+export function gridFor(geo, h, Vx = V, { snap = "seal", shift = null, strictSeal = false } = {}) {
   const shifted = Boolean(shift && (shift[0] || shift[1]));
   const { domain, boxes, bbox, openings } = solidBoxes(geo, h, shifted ? { shift } : {});
   const n = [Math.ceil((domain[1] - domain[0]) / h - 1e-6), Math.ceil((domain[5] - domain[4]) / h - 1e-6), Math.ceil((domain[3] - domain[2]) / h - 1e-6)];
@@ -365,7 +365,7 @@ export function gridFor(geo, h, Vx = V, { snap = "seal", shift = null } = {}) {
   const meshes = boxes.map(meshOf);
   const fraction = Vx.volumeFractions(grid, meshes, { rays: Vx.raysFor(grid) });
   if (snap === "nearest" && !Vx.snapNearest) throw new Error('snap "nearest": this voxeliser has no snapNearest (plan 13.21); run on a solver that holds it');
-  const solid = Vx.occupancy(grid, fraction, { snap, meshes });
+  const solid = Vx.occupancy(grid, fraction, { snap, meshes, ...(strictSeal ? { strictSeal: true } : {}) });
   // "holes" (2026-12-01): the seal rule, then each HOLE and open vent snapped to its nearest cell planes (snapHoles).
   // FDS (x, y, z) to the grid's local axes (x, z, y).
   const local = (xb) => [xb[0], xb[1], xb[4], xb[5], xb[2], xb[3]];
@@ -456,11 +456,15 @@ export function treeCells(G, x, y, zTop, zBottom = null, { pockets = "drop" } = 
  * the centre among those whose centres lie on the burner's footprint grown by half a cell. Geometry only.
  * Returns column()'s fields and `moved`, the horizontal distance from the burner's centre (m).
  */
-export function burnerBase(G, burner) {
+export function burnerBase(G, burner, { strictSeal = false } = {}) {
   const [bx, by] = burner.centre;
   const z0 = (burner.z0 ?? 0) + 1e-6;
+  // Under strictSeal (TASK-040), reject open cells above the mesh roof (G.bbox[5]):
+  // if a wall seals the burner's column (even at f >= 0.5), column() walks past the ceiling
+  // onto the open sky layer instead of falling back to the burner footprint.
+  const okCol = (col) => col.cells.length > 0 && (!strictSeal || col.cells[0].z < G.bbox[5]);
   const first = column(G, bx, by, z0);
-  if (first.cells.length) return { ...first, moved: 0 };
+  if (okCol(first)) return { ...first, moved: 0 };
   const { grid } = G;
   const half = Math.sqrt(burner.area) / 2 + grid.h / 2;
   let best = null;
@@ -470,7 +474,7 @@ export function burnerBase(G, burner) {
       if (Math.abs(x - bx) > half || Math.abs(y - by) > half) continue;
       const c = column(G, x, y, z0);
       const d = Math.hypot(x - bx, y - by);
-      if (c.cells.length && (!best || d < best.moved)) best = { ...c, moved: +d.toFixed(3) };
+      if (okCol(c) && (!best || d < best.moved)) best = { ...c, moved: +d.toFixed(3) };
     }
   }
   return best || { ...first, moved: null };

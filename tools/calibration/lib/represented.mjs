@@ -13,11 +13,11 @@ import { burnerBase, gridFor } from "./fds.mjs";
 /** Tests sealed by design: the door shut, the measured leakage below a cell. */
 export const SEALED_BY_DESIGN = Object.freeze({ nistnrc: ["01", "02", "07", "08", "13"], nbs: ["100O"] });
 
-/** Does the fire's gas reach the open boundary on cell h, the grid built with the voxeliser's rule `snap` (plan 13.21) and optional `shift` [dx, dy]? */
-export function reachesOpenBoundary(T, h, snap = "seal", shift = null) {
-  const G = gridFor({ ...T.geometry, fire: [] }, h, undefined, { snap, ...(shift ? { shift } : {}) });
+/** Does the fire's gas reach the open boundary on cell h, the grid built with the voxeliser's rule `snap` (plan 13.21), optional `shift` [dx, dy], and optional `strictSeal` (TASK-040)? */
+export function reachesOpenBoundary(T, h, snap = "seal", shift = null, strictSeal = false) {
+  const G = gridFor({ ...T.geometry, fire: [] }, h, undefined, { snap, ...(shift ? { shift } : {}), ...(strictSeal ? { strictSeal: true } : {}) });
   const { grid, solid, at } = G;
-  const base = burnerBase(G, T.burner).cells;
+  const base = burnerBase(G, T.burner, strictSeal ? { strictSeal: true } : undefined).cells;
   if (!base.length) return false;
   const seen = new Uint8Array(grid.cells);
   const stack = [base[0].c];
@@ -64,8 +64,9 @@ export function representation(runs, tests) {
     }
     // Each run's grid as it was built (the suite records `snap` from 2026-11-13; a run without it was "seal").
     const sh = Array.isArray(r.shift) && (r.shift[0] || r.shift[1]) ? r.shift : null;
-    const mk = `${key}@${r.cell}@${r.snap ?? "seal"}${sh ? `@${sh[0]},${sh[1]}` : ""}`;
-    if (!memo.has(mk)) memo.set(mk, reachesOpenBoundary(T, r.cell, r.snap ?? "seal", sh));
+    const ss = Boolean(r.strictSeal);
+    const mk = `${key}@${r.cell}@${r.snap ?? "seal"}${sh ? `@${sh[0]},${sh[1]}` : ""}${ss ? "@strict" : ""}`;
+    if (!memo.has(mk)) memo.set(mk, reachesOpenBoundary(T, r.cell, r.snap ?? "seal", sh, ss));
     out[r.id] = memo.get(mk) ? { represented: true, why: "the fire's gas reaches the open boundary" } : { represented: false, why: "not represented on this grid: the grid seals the test's opening" };
   }
   return out;

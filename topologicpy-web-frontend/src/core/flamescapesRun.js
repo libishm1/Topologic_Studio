@@ -169,6 +169,7 @@ export function buildScene(geometry, {
   seed = 1,
   materialOf = null,
   contents = null,
+  strictSeal = false,
 } = {}) {
   const tag = materialOf
     ? (list, material, group) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material: materialOf(m, group) ?? material }))
@@ -207,7 +208,7 @@ export function buildScene(geometry, {
     clipped = true;
   }
   const fraction = volumeFractions(grid, meshes, { rays: raysFor(grid) });
-  const solid = occupancy(grid, fraction);
+  const solid = strictSeal ? occupancy(grid, fraction, { strictSeal: true }) : occupancy(grid, fraction);
   // Open doors snapped to the nearest cell plane, as FDS snaps a HOLE (geometry.openings, given only when the
   // "Door widths as FDS" setting is on; voxelize.js snapHoles). Each door's box is widened through its wall to
   // DOOR_WALL, as a leaf is thinner than the wall it hangs in.
