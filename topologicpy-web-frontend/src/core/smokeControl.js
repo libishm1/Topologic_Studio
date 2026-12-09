@@ -63,9 +63,10 @@ export function summarizeSmokeControl(semantics, linked = []) {
 
 /**
  * One-line run-card note when the IFC carries fans, smoke dampers, or
- * smoke-extract air terminals.
+ * smoke-extract air terminals. When `smokeExhaust` is active, fan extraction
+ * is simulated and the note only calls out unsimulated smoke dampers if any.
  */
-export function smokeControlLine(summary) {
+export function smokeControlLine(summary, smokeExhaust = null) {
   if (!summary) return null;
   const fans = summary.fans || 0;
   const dampers = summary.smokeDampers || 0;
@@ -76,9 +77,166 @@ export function smokeControlLine(summary) {
   const damperWord = dampers === 1 ? "smoke damper" : "smoke dampers";
   const termWord = terminals === 1 ? "smoke-extract air terminal" : "smoke-extract air terminals";
 
+  if (smokeExhaust?.active) {
+    if (dampers > 0) {
+      return `This model also has ${dampers} ${damperWord}; smoke dampers are not simulated.`;
+    }
+    return null;
+  }
+
   if (fans === 0 && dampers === 0) {
     return `This model has ${terminals} ${termWord}; smoke control is not simulated, so the smoke spreads as if they were off.`;
   }
   const extra = terminals > 0 ? ` and ${terminals} ${termWord}` : "";
   return `This model has ${fans} ${fanWord} and ${dampers} ${damperWord}${extra}; smoke control is not simulated, so the smoke spreads as if they were off.`;
+}
+
+/**
+ * Collect smoke-exhaust fan devices from the primary model and any linked MEP
+ * models for Step 2 placement. Uses IFC fans when present (preferring fans
+ * explicitly tagged as smoke extract if mixed with general fans), else falls
+ * back to smoke-extract air terminals.
+ */
+export function collectSmokeExhaustDevices(semantics, linked = []) {
+  const buckets = [
+    { sc: semantics?.smokeControl, linkedId: null, linkedName: null },
+    ...(linked || []).map((m) => ({ sc: m?.semantics?.smokeControl, linkedId: m?.id ?? null, linkedName: m?.name ?? null })),
+  ];
+  const allFans = [];
+  const allTerminals = [];
+  for (const { sc, linkedId, linkedName } of buckets) {
+    if (!sc) continue;
+    for (const f of sc.fans || []) {
+      allFans.push({
+        key: `${linkedId || "main"}:${f.id}`,
+        id: f.id,
+        name: f.name || f.type || "Fan",
+        linkedId,
+        linkedName,
+        kind: "fan",
+        smokeExtract: Boolean(f.smokeExtract),
+        nominalAirFlowM3s: typeof f.nominalAirFlowM3s === "number" && f.nominalAirFlowM3s > 0 ? f.nominalAirFlowM3s : null,
+      });
+    }
+    for (const t of sc.smokeTerminals || []) {
+      allTerminals.push({
+        key: `${linkedId || "main"}:${t.id}`,
+        id: t.id,
+        name: t.name || t.type || "Smoke extract terminal",
+        linkedId,
+        linkedName,
+        kind: "terminal",
+        smokeExtract: true,
+        nominalAirFlowM3s: typeof t.nominalAirFlowM3s === "number" && t.nominalAirFlowM3s > 0 ? t.nominalAirFlowM3s : null,
+      });
+    }
+  }
+  if (allFans.length > 0) {
+    const tagged = allFans.filter((f) => f.smokeExtract);
+    return tagged.length > 0 ? tagged : allFans;
+  }
+  return allTerminals;
+}
+
+/**
+ * Resolve Step 2 smoke-exhaust fan specs from IFC devices, resolved 3D
+ * positions, and user settings. Never invents a default flow rate when a fan
+ * lacks Pset_FanTypeCommon.NominalAirFlowRate in the IFC.
+ */
+export function resolveSmokeExhaustPlan(
+  devices,
+  positionsByKey,
+  { enabled = false, assumedFlowM3s = null, startMode = "detection", startDelayS = 0 } = {},
+) {
+  if (!enabled || !Array.isArray(devices) || devices.length === 0) return null;
+  const assumedVal = typeof assumedFlowM3s === "number" && Number.isFinite(assumedFlowM3s) && assumedFlowM3s > 0 ? assumedFlowM3s : null;
+  const start = startMode === "time" ? Math.max(0, Number(startDelayS) || 0) : "detection";
+  const ifcFlowCount = devices.filter((d) => d.nominalAirFlowM3s > 0).length;
+  const missingFlowCount = devices.length - ifcFlowCount;
+
+  if (missingFlowCount > 0 && !(assumedVal > 0)) {
+    return {
+      ready: false,
+      needsAssumedFlow: true,
+      total: devices.length,
+      ifcFlowCount,
+      missingFlowCount,
+      assumedFlowM3s: null,
+      startMode: start === "detection" ? "detection" : "time",
+      startDelayS: start === "detection" ? 0 : start,
+      fans: [],
+      summary: null,
+    };
+  }
+
+  const fans = [];
+  let assumedFlowCount = 0;
+  let totalFlowM3s = 0;
+  let positioned = 0;
+  for (const d of devices) {
+    const pos = positionsByKey instanceof Map ? positionsByKey.get(d.key) : positionsByKey?.[d.key];
+    const hasIfcFlow = typeof d.nominalAirFlowM3s === "number" && d.nominalAirFlowM3s > 0;
+    const flow = hasIfcFlow ? d.nominalAirFlowM3s : assumedVal;
+    if (!hasIfcFlow) assumedFlowCount += 1;
+    if (!pos) continue;
+    positioned += 1;
+    totalFlowM3s += flow;
+    fans.push({
+      id: d.key,
+      name: d.name,
+      position: pos,
+      flow,
+      start,
+      assumed: !hasIfcFlow,
+    });
+  }
+
+  return {
+    ready: positioned > 0,
+    needsAssumedFlow: false,
+    total: devices.length,
+    positioned,
+    ifcFlowCount,
+    missingFlowCount,
+    assumedFlowCount,
+    assumedFlowM3s: assumedFlowCount > 0 ? assumedVal : null,
+    totalFlowM3s,
+    startMode: start === "detection" ? "detection" : "time",
+    startDelayS: start === "detection" ? 0 : start,
+    fans,
+    summary: {
+      active: positioned > 0,
+      total: devices.length,
+      placed: positioned,
+      outside: devices.length - positioned,
+      ifcFlowCount,
+      assumedFlowCount,
+      assumedFlowM3s: assumedFlowCount > 0 ? assumedVal : null,
+      totalFlowM3s,
+      startMode: start === "detection" ? "detection" : "time",
+      startDelayS: start === "detection" ? 0 : start,
+    },
+  };
+}
+
+/**
+ * Concise one-line description of active smoke exhaust for the Run card,
+ * explicitly calling out any user-entered assumption and CPU execution.
+ */
+export function smokeExhaustCardLine(info) {
+  if (!info || !info.active) return null;
+  const placed = info.placed ?? 0;
+  const total = info.total ?? placed;
+  const fanWord = placed === 1 ? "fan" : "fans";
+  const totalWord = total === 1 ? "fan" : "fans";
+  const countText = placed === total ? `${placed} ${fanWord}` : `${placed} of ${total} ${totalWord} in grid`;
+  const flowTotal = typeof info.totalFlowM3s === "number" ? `${info.totalFlowM3s.toFixed(1)} m3/s` : "0 m3/s";
+  const flowSource =
+    info.assumedFlowCount > 0 && info.ifcFlowCount > 0
+      ? `(${info.ifcFlowCount} from IFC; ${info.assumedFlowCount} assumed at ${info.assumedFlowM3s} m3/s each, not in IFC)`
+      : info.assumedFlowCount > 0
+        ? `(assumed ${info.assumedFlowM3s} m3/s per fan, not in IFC)`
+        : "(from IFC NominalAirFlowRate)";
+  const startText = info.startMode === "time" ? `starts at ${info.startDelayS} s` : "starts on first smoke detection";
+  return `${countText}, ${flowTotal} total ${flowSource}; ${startText}; runs on CPU.`;
 }

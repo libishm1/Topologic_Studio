@@ -859,6 +859,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   const rho0 = gasDensity(P.ambient, Y, 0);
   rho.fill(rho0);
 
+  const fans = scene.fans?.length ? createFans(scene.fans, kind, grid) : null;
   const sim = {
     P,
     grid,
@@ -913,6 +914,9 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // A prescribed heat release (createBurner); null in every app run.
     burner: scene.burner ? createBurner(scene.burner, kind, grid) : null,
     ducts: scene.ducts?.cells?.length ? scene.ducts : null,
+    // Smoke-exhaust / mechanical supply fans on solid faces (TASK-037 Step 2); null when off.
+    fans,
+    ...(fans ? { detectedAt: Infinity } : {}),
     // The gas radiation tables with their levels (gasRadiation.js gasTablesFrom); null with gasRadiation 0.
     gasModel: P.gasRadiation > 0 ? gasTables : null,
     // Open sprinklers (suppression.js createSuppression), set by the run;
@@ -934,7 +938,7 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // With burnoutHeat (chemistry, plan 16.33): the heat the calls that burnt cells out gave their gas (J), and the cells that turned gas.
     // With timber faces (item 13, plan 16.11 point 12): the timber pyrolysed and sent out of the grid (kg), its endotherm and its
     // vapour's heat released in the gas (J), and the faces past onset.
-    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leakHeat: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}) },
+    stats: { hrr: 0, burnt: 0, embersSpawned: 0, spotIgnitions: 0, maxT: P.ambient, released: 0, radiated: 0, pilotHeat: 0, shellHeat: 0, massFloor: 0, courantClamped: 0, sootReleased: 0, sootDeposited: 0, sootLeft: 0, leakMass: 0, leakEnthalpy: 0, leakHeat: 0, leaksIgnored: Array.isArray(P.leakage) ? P.leakage.filter((e) => !e.ventXb && !(e.toZone === undefined || e.toZone === 0 || e.toZone === "AMBIENT")).length : 0, ...(P.surfaceRayStart > 0 ? { radiatedOut: 0, surfaceRays: 0, surfaceCrossings: 0 } : {}), ...(P.surfaceRayStart > 0 && P.surfaceEmitFloor > 0 ? { surfaceFloor: 0, surfaceCapped: 0, radRoundoff: { own: 0, deposits: 0 } } : {}), ...(P.burnerFlameRays > 0 ? { burnerRadiatedOut: 0, burnerRays: 0, burnerCrossings: 0 } : {}), ...(P.flameRadiantOnce > 0 ? { flameSilenced: 0, flameCleared: 0, burnerRadiatedOut: 0 } : {}), ...(P.sourceExpansion > 0 && P.expansion > 0 ? { sourceMoles: 0, sourceVolume: 0, sourceShortfall: 0 } : {}), ...(P.burnoutHeat > 0 ? { burnoutHeat: 0, burnouts: 0 } : {}), ...(wall?.timber ? { timberPyrolysed: 0, timberOut: 0, timberEndotherm: 0, timberReleased: 0, timberFaces: 0 } : {}), ...(P.gasRadiation > 0 ? gasRadiationStats() : {}), ...(fans ? { fanMassOut: 0, fanHeatOut: 0, fanSootOut: 0, fanVolumeOut: 0, fanSpeciesOut: new Float64Array(NS), fanBlocked: 0 } : {}) },
   };
   // Burner vapour: the burner's fuel as a kind of its own, for the vapour its cells cannot burn (burnerStep).
   if ((P.burnerVapour > 0 || P.les > 0) && sim.burner) {
@@ -2577,10 +2581,85 @@ function transportGas(sim, dt, u, v, w) {
   const tag = conserve && sim.burner && sim.burner.vapourKind !== undefined && sim.fuelVapourKind ? sim.fuelVapourKind : null;
   const nKinds = tag ? sim.fuels.length : 0;
   const inFuel = tag ? workArray(sim, "tagInFuel", N * nKinds, Float64Array) : null;
+  // Fan boundary scalar transport (TASK-037 Step 2): solid-adjacent fan faces
+  // are skipped by the open-cell loops above (`from === -2 || to === -2`), so
+  // active fan faces move gas, species, and enthalpy explicitly by upwind donor
+  // flux and tally exact mass/heat/species budgets on sim.stats. Zero work when
+  // sim.fans is null.
+  const applyFanFlux = (axisFilter, sAxis, track) => {
+    const F = sim.fans;
+    if (!F) return;
+    const outM = track ? track.outM : null;
+    const outY = track ? track.outY : null;
+    const outN2 = track ? track.outN2 : null;
+    const outX = track ? track.outX : null;
+    const stats = sim.stats;
+    for (let fIdx = 0; fIdx < F.list.length; fIdx += 1) {
+      const fan = F.list[fIdx];
+      const { cells: fCells, axis: fAxis, sign: fSign, faceIdx: fFace } = fan;
+      for (let q = 0; q < fCells.length; q += 1) {
+        const ax = fAxis[q];
+        if (axisFilter >= 0 && ax !== axisFilter) continue;
+        const c = fCells[q];
+        if (kind[c] === SOLID) continue;
+        const vf = ax === 0 ? u[fFace[q]] : ax === 1 ? v[fFace[q]] : w[fFace[q]];
+        if (vf === 0) continue;
+        const vOut = fSign[q] * vf; // > 0 extract out of gas cell c, < 0 supply into c
+        const rawC = Math.abs(vOut) * sAxis;
+        if (rawC > 1) stats.courantClamped += 1;
+        const courant = Math.min(1, rawC);
+        if (!conserve) dd[c] += vOut > 0 ? courant : -courant;
+        if (vOut > 0) {
+          const m = courant * rho[c];
+          dm[c] -= m;
+          let sumFy = 0;
+          for (let sp = 0; sp < NS; sp += 1) {
+            const fyq = m * Y[c * NS + sp];
+            dY[c * NS + sp] -= fyq;
+            sumFy += fyq;
+            stats.fanSpeciesOut[sp] += fyq * sim.V;
+            if (outY) outY[c * NS + sp] += fyq;
+          }
+          if (X) {
+            for (let sp = 0; sp < NI; sp += 1) {
+              const fxq = m * X[c * NI + sp];
+              dX[c * NI + sp] -= fxq;
+              if (outX) outX[c * NI + sp] += fxq;
+            }
+          }
+          const cpC = mixtureCp(Y, c * NS);
+          let Tc;
+          if (H) {
+            dH[c] -= m * H[c];
+            Tc = H[c] / cpC;
+          } else {
+            Tc = (gasDensity(1, Y, c * NS) * zonePressure(sim, c)) / rho[c];
+          }
+          if (outM) {
+            outM[c] += m;
+            outN2[c] += m - sumFy;
+          }
+          stats.fanMassOut += m * sim.V;
+          stats.fanVolumeOut += courant * sim.V;
+          stats.fanHeatOut += m * sim.V * cpC * (Tc - sim.P.ambient);
+          stats.fanSootOut += m * Y[c * NS + SPECIES.SOOT] * sim.V;
+        } else {
+          const m = courant * rhoA;
+          dm[c] += m;
+          const fyO2 = m * Y_O2_AIR;
+          dY[c * NS + SPECIES.O2] += fyO2;
+          if (H) dH[c] += m * hA;
+          stats.fanMassOut -= m * sim.V;
+          stats.fanVolumeOut -= courant * sim.V;
+          stats.fanSpeciesOut[SPECIES.O2] -= fyO2 * sim.V;
+        }
+      }
+    }
+  };
   // One sweep along an axis: n cells along it, stride `step` between them,
   // `lines` the first cells of the lines, `vel(line, a)` the flow through the
   // face before cell a of the line (a from 0 to n).
-  const sweep = (n, stride, lines, vel, ground) => {
+  const sweep = (n, stride, lines, vel, ground, axis) => {
     dm.fill(0);
     dY.fill(0);
     if (dH) dH.fill(0);
@@ -2676,6 +2755,7 @@ function transportGas(sim, dt, u, v, w) {
         }
       }
     }
+    if (sim.fans) applyFanFlux(axis, s, null);
     for (let c = 0; c < N; c += 1) {
       if (kind[c] === SOLID) continue;
       const before = rho[c];
@@ -2844,6 +2924,19 @@ function transportGas(sim, dt, u, v, w) {
     addOutC(nx, 1, xLines, uVel, false);
     addOutC(ny, nx, yLines, vVel, true);
     addOutC(nz, nx * ny, zLines, wVel, false);
+    if (sim.fans) {
+      for (const fan of sim.fans.list) {
+        const { cells: fCells, axis: fAxis, sign: fSign, faceIdx: fFace } = fan;
+        for (let q = 0; q < fCells.length; q += 1) {
+          const c = fCells[q];
+          if (kind[c] === SOLID) continue;
+          const ax = fAxis[q];
+          const vf = ax === 0 ? u[fFace[q]] : ax === 1 ? v[fFace[q]] : w[fFace[q]];
+          const vOut = fSign[q] * vf;
+          if (vOut > 0) outC[c] += vOut * s;
+        }
+      }
+    }
     let maxOutC = 0;
     for (let c = 0; c < N; c += 1) if (outC[c] > maxOutC) maxOutC = outC[c];
     const nSub = Math.max(1, Math.ceil(maxOutC / 0.85));
@@ -2870,6 +2963,7 @@ function transportGas(sim, dt, u, v, w) {
       accumUnsplit(nx, 1, xLines, uVel, false, sSub, tr, null);
       accumUnsplit(ny, nx, yLines, vVel, true, sSub, tr, null);
       accumUnsplit(nz, nx * ny, zLines, wVel, false, sSub, tr, null);
+      if (sim.fans) applyFanFlux(-1, sSub, tr);
     };
     // Sparse positivity correction: only revisit outgoing faces of cells whose theta < 1,
     // adjusting their fluxes by (1 - theta) * (lo - hi) = exact blend lo + theta * (hi - lo).
@@ -3010,13 +3104,13 @@ function transportGas(sim, dt, u, v, w) {
       }
     }
   } else {
-  const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l], false);
+  const sweepX = () => sweep(nx, 1, xLines, (l, a) => u[a + (nx + 1) * l], false, 0);
   const sweepY = () =>
     sweep(ny, nx, yLines, (l, a) => {
       const i = l % nx, k = Math.floor(l / nx);
       return v[i + nx * (a + (ny + 1) * k)];
-    }, true);
-  const sweepZ = () => sweep(nz, nx * ny, zLines, (l, a) => w[l + nx * ny * a], false);
+    }, true, 1);
+  const sweepZ = () => sweep(nz, nx * ny, zLines, (l, a) => w[l + nx * ny * a], false, 2);
   // x, y, z on even steps and z, y, x on odd ones: a fixed order favoured the
   // first axis swept (15 % in a ceiling jet's rise, review 2026-11-12).
   if (sim.steps % 2 === 0) {
@@ -3738,13 +3832,21 @@ export function healthReadings(state, grid, P, V = grid.h ** 3) {
 /**
  * The verdict on a frame's readings, given the heat put into the run so far
  * (J): what the fire released and what a pilot added (stats.released +
- * stats.pilotHeat). {ok: true} or {ok: false, reason, value, cell}.
+ * stats.pilotHeat), plus optional net sensible heat moved out by mechanical
+ * fans (stats.fanHeatOut, J, positive out; 0 when no fans are active).
+ * {ok: true} or {ok: false, reason, value, cell}.
  */
-export function healthVerdict(r, released) {
+export function healthVerdict(r, released, fanHeatOut = 0) {
   if (r.nonFinite) return { ok: false, reason: "non-finite", value: null, cell: r.badCell };
   if (r.maxT > HEALTH.maxT) return { ok: false, reason: "temperature", value: r.maxT, cell: r.hotCell };
   if (r.maxSpeed > HEALTH.maxSpeed) return { ok: false, reason: "speed", value: r.maxSpeed, cell: r.fastCell };
-  if (r.gasHeat > HEALTH.energyFactor * Math.max(0, released) + HEALTH.energySlack) return { ok: false, reason: "energy", value: r.gasHeat, cell: r.hotCell };
+  if (fanHeatOut === 0) {
+    if (r.gasHeat > HEALTH.energyFactor * Math.max(0, released) + HEALTH.energySlack) return { ok: false, reason: "energy", value: r.gasHeat, cell: r.hotCell };
+    return { ok: true };
+  }
+  const accounted = r.gasHeat + Math.max(0, fanHeatOut);
+  const heatIn = Math.max(0, released) + Math.max(0, -fanHeatOut);
+  if (accounted > HEALTH.energyFactor * heatIn + HEALTH.energySlack) return { ok: false, reason: "energy", value: accounted, cell: r.hotCell };
   return { ok: true };
 }
 
@@ -5481,6 +5583,149 @@ export function topology(sim) {
 }
 
 /**
+ * Compile mechanical smoke-exhaust or supply fan specs on solid boundary faces
+ * (TASK-037 Step 2). Each fan spec carries:
+ *   faces: [{ cell, axis (0|1|2), sign (-1|+1 outward from gas cell into solid face) }]
+ *          (or { i, j, k, axis, sign })
+ *   flow:  volumetric flow rate (m^3/s; > 0 extract out of gas, < 0 supply into gas)
+ *   start: start time in seconds (>= 0) or "detection" (starts once sim.detectedAt is set)
+ * Returns null when no valid fan faces exist (zero cost when off).
+ */
+export function createFans(specs, kind, grid) {
+  if (!Array.isArray(specs) || specs.length === 0) return null;
+  const { nx, ny, nz, h } = grid;
+  const seen = new Set();
+  const list = [];
+  let faceCount = 0;
+  for (const spec of specs) {
+    if (!spec || !Array.isArray(spec.faces) || !spec.faces.length) continue;
+    const flow = Number(spec.flow);
+    if (!Number.isFinite(flow) || flow === 0) continue;
+    const start = spec.start === "detection" ? "detection" : Math.max(0, Number(spec.start) || 0);
+    const cells = [], axes = [], signs = [], faceIdxs = [];
+    for (const f of spec.faces) {
+      const axis = f.axis;
+      const sign = f.sign > 0 ? 1 : f.sign < 0 ? -1 : 0;
+      if ((axis !== 0 && axis !== 1 && axis !== 2) || sign === 0) continue;
+      let i, j, k, cell;
+      if (Number.isInteger(f.cell)) {
+        cell = f.cell;
+        if (cell < 0 || cell >= nx * ny * nz) continue;
+        i = cell % nx;
+        j = Math.floor(cell / nx) % ny;
+        k = Math.floor(cell / (nx * ny));
+      } else {
+        i = f.i; j = f.j; k = f.k;
+        if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) continue;
+        cell = at(grid, i, j, k);
+      }
+      if (kind[cell] === SOLID) continue;
+      const ni = i + (axis === 0 ? sign : 0);
+      const nj = j + (axis === 1 ? sign : 0);
+      const nk = k + (axis === 2 ? sign : 0);
+      const isGround = axis === 1 && sign === -1 && j === 0;
+      const isSolidNeighbor = ni >= 0 && nj >= 0 && nk >= 0 && ni < nx && nj < ny && nk < nz && kind[at(grid, ni, nj, nk)] === SOLID;
+      if (!isSolidNeighbor && !isGround) continue;
+      const faceIdx =
+        axis === 0 ? uAt(grid, i + (sign > 0 ? 1 : 0), j, k) : axis === 1 ? vAt(grid, i, j + (sign > 0 ? 1 : 0), k) : wAt(grid, i, j, k + (sign > 0 ? 1 : 0));
+      const key = `${axis}:${faceIdx}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cells.push(cell);
+      axes.push(axis);
+      signs.push(sign);
+      faceIdxs.push(faceIdx);
+    }
+    if (!cells.length) continue;
+    faceCount += cells.length;
+    list.push({
+      id: spec.id ?? null,
+      name: spec.name ?? null,
+      assumed: Boolean(spec.assumed),
+      cells: Int32Array.from(cells),
+      axis: Uint8Array.from(axes),
+      sign: Int8Array.from(signs),
+      faceIdx: Int32Array.from(faceIdxs),
+      flow,
+      area: cells.length * h * h,
+      start,
+      onAt: start === "detection" ? Infinity : start,
+      active: false,
+      effectiveFlow: 0,
+    });
+  }
+  return list.length ? { list, faceCount } : null;
+}
+
+/** Fastest prescribed face velocity among active fans (m/s), for CFL substepping. 0 when off. */
+export function maxFanSpeed(sim) {
+  const F = sim.fans;
+  if (!F) return 0;
+  let best = 0;
+  for (const fan of F.list) {
+    const onAt = fan.start === "detection" ? sim.detectedAt : fan.start;
+    if (!(Number.isFinite(onAt) && sim.time >= onAt - 1e-9)) continue;
+    const s = Math.abs(fan.flow) / fan.area;
+    if (s > best) best = s;
+  }
+  return best;
+}
+
+/**
+ * Impose Neumann face velocities for active fans onto sim.u/v/w before the
+ * divergence calculation in project(). In a sealed gas region with no open
+ * boundary path for make-up air, unbalanced fan flow is clamped to zero so
+ * replacement air enters only through open vents and openings.
+ */
+function applyFanFaces(sim, topo) {
+  const F = sim.fans;
+  if (!F) return;
+  const { region, sealed } = topo;
+  const nReg = sealed.length;
+  const extReq = new Float64Array(nReg);
+  const supReq = new Float64Array(nReg);
+  for (const fan of F.list) {
+    const onAt = fan.start === "detection" ? sim.detectedAt : fan.start;
+    fan.onAt = onAt;
+    fan.active = Number.isFinite(onAt) && sim.time >= onAt - 1e-9;
+    fan.effectiveFlow = 0;
+    if (!fan.active) continue;
+    const faceFlow = fan.flow / fan.cells.length;
+    for (let q = 0; q < fan.cells.length; q += 1) {
+      const c = fan.cells[q];
+      if (sim.kind[c] === SOLID) continue;
+      const r = region[c];
+      if (r < 0 || !sealed[r]) continue;
+      if (faceFlow > 0) extReq[r] += faceFlow;
+      else supReq[r] += -faceFlow;
+    }
+  }
+  const h2 = sim.grid.h * sim.grid.h;
+  for (const fan of F.list) {
+    if (!fan.active) continue;
+    const uBase = fan.flow / fan.area;
+    const faceFlow = fan.flow / fan.cells.length;
+    for (let q = 0; q < fan.cells.length; q += 1) {
+      const c = fan.cells[q];
+      if (sim.kind[c] === SOLID) continue;
+      const r = region[c];
+      let scale = 1;
+      if (r >= 0 && sealed[r]) {
+        if (faceFlow > 0) scale = extReq[r] > 0 ? Math.min(1, supReq[r] / extReq[r]) : 0;
+        else scale = supReq[r] > 0 ? Math.min(1, extReq[r] / supReq[r]) : 0;
+        if (scale < 1) sim.stats.fanBlocked += 1;
+      }
+      const uFace = fan.sign[q] * uBase * scale;
+      const ax = fan.axis[q];
+      if (ax === 0) sim.u[fan.faceIdx[q]] = uFace;
+      else if (ax === 1) sim.v[fan.faceIdx[q]] = uFace;
+      else sim.w[fan.faceIdx[q]] = uFace;
+      fan.effectiveFlow += uBase * scale * h2;
+    }
+  }
+}
+
+/**
  * Line 33: make the flow divergence-free by red-black Gauss-Seidel on the
  * pressure Poisson equation. Faces against solids carry no flow; the domain's
  * sides are open (pressure zero outside). Faces in porous cells are slowed.
@@ -5505,6 +5750,8 @@ function project(sim, dt) {
       for (let i = 0; i < nx; i += 1) if (solid(i, j, k - 1) || solid(i, j, k)) sim.w[wAt(g, i, j, k)] = 0;
     }
   }
+  const topo = topology(sim);
+  if (sim.fans) applyFanFaces(sim, topo);
   // Porous cells slow the flow through them (the paper's velocity bound), as a
   // weight on each face, the product of its two cells' factors, inside the
   // projection: the weighted flow still carries the gas's expansion. Scaled
@@ -5563,9 +5810,25 @@ function project(sim, dt) {
       }
     }
   }
+  // If porous or porousRate altered or skipped solid-face velocity contributions
+  // in div[c], restore the exact prescribed flux of active fan faces.
+  if (sim.fans && (rate || porous)) {
+    for (const fan of sim.fans.list) {
+      if (!fan.active) continue;
+      for (let q = 0; q < fan.cells.length; q += 1) {
+        const c = fan.cells[q];
+        if (sim.kind[c] === SOLID) continue;
+        const ax = fan.axis[q];
+        const uFace = ax === 0 ? sim.u[fan.faceIdx[q]] : ax === 1 ? sim.v[fan.faceIdx[q]] : sim.w[fan.faceIdx[q]];
+        if (uFace === 0) continue;
+        const vOut = fan.sign[q] * uFace;
+        if (rate) div[c] += vOut / h;
+        else if (sim.kind[c] === POROUS) div[c] += ((1 - pv) * vOut) / h;
+      }
+    }
+  }
   const scale = (sim.rho0 * h * h) / dt;
   const p = sim.p;
-  const topo = topology(sim);
   const off = topo.offsets;
   // The gas's expansion (expansionEnd): the flow is asked for it, less each
   // sealed region's mean, which has nowhere to go.

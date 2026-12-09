@@ -40,7 +40,7 @@ import {
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "../core/wallMaterials.js";
-import { smokeControlLine } from "../core/smokeControl.js";
+import { smokeControlLine, smokeExhaustCardLine } from "../core/smokeControl.js";
 import { TURNSTILE_SITE_KEY, mountHumanCheck, unmountHumanCheck } from "../lib/turnstile.js";
 import {
   Button,
@@ -2958,7 +2958,8 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
   // A run the health guard stopped (core/flamescapes.js HEALTH) says why and when.
   const stopped = combustion.health && combustion.health.ok === false ? combustion.health : null;
   const integrated = combustion.backend?.kind === "gpu" && integratedGpu(combustion.backend.name);
-  const smokeNote = smokeControlLine(combustion.smokeControl || smokeControl);
+  const smokeNote = smokeControlLine(combustion.smokeControl || smokeControl, combustion.smokeExhaust || null);
+  const smokeExhaustNote = smokeExhaustCardLine(combustion.smokeExhaust);
   const verdict =
     combustion.cell > 0
       ? combustion.solver === "previous"
@@ -3031,6 +3032,12 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
               {layeredWallsSummaryLine(combustion.layeredWalls)}
               <span className="field__hint"> ({layeredWallsUnmatchedLine(combustion.layeredWalls)})</span>
             </dd>
+          </div>
+        )}
+        {smokeExhaustNote && (
+          <div className="result__item">
+            <dt className="result__label">Smoke exhaust</dt>
+            <dd className="result__value">{smokeExhaustNote}</dd>
           </div>
         )}
         {combustion.repeats && (

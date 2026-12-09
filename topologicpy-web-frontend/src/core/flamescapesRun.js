@@ -36,13 +36,14 @@
  * 10 m for large spaces).
  */
 
-import { DEFAULTS, NS, SPECIES, MOLAR, SOLID as SOLID_KIND, burnerRate, cellSpeed, createSolver, flameHeight, healthReadings, healthVerdict, poolCap, step, substepsFor } from "./flamescapes.js";
+import { DEFAULTS, NS, SPECIES, MOLAR, SOLID as SOLID_KIND, burnerRate, cellSpeed, createSolver, flameHeight, healthReadings, healthVerdict, maxFanSpeed, poolCap, step, substepsFor } from "./flamescapes.js";
 import { EVANS_MIN_DENSITY, activationFrame, activationSummary, createActivation, createSuppression, evansTau, openHeads, sprinklerSetup } from "./suppression.js";
 import { systemsDetect, systemsSetup, systemsSummary } from "./suppressionSystems.js";
 import { detectorChambers } from "./tenability.js";
 import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, snapHoles, toLocal, toWorld, volumeFractions } from "./voxelize.js";
 // The CO dose and the forecast from frames live in forecast.js, so the
 // forecast worker does not load the solver; re-exported here.
+import { DETECTOR_VISIBILITY } from "./forecast.js";
 export { CO_LIMIT, coDoseRate, forecastFromFrames } from "./forecast.js";
 
 export const KELVIN = 273.15;
@@ -164,6 +165,7 @@ export function buildScene(geometry, {
   burner = { temperature: 900, duration: 30 },
   designFire = null,
   ventilation = null,
+  smokeExhaust = null,
   seed = 1,
   materialOf = null,
   contents = null,
@@ -299,6 +301,10 @@ export function buildScene(geometry, {
     pilot: ignitionCell >= 0 && !itemFire ? { cells: [ignitionCell], ...burner } : null,
     ...(itemFire ? { burner: itemFire } : {}),
     ducts: ventilation ? ductsFor(grid, solid, ventilation) : null,
+    ...(smokeExhaust ? (() => {
+      const built = fansFor(grid, solid, smokeExhaust.fans || smokeExhaust);
+      return built.list.length ? { fans: built.list, fansMeta: built } : { fans: null, fansMeta: built };
+    })() : {}),
     clipped,
     fuels: { contentsFuel, ignitionFuel },
   };
@@ -435,6 +441,123 @@ export function ductsFor(grid, solid, { terminals = [], flow = 0.1 } = {}) {
     }
   }
   return { cells: Int32Array.from(cells), system: new Uint8Array(cells.length), systems: 1, flow, outside };
+}
+
+/**
+ * Place mechanical smoke-exhaust or supply fans onto solid-adjacent grid faces
+ * (TASK-037 Step 2). Specs carrying explicit `faces` pass through directly;
+ * specs carrying a 3D world `position` snap to the nearest open cell with an
+ * adjacent solid face (preferring a ceiling +y face above the gas cell, then
+ * walls, then floor) and expand to a small coplanar solid-backed face patch
+ * matching `area` (default ~1 m^2, capped at 4 faces on coarse grids).
+ */
+export function fansFor(grid, solid, specs = []) {
+  const { nx, ny, nz, h } = grid;
+  const list = [];
+  let outside = 0;
+  let totalFlowM3s = 0;
+  const isSolidAt = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && Boolean(solid[i + nx * (j + ny * k)]);
+  // Prefer ceiling (+y) first, then horizontal walls (+x, -x, +z, -z), then floor (-y).
+  const candidateFaces = [
+    [1, 1],
+    [0, 1],
+    [0, -1],
+    [2, 1],
+    [2, -1],
+    [1, -1],
+  ];
+  for (const spec of specs || []) {
+    if (!spec) continue;
+    const flow = Number(spec.flow);
+    if (!Number.isFinite(flow) || flow === 0) continue;
+    const start = spec.start === "detection" ? "detection" : Math.max(0, Number(spec.start) || 0);
+    if (Array.isArray(spec.faces) && spec.faces.length) {
+      list.push({ ...spec, flow, start });
+      totalFlowM3s += flow;
+      continue;
+    }
+    const p = spec.position;
+    if (!Array.isArray(p) || p.length < 3) {
+      outside += 1;
+      continue;
+    }
+    const [a, b, c] = toLocal(grid, p[0], p[1], p[2]);
+    const i0 = Math.floor((a - grid.origin[0]) / h);
+    const j0 = Math.floor((b - grid.origin[1]) / h);
+    const k0 = Math.floor((c - grid.origin[2]) / h);
+    let best = null;
+    let bestScore = Infinity;
+    for (let dk = -3; dk <= 3; dk += 1) {
+      for (let dj = -3; dj <= 3; dj += 1) {
+        for (let di = -3; di <= 3; di += 1) {
+          const i = i0 + di, j = j0 + dj, k = k0 + dk;
+          if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) continue;
+          const cell = i + nx * (j + ny * k);
+          if (solid[cell]) continue;
+          const d2 = di * di + dj * dj + dk * dk;
+          for (let ord = 0; ord < candidateFaces.length; ord += 1) {
+            const [axis, sign] = candidateFaces[ord];
+            const ni = i + (axis === 0 ? sign : 0);
+            const nj = j + (axis === 1 ? sign : 0);
+            const nk = k + (axis === 2 ? sign : 0);
+            const backed = isSolidAt(ni, nj, nk) || (axis === 1 && sign === -1 && j === 0);
+            if (!backed) continue;
+            // Small preference for ceiling faces at equal distance.
+            const score = d2 + ord * 0.05;
+            if (score < bestScore) {
+              bestScore = score;
+              best = { i, j, k, cell, axis, sign };
+            }
+          }
+        }
+      }
+    }
+    if (!best) {
+      outside += 1;
+      continue;
+    }
+    // Expand to a compact coplanar patch (up to targetFaces) sharing the same solid plane.
+    const targetArea = typeof spec.area === "number" && spec.area > 0 ? spec.area : 1.0;
+    const targetFaces = Math.max(1, Math.min(9, Math.round(targetArea / (h * h))));
+    const faces = [{ cell: best.cell, axis: best.axis, sign: best.sign }];
+    if (targetFaces > 1) {
+      const tAxes = best.axis === 0 ? [1, 2] : best.axis === 1 ? [0, 2] : [0, 1];
+      const candidates = [];
+      for (let da = -1; da <= 1; da += 1) {
+        for (let db = -1; db <= 1; db += 1) {
+          if (da === 0 && db === 0) continue;
+          const coords = [best.i, best.j, best.k];
+          coords[tAxes[0]] += da;
+          coords[tAxes[1]] += db;
+          const [ii, jj, kk] = coords;
+          if (ii < 0 || jj < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) continue;
+          const cell = ii + nx * (jj + ny * kk);
+          if (solid[cell]) continue;
+          const ni = ii + (best.axis === 0 ? best.sign : 0);
+          const nj = jj + (best.axis === 1 ? best.sign : 0);
+          const nk = kk + (best.axis === 2 ? best.sign : 0);
+          const backed = isSolidAt(ni, nj, nk) || (best.axis === 1 && best.sign === -1 && jj === 0);
+          if (!backed) continue;
+          candidates.push({ cell, axis: best.axis, sign: best.sign, dist: da * da + db * db });
+        }
+      }
+      candidates.sort((x, y) => x.dist - y.dist);
+      for (const cand of candidates) {
+        if (faces.length >= targetFaces) break;
+        faces.push({ cell: cand.cell, axis: cand.axis, sign: cand.sign });
+      }
+    }
+    list.push({
+      id: spec.id ?? null,
+      name: spec.name ?? null,
+      assumed: Boolean(spec.assumed),
+      faces,
+      flow,
+      start,
+    });
+    totalFlowM3s += flow;
+  }
+  return { list, placed: list.length, total: (specs || []).length, outside, totalFlowM3s };
 }
 
 /** Keep the triangles of a mesh with a vertex inside the box (local frame). */
@@ -944,7 +1067,8 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   let speed = 0, mostSubsteps = 1, health = null, frames = K;
   for (let k = 0; k < K; k += 1) {
     const end = (k + 1) * frameSeconds;
-    const substeps = substepsFor(sim.P, sim.grid.h, speed, dt);
+    const fanSpeed = sim.fans ? maxFanSpeed(sim) : 0;
+    const substeps = substepsFor(sim.P, sim.grid.h, Math.max(speed, fanSpeed), dt);
     mostSubsteps = Math.max(mostSubsteps, substeps);
     while (sim.time < end - 1e-9) {
       step(sim, Math.min(dt / substeps, end - sim.time));
@@ -952,7 +1076,7 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
     }
     const reading = healthReadings(sim, sim.grid, sim.P, sim.V);
     speed = reading.maxSpeed;
-    const verdict = healthVerdict(reading, sim.stats.released + sim.stats.pilotHeat);
+    const verdict = healthVerdict(reading, sim.stats.released + sim.stats.pilotHeat, sim.fans ? sim.stats.fanHeatOut : 0);
     if (!verdict.ok) {
       health = failedHealth(sim.grid, verdict, end, reading);
       frames = k;
@@ -965,6 +1089,18 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
     if (D) {
       const read = readNodes(sim, detectors.cells);
       atDetectors.set(chambers ? chambers.ceiling.step(read.soot, speedsAt(detectors.cells), frameSeconds) : read.vis);
+    }
+    // Trigger detection-started mechanical smoke exhaust on the first frame
+    // any ceiling detector (or, without detectors, any head cell) crosses the
+    // smoke detection visibility threshold.
+    if (sim.fans && !Number.isFinite(sim.detectedAt)) {
+      const probe = D ? atDetectors : frame.vis;
+      for (let q = 0; q < probe.length; q += 1) {
+        if (probe[q] <= DETECTOR_VISIBILITY) {
+          sim.detectedAt = end;
+          break;
+        }
+      }
     }
     hrr[k] = (sim.stats.released - released) / frameSeconds / 1000;
     released = sim.stats.released;
@@ -1017,6 +1153,20 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   if (item) out.designFire = item;
   // A prescribed burner's totals (J), only when the scene has one.
   if (sim.burner) out.burner = { released: sim.burner.released, convective: sim.burner.convective, radiant: sim.burner.radiant, cells: sim.burner.cells.length };
+  // Mechanical smoke exhaust / supply fan summary, only when fans are active.
+  if (sim.fans) {
+    out.fans = {
+      count: sim.fans.list.length,
+      faces: sim.fans.faceCount,
+      detectedAt: Number.isFinite(sim.detectedAt) ? sim.detectedAt : null,
+      massOut: sim.stats.fanMassOut,
+      volumeOut: sim.stats.fanVolumeOut,
+      heatOut: sim.stats.fanHeatOut,
+      sootOut: sim.stats.fanSootOut,
+      blocked: sim.stats.fanBlocked,
+      list: sim.fans.list.map((f) => ({ id: f.id, name: f.name, flow: f.flow, area: f.area, start: f.start, onAt: Number.isFinite(f.onAt) ? f.onAt : null, effectiveFlow: f.effectiveFlow, assumed: f.assumed })),
+    };
+  }
   return keep ? { ...out, T: cut(T, n), vis: cut(vis, n), co: cut(co, n), soot: cut(soot, n), co2: cut(co2, n), o2: cut(o2, n), detectorVis: cut(detectorVis, D) } : out;
 }
 
