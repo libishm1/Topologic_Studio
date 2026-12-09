@@ -155,7 +155,7 @@ export const HINTS = [
     id: "flamescapes",
     steps: ["simulate"],
     when: (s, used) => used.has("fire") && !used.has("flamescapes"),
-    text: "For smoke, flames and closed doors, switch on the Flamescapes solver and start the fire again.",
+    text: "For smoke, flames and closed doors, switch on the PlumeGraph solver and start the fire again.",
   },
   {
     id: "doors-closed",

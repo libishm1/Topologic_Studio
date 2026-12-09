@@ -491,7 +491,7 @@ export function Viewport({
           <div className="viewport__row">
             {onHome && !booting && (hasModel || loadState.busy) && <HomeButton onHome={goHome} />}
             {replay && onReplay && (
-              <Button variant="primary" className="viewport-btn replay-btn" onClick={runAgain} title="Start the Flamescapes fire again with the settings as they are now">
+              <Button variant="primary" className="viewport-btn replay-btn" onClick={runAgain} title="Start the PlumeGraph fire again with the settings as they are now">
                 <Icon name="replay" size={16} />
                 {replay.changed ? "Run again with new settings" : "Run again"}
               </Button>

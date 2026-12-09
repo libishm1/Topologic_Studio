@@ -56,7 +56,7 @@ export const PREVIEW_PRESET = Object.freeze({
 export const FIRE_MODEL_CATALOG = Object.freeze([
   Object.freeze({
     value: "flamescapes",
-    label: "Flamescapes: fire and smoke",
+    label: "PlumeGraph: fire and smoke",
     tier: "basic",
     requiresRooms: false,
     isGraphModel: false,
@@ -70,7 +70,7 @@ export const FIRE_MODEL_CATALOG = Object.freeze([
   }),
   Object.freeze({
     value: "flamescapes-embers",
-    label: "Flamescapes: fire, smoke and embers",
+    label: "PlumeGraph: fire, smoke and embers",
     tier: "research",
     requiresRooms: false,
     isGraphModel: false,
@@ -223,7 +223,7 @@ export function classifyRunConfig({
       kind: "unvalidated",
       isValidated: false,
       badge: "Two-zone screening (unvalidated)",
-      detail: "Fast room-scale two-zone screening model, separate from the Flamescapes validation suite.",
+      detail: "Fast room-scale two-zone screening model, separate from the PlumeGraph validation suite.",
     };
   }
   if (isGraphFireModel(fireModel)) {
@@ -256,14 +256,14 @@ export function classifyRunConfig({
       kind: "modified",
       isValidated: false,
       badge: "Modified configuration",
-      detail: `Differs from validated Flamescapes setup: ${diffs.join(", ")}.`,
+      detail: `Differs from validated PlumeGraph setup: ${diffs.join(", ")}.`,
     };
   }
   return {
     kind: "validated",
     isValidated: true,
     badge: "Validated configuration",
-    detail: `Flamescapes baseline (doors snapped, vapour burner, non-conserving baseline).${layeredDetail}`,
+    detail: `PlumeGraph baseline (doors snapped, vapour burner, non-conserving baseline).${layeredDetail}`,
   };
 }
 

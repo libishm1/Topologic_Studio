@@ -106,8 +106,8 @@ test("a finished run's result is opened and brought into view where it is in the
   const run = (id) => GUIDED_RUNS.find((r) => r.id === id);
   assert.deepEqual(guidedResultPlace(run("way-out")), { tab: "route", sections: [], scroll: '[aria-label="Route result"]' });
   assert.deepEqual(guidedResultPlace(run("egress-access")).sections, ["egress-map", "accessibility"]);
-  assert.equal(guidedResultPlace(run("smoke-doors")).scroll, '[aria-label="Flamescapes run"]');
-  assert.equal(guidedResultPlace(run("fire-on-route")).scroll, '[aria-label="Flamescapes run"]');
+  assert.equal(guidedResultPlace(run("smoke-doors")).scroll, '[aria-label="PlumeGraph run"]');
+  assert.equal(guidedResultPlace(run("fire-on-route")).scroll, '[aria-label="PlumeGraph run"]');
   assert.equal(guidedResultPlace({ fire: { model: "temperature" } }).scroll, '[aria-label="Route during the fire"]');
   assert.equal(guidedResultPlace(run("vienna-gpu")).tab, "simulate");
   // Held long enough to read a caption; the smoke run shows the smoke.

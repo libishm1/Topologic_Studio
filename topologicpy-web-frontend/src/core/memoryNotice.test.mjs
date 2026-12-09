@@ -27,7 +27,7 @@ test("errors are told apart: a full store, a failed allocation, the GPU's memory
   // A worker's answer: its message as an Error, and its kind when it posted one.
   assert.equal(classifyMemoryError(new Error("Array buffer allocation failed")), "memory");
   assert.equal(classifyMemoryError(Object.assign(new Error("anything"), { kind: "gpu" })), "gpu");
-  assert.equal(classifyMemoryError(new Error("The Flamescapes fire solver stopped, usually because the browser ran out of memory. Try the CPU or a shorter run.")), "memory");
+  assert.equal(classifyMemoryError(new Error("The PlumeGraph fire solver stopped, usually because the browser ran out of memory. Try the CPU or a shorter run.")), "memory");
   assert.equal(classifyMemoryError(domException("Out of memory.", "GPUOutOfMemoryError")), "gpu");
   // Not memory.
   assert.equal(classifyMemoryError(new RangeError("Maximum call stack size exceeded")), null);
