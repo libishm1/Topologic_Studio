@@ -13,9 +13,9 @@ import { burnerBase, gridFor } from "./fds.mjs";
 /** Tests sealed by design: the door shut, the measured leakage below a cell. */
 export const SEALED_BY_DESIGN = Object.freeze({ nistnrc: ["01", "02", "07", "08", "13"], nbs: ["100O"] });
 
-/** Does the fire's gas reach the open boundary on cell h, the grid built with the voxeliser's rule `snap` (plan 13.21)? */
-export function reachesOpenBoundary(T, h, snap = "seal") {
-  const G = gridFor({ ...T.geometry, fire: [] }, h, undefined, { snap });
+/** Does the fire's gas reach the open boundary on cell h, the grid built with the voxeliser's rule `snap` (plan 13.21) and optional `shift` [dx, dy]? */
+export function reachesOpenBoundary(T, h, snap = "seal", shift = null) {
+  const G = gridFor({ ...T.geometry, fire: [] }, h, undefined, { snap, ...(shift ? { shift } : {}) });
   const { grid, solid, at } = G;
   const base = burnerBase(G, T.burner).cells;
   if (!base.length) return false;
@@ -63,8 +63,9 @@ export function representation(runs, tests) {
       continue;
     }
     // Each run's grid as it was built (the suite records `snap` from 2026-11-13; a run without it was "seal").
-    const mk = `${key}@${r.cell}@${r.snap ?? "seal"}`;
-    if (!memo.has(mk)) memo.set(mk, reachesOpenBoundary(T, r.cell, r.snap ?? "seal"));
+    const sh = Array.isArray(r.shift) && (r.shift[0] || r.shift[1]) ? r.shift : null;
+    const mk = `${key}@${r.cell}@${r.snap ?? "seal"}${sh ? `@${sh[0]},${sh[1]}` : ""}`;
+    if (!memo.has(mk)) memo.set(mk, reachesOpenBoundary(T, r.cell, r.snap ?? "seal", sh));
     out[r.id] = memo.get(mk) ? { represented: true, why: "the fire's gas reaches the open boundary" } : { represented: false, why: "not represented on this grid: the grid seals the test's opening" };
   }
   return out;

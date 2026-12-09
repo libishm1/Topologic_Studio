@@ -33,6 +33,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { leakageOf, readGeometry, surfaceMaterial } from "./lib/fds.mjs";
@@ -265,7 +266,7 @@ const ceilingAt = (geo, x, y) => Math.max(...geo.meshes.filter((m) => x >= m[0] 
  * soot yield (0.195 +- 0.052) leaves its CO2 per unit heat too uncertain: its
  * CO2 is not compared.
  */
-const CO2_PER_J = { methane: 2.744 / 50.0e6, heptane: 3.006 / 44.6e6, toluene: null };
+const CO2_PER_J = { methane: 2.744 / 50.0e6, heptane: 3.006 / 44.6e6, propylene: 2.771 / 45.78e6, mixedPolymers: 1.564 / 18.5e6, toluene: null };
 
 /**
  * The burner's fuel as the test's own (plan section 12.9, input fidelity, one
@@ -278,6 +279,8 @@ const CO2_PER_J = { methane: 2.744 / 50.0e6, heptane: 3.006 / 44.6e6, toluene: n
 const TEST_FUELS = {
   methane: { heatOfCombustion: 50.0e6, carbon: 12.011 / 16.043, co: 0 },
   heptane: { heatOfCombustion: 44.6e6, carbon: (7 * 12.011) / 100.205, co: 0.008 },
+  propylene: { heatOfCombustion: 45.78e6, carbon: (3 * 12.011) / 42.081, co: 0.03 },
+  mixedPolymers: { heatOfCombustion: 18.5e6, carbon: 12.011 / (12.011 + 3.8 * 1.008 + 0.3 * 15.999 + 0.4 * 14.007), co: 0.095 },
 };
 /**
  * The burner's radiant fraction (plan section 12.9, amendment 8): the FDS
@@ -295,11 +298,11 @@ const radiantOf = (geo) => {
     : { radiantFraction: FDS_DEFAULT_RF[fuel] ?? 0.35, radiantSource: `FDS's default for ${fuel || "an unlisted fuel"} (${FDS_DEFAULT_RF[fuel] ?? 0.35}; the input gives none)` };
 };
 /** The test fuel, its CO2 yield by the carbon balance: the fuel's carbon less the soot's and the CO's, as CO2. */
-const testFuel = (name, soot, co, source) => {
+const testFuel = (name, soot, co, source, dH = null) => {
   const f = TEST_FUELS[name];
   const coY = co ?? f.co;
   const co2 = +((f.carbon - soot - (coY * 12.011) / 28.01) * (44.01 / 12.011)).toFixed(4);
-  return { name, heatOfCombustion: f.heatOfCombustion, yields: { co2, co: coY, soot }, source: `${source}; CO2 by the carbon balance` };
+  return { name, heatOfCombustion: dH ?? f.heatOfCombustion, yields: { co2, co: coY, soot }, source: `${source}; CO2 by the carbon balance` };
 };
 
 async function steckler(sources, dataplot) {
@@ -1207,6 +1210,360 @@ async function fse(sources, dataplotText) {
   return { dataset: "fse", tests };
 }
 
+// ------------------------------------------------------------ Stage V smoke datasets (added 2026-12-08)
+
+/** Bin a (time, value) series into 5 s means at s = 0, 5, ..., horizon. */
+function binSeries5s(timesIn, valsIn, horizon, step = 5, ok = (v) => Number.isFinite(v)) {
+  const times = [];
+  for (let s = 0; s <= horizon; s += step) times.push(s);
+  const out = times.map((s) => {
+    let sum = 0, n = 0;
+    for (let i = 0; i < timesIn.length; i += 1) {
+      const t = timesIn[i], v = valsIn[i];
+      if (t > s - step / 2 && t <= s + step / 2 && ok(v)) (sum += v), (n += 1);
+    }
+    return n ? r4(sum / n) : null;
+  });
+  return { times, values: out };
+}
+
+/**
+ * FM/FPRF Data Center experiments (egress-calibration-plan-2026-12-06.md, Addendum 1, Stage V):
+ * 4 flaming propylene runs (Low/High flow x Subfloor/HotAisle; steady 12.45 kW ring burner of
+ * 4 spherical particles, r = 5 mm, MLRPUA = 0.21645 kg/(m2 s), SOOT_YIELD = 0.095). Measured
+ * smoke obscuration (%/m) at Subfloor (OBS FM SF3S), HotAisle (OBS FM C2S) and Ceiling
+ * (OBS FM P1S), compared as the 200 to 1000 s mean per FDS_validation_dataplot_inputs.csv.
+ *
+ * Left out: FM_Datacenter_Low_Cable_SF (smoldering cable with RADIATION=.FALSE., no REAC,
+ * zero HRR and direct pure-soot MASS_FLUX; incompatible with an HRR-driven combustion burner).
+ * Open physical gap recorded in openChoices: the test rig uses a 78 ACH (3.77 m3/s) or 265 ACH
+ * (12.81 m3/s) mechanical CRAC fan (SURF FAN VOLUME_FLOW) and porous drag screens (I-SCREEN,
+ * M-SCREEN) which Flamescapes does not model.
+ */
+async function fmDatacenter(sources, dataplotText) {
+  const specs = [
+    { id: "Low_C3H6_SF", fds: "FM_Datacenter_Low_C3H6_SF.fds", exp: "c3h6_sf_low.csv", fanM3s: 3.77, ach: 78, loc: "subfloor" },
+    { id: "High_C3H6_SF", fds: "FM_Datacenter_High_C3H6_SF.fds", exp: "c3h6_sf_high.csv", fanM3s: 12.81, ach: 265, loc: "subfloor" },
+    { id: "Low_C3H6_HA", fds: "FM_Datacenter_Low_C3H6_HA.fds", exp: "c3h6_ha_low.csv", fanM3s: 3.77, ach: 78, loc: "hot aisle" },
+    { id: "High_C3H6_HA", fds: "FM_Datacenter_High_C3H6_HA.fds", exp: "c3h6_ha_high.csv", fanM3s: 12.81, ach: 265, loc: "hot aisle" },
+  ];
+  const devMap = { Subfloor: "OBS FM SF3S", HotAisle: "OBS FM C2S", Ceiling: "OBS FM P1S" };
+  const tests = [];
+  for (const sp of specs) {
+    const fdsFile = `Validation/FM_FPRF_Datacenter/FDS_Input_Files/${sp.fds}`;
+    const expFile = `FM_FPRF_Datacenter/${sp.exp}`;
+    const f = await fetchFile("fds", fdsFile);
+    const m = await fetchFile("exp", expFile);
+    sources.push(f.source, m.source);
+    const geo = readGeometry(f.text);
+    const table = csv(m.text);
+    const tRaw = table.rows.map((r) => r[0]);
+    const dpRow = dataplotRows(dataplotText, expFile).find((r) => r.quantity === "Smoke Obscuration");
+    if (!dpRow) throw new Error(`FM Datacenter ${sp.id}: no Smoke Obscuration dataplot row`);
+    // Propylene ring burner: INIT box spans 2 x 2 x 1 FDS cells (5.08 cm cells), 1 spherical particle
+    // of radius 0.005 m per cell (4 particles, area 4 * 4 * pi * 0.005^2 = 0.0012566 m2), MLRPUA 0.21645 kg/(m2 s).
+    const initM = f.text.match(/&INIT\s+XB\s*=\s*([0-9eE.+-]+)\s*,\s*([0-9eE.+-]+)\s*,\s*([0-9eE.+-]+)\s*,\s*([0-9eE.+-]+)\s*,\s*([0-9eE.+-]+)\s*,\s*([0-9eE.+-]+)[^/]*PART_ID\s*=\s*'Ring'/i);
+    if (!initM) throw new Error(`FM Datacenter ${sp.id}: no Ring INIT line`);
+    const ib = initM.slice(1, 7).map(Number);
+    const surfArea = 4 * 4 * Math.PI * 0.005 * 0.005;
+    const footArea = (ib[1] - ib[0]) * (ib[3] - ib[2]);
+    const Q = Math.round(surfArea * 0.21645 * TEST_FUELS.propylene.heatOfCombustion);
+    const ramp = geo.ramps["Propylene-RAMP"] || [[0, 0], [5, 1]];
+    const hrrW = [...ramp.map(([t, fr]) => [t, Math.round(Q * fr)]), [1000, Q]];
+    const horizon = 1000;
+    const points = [];
+    const out = { times: null, trees: {}, points: {} };
+    for (const colName of dpRow.columns) {
+      const ci = table.col(colName);
+      if (ci < 0) throw new Error(`FM Datacenter ${sp.id}: missing column ${colName}`);
+      const devId = devMap[colName];
+      const [x, y, z] = deviceXyz(geo, devId);
+      const binned = binSeries5s(tRaw, table.rows.map((r) => r[ci]), horizon);
+      out.times = binned.times;
+      out.points[colName] = binned.values;
+      points.push({ id: colName, x, y, z, quantity: "smoke", metric: "mean" });
+    }
+    tests.push({
+      id: sp.id,
+      fdsInput: fdsFile,
+      geometry: geometryOf(geo),
+      ventilation: `forced CRAC exhaust fan ${sp.fanM3s} m3/s (${sp.ach} ACH) with natural subfloor intake OPEN vent; fan and porous drag screens are not modelled by Flamescapes`,
+      ambientC: geo.tmpa,
+      horizon,
+      burner: {
+        centre: [r3((ib[0] + ib[1]) / 2), r3((ib[2] + ib[3]) / 2)],
+        area: r4(footArea),
+        z0: r3(ib[4]),
+        peakW: Q,
+        hrrW,
+        ramp: `Propylene ring burner: 4 spherical particles (r=5 mm, A=${surfArea.toFixed(6)} m2) x MLRPUA 0.21645 kg/(m2 s) x 45.78 MJ/kg = ${(Q / 1000).toFixed(2)} kW, 5 s ramp`,
+        ...radiantOf(geo),
+      },
+      co2PerJ: CO2_PER_J.propylene,
+      fuel: testFuel("propylene", geo.reac?.soot ?? 0.095, geo.reac?.co ?? 0.03, "propylene; soot 0.095 and CO 0.03 from the FDS input's REAC"),
+      materials: materialsOf(geo, [defaultSurface(geo)]),
+      windows: { smoke: [dpRow.start, dpRow.end] },
+      trees: [],
+      points,
+      measured: out,
+    });
+  }
+  return {
+    dataset: "fm-datacenter",
+    heldOut: "diagnostic only (egress-calibration-plan-2026-12-06.md, Addendum 2): forced airflow the solver does not represent; reported separately, never pooled",
+    leftOut: ["FM_Datacenter_Low_Cable_SF: non-flaming smoldering cable source (RADIATION=.FALSE., no REAC, zero HRR, direct SOOT MASS_FLUX 2.20e-4 kg/(m2 s)); incompatible with an HRR-driven combustion burner"],
+    openChoices: [
+      "Forced mechanical ventilation: FDS inputs prescribe a CRAC exhaust fan of 3.77 m3/s (78 ACH) or 12.81 m3/s (265 ACH) plus I-SCREEN/M-SCREEN porous drag screens and 311 HVAC tile leaks; Flamescapes has no forced-fan VOLUME_FLOW boundary condition or porous screen drag.",
+      "Mass extinction coefficient: FM/FPRF propylene inputs use Km = 9190 m2/kg while Flamescapes fixes Mulholland and Croarkin Km = 8700 m2/kg (+5.6 % ratio).",
+      "Comparison metric: FDS Validation Guide scores the 4 propylene tests by their 200 to 1000 s mean obscuration (%/m); validation-suite.mjs honours point.metric === 'mean' here.",
+    ],
+    tests,
+  };
+}
+
+/**
+ * FAA Cargo Compartments (Boeing 707, 3 tests; firemodels/exp and firemodels/fds):
+ * 6.73 x 3.18 x 1.37 m barrel-shaped cargo hold with two 1.4 x 0.04 m floor leakage vents
+ * (natural ventilation, no mechanical fan), 0.1 x 0.1 m mixed-polymer resin tray peaking at
+ * 4.29 kW (SOOT_YIELD 0.126, dHc 18.5 MJ/kg, RADIATIVE_FRACTION 0.55), 180 s run. Six laser
+ * transmission paths (LT_Fwd, LT_Mid, LT_Aft, LT_High, LT_Med, LT_Low) converted to obscuration
+ * 100 - T (%/m) and compared over the FDS Validation Guide window 150 to 180 s.
+ */
+async function faaCargo(sources, dataplotText) {
+  const beams = ["LT_Fwd", "LT_Mid", "LT_Aft", "LT_High", "LT_Med", "LT_Low"];
+  const tests = [];
+  for (let n = 1; n <= 3; n += 1) {
+    const fdsFile = `Validation/FAA_Cargo_Compartments/FDS_Input_Files/FAA_B707_Test_${n}.fds`;
+    const expFile = `FAA_Cargo_Compartments/TestCase${n}_FAA_EXPDATA.csv`;
+    const f = await fetchFile("fds", fdsFile);
+    const m = await fetchFile("exp", expFile);
+    sources.push(f.source, m.source);
+    const geo = readGeometry(f.text);
+    // Row 0 is header, row 1 is units (%/m, C, ...), data starts at row 2.
+    const lines = m.text.split(/\r?\n/).filter((l) => l.trim().length);
+    const head = lines[0].split(",").map((s) => s.trim());
+    const rows = lines.slice(2).map((l) => l.split(",").map((s) => (s.trim() === "" ? NaN : Number(s.trim()))));
+    const colIdx = (name) => head.findIndex((h) => h === name);
+    const fireObst = geo.obsts.find((o) => o.surfs?.[0] === "FIRE");
+    if (!fireObst) throw new Error(`FAA Cargo ${n}: no FIRE obstruction`);
+    const xb = fireObst.xb;
+    const area = (xb[1] - xb[0]) * (xb[3] - xb[2]);
+    const ramp = geo.ramps.leakmlr;
+    if (!ramp) throw new Error(`FAA Cargo ${n}: no leakmlr ramp`);
+    // MLRPUA = 0.016 kg/(m2 s), HEAT_OF_COMBUSTION = 18500 kJ/kg.
+    const qBase = 0.016 * area * TEST_FUELS.mixedPolymers.heatOfCombustion;
+    const hrrW = ramp.filter(([t]) => t <= 180).map(([t, fr]) => [t, Math.round(qBase * fr)]);
+    const dpRows = dataplotRows(dataplotText, expFile).filter((r) => r.quantity === "Smoke Obscuration");
+    const w0 = dpRows[0]?.start ?? 150, w1 = dpRows[0]?.end ?? 180;
+    const horizon = 180;
+    const keepRows = rows.filter((r) => Number.isFinite(r[0]) && r[0] >= 0 && r[0] <= horizon);
+    const times = keepRows.map((r) => r[0]);
+    const out = { times, trees: {}, points: {} };
+    const points = [];
+    for (const bId of beams) {
+      const ci = colIdx(bId);
+      const dev = geo.devices.find((d) => d.id === bId && d.xb);
+      if (ci < 0 || !dev) throw new Error(`FAA Cargo ${n}: missing beam ${bId}`);
+      out.points[bId] = keepRows.map((r) => (Number.isFinite(r[ci]) ? r4(Math.max(0, 100 - r[ci])) : null));
+      const b = dev.xb;
+      points.push({ id: bId, x: r3((b[0] + b[1]) / 2), y: r3((b[2] + b[3]) / 2), z: r3((b[4] + b[5]) / 2), path: [[b[0], b[2], b[4]], [b[1], b[3], b[5]]], quantity: "smoke" });
+    }
+    tests.push({
+      id: `B707_Test_${n}`,
+      fdsInput: fdsFile,
+      geometry: geometryOf(geo),
+      ventilation: "two 1.40 x 0.04 m floor leakage OPEN vents (natural ventilation, no fan)",
+      ambientC: geo.tmpa,
+      horizon,
+      burner: {
+        centre: [r3((xb[0] + xb[1]) / 2), r3((xb[2] + xb[3]) / 2)],
+        area: r4(area),
+        z0: r3(xb[5]),
+        peakW: Math.max(...hrrW.map((x) => x[1])),
+        hrrW,
+        ramp: `FDS leakmlr x MLRPUA 0.016 kg/(m2 s) x ${area.toFixed(4)} m2 x 18.5 MJ/kg`,
+        ...radiantOf(geo),
+      },
+      co2PerJ: CO2_PER_J.mixedPolymers,
+      fuel: testFuel("mixedPolymers", geo.reac?.soot ?? 0.126, geo.reac?.co ?? 0.095, "mixed polymer resin tray (C1 H3.8 O0.3 N0.4); dHc 18.5 MJ/kg, soot 0.126 and CO 0.095 from the FDS input's REAC"),
+      materials: materialsOf(geo, [defaultSurface(geo), "CEILING"], [{ slot: 1, xb: [-1.59, 1.59, 0, 6.73, 1.37, 1.37] }]),
+      windows: { smoke: [w0, w1] },
+      trees: [],
+      points,
+      measured: out,
+    });
+  }
+  return {
+    dataset: "faa-cargo",
+    heldOut: "calibration set for Stage V smoke with nistnrc (egress-calibration-plan-2026-12-06.md, Addendum 2, Option A)",
+    tests,
+  };
+}
+
+/** CC BY 4.0 notice for BCL/VIB Hasenheide (Zenodo doi:10.5281/zenodo.24054120). */
+export const HASENHEIDE_NOTICE =
+  "Measurements and FDS apartment geometry from Osburg et al. (2026), 'Measuring and Modelling Smoke Light Extinction in Well-Ventilated, Multi-Room Compartment Fires: Co-located Transmissometry and A-priori FDS Validation', Fire Safety Journal (doi:10.1016/j.firesaf.2026.104997), reproduction package v1.0.0 (doi:10.5281/zenodo.24054120), licensed under Creative Commons Attribution 4.0 International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Changed here (2026-12-08): extracted the 14 heptane pool-fire runs and their 2.3 m 638 nm LEM extinction channels in rooms F1, F2 and F3 (excluding channels marked excluded in channels.csv), subtracted each channel's -10 to 0 s pre-ignition mean, converted extinction k (1/m) to per-metre obscuration 100 * (1 - exp(-k)) (%/m) as 5 s means up to ventilation start, and omitted the three exterior window HOLE entries whose FDS glass obstructions carry PERMIT_HOLE=.FALSE.";
+
+/**
+ * BCL/VIB Hasenheide apartment (egress-calibration-plan-2026-12-06.md, Addendum 1, held out):
+ * 14 heptane pool-fire runs across three configurations (Hep_160_075: 7 runs, 26.4 kW;
+ * Hep_160_150: 3 runs, 30.4 kW; Hep_220_300: 4 runs, 62.8 kW) in a real 4.6 x 14.5 x 2.55 m
+ * three-room apartment (F1, F2, corridor FC, F3) with blower-door leakage 0.035 m2 at 50 Pa.
+ * Reads the extracted Zenodo v1.0.0 package from HASENHEIDE_DIR (or the default local cache).
+ */
+async function hasenheide(sources) {
+  const candidates = [
+    process.env.HASENHEIDE_DIR,
+    path.join(CACHE, "hasenheide", "extracted"),
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "egress-data", "hasenheide-2026", "extracted") : null,
+    path.join(os.homedir(), ".local", "share", "egress-data", "hasenheide-2026", "extracted"),
+  ].filter(Boolean);
+  const root = candidates.find((d) => existsSync(path.join(d, "results/measurement/timeseries/runs.csv")));
+  if (!root) throw new Error("Hasenheide reproduction package not found; set HASENHEIDE_DIR to extracted doi:10.5281/zenodo.24054120 v1.0.0");
+  const readLocal = (rel) => {
+    const buf = readFileSync(path.join(root, rel));
+    const sha256 = createHash("sha256").update(buf).digest("hex");
+    return {
+      text: buf.toString("utf8"),
+      source: { repo: "zenodo.org/records/24054120", doi: "10.5281/zenodo.24054120", version: "v1.0.0", path: rel, sha256, bytes: buf.length },
+    };
+  };
+  const runsFile = readLocal("results/measurement/timeseries/runs.csv");
+  const chFile = readLocal("results/measurement/timeseries/channels.csv");
+  sources.push(runsFile.source, chFile.source);
+  const excluded = new Set();
+  for (const line of chFile.text.split(/\r?\n/).slice(1)) {
+    if (!line.trim()) continue;
+    const cols = splitQuoted(line);
+    if (cols[11] === "excluded") excluded.add(`${cols[0]}|${cols[1]}`);
+  }
+  const deckMap = {
+    Hep_160_075: { file: "fds_decks/hep_160_075_ysmatched.fds", surf: "HEPTANE_160_075", horizon: 600 },
+    Hep_160_150: { file: "fds_decks/hep_160_150_ysmatched.fds", surf: "HEPTANE_160_150", horizon: 700 },
+    Hep_220_300: { file: "fds_decks/hep_220_300_ysmatched.fds", surf: "HEPTANE_220_300", horizon: 700 },
+  };
+  const decks = {};
+  for (const [series, cfg] of Object.entries(deckMap)) {
+    const f = readLocal(cfg.file);
+    sources.push(f.source);
+    const geo = readGeometry(f.text);
+    const lk = leakageOf(f.text);
+    const surf = geo.surfs[cfg.surf];
+    const ramp = geo.ramps[surf.rampQ];
+    const fire = geo.fire.find((x) => x.surf === cfg.surf);
+    if (!fire || !ramp) throw new Error(`Hasenheide ${series}: missing fire or ramp`);
+    const area = (fire.xb[1] - fire.xb[0]) * (fire.xb[3] - fire.xb[2]);
+    const Qbase = surf.hrrpua * area * 1000;
+    const hrrW = ramp.map(([t, fr]) => [t, Math.round(Qbase * fr)]);
+    if (hrrW[hrrW.length - 1][1] !== 0) hrrW.push([hrrW[hrrW.length - 1][0] + 1, 0]);
+    hrrW.push([1200, 0]);
+    // Keep only the 3 interior doorways (x < 4.0); exterior window holes target PERMIT_HOLE=.FALSE. glass.
+    const cleanGeo = { ...geometryOf(geo), holes: geo.holes.filter((hb) => hb[0] < 4.0) };
+    const mats = materialsOf(geo, ["WALL", "FLOOR", "CEILING"], [
+      { slot: 1, floor: true },
+      { slot: 2, xb: [0, 4.6, 0, 14.5, 2.55, 2.55] },
+    ]);
+    const beams = [
+      { id: "LEM_F1_2.3", devId: "LEM_LOS_F1_2_3", col: "k_LEM4_F1_z2.3_638nm_per_m" },
+      { id: "LEM_F2_2.3", devId: "LEM_LOS_F2_2_3", col: "k_LEM3_F2_z2.3_638nm_per_m" },
+      { id: "LEM_F3_2.3", devId: "LEM_LOS_F3_2_3", col: "k_LEM2_F3_z2.3_638nm_per_m" },
+    ].map((b) => {
+      const d = geo.devices.find((x) => x.id === b.devId && x.xb);
+      if (!d) throw new Error(`Hasenheide ${series}: missing device ${b.devId}`);
+      const xb = d.xb;
+      return { ...b, x: r3((xb[0] + xb[1]) / 2), y: r3((xb[2] + xb[3]) / 2), z: r3((xb[4] + xb[5]) / 2), path: [[xb[0], xb[2], xb[4]], [xb[1], xb[3], xb[5]]] };
+    });
+    decks[series] = {
+      fdsFile: cfg.file,
+      geo: cleanGeo,
+      leakage: lk,
+      materials: mats,
+      beams,
+      horizon: cfg.horizon,
+      burner: {
+        centre: [r3((fire.xb[0] + fire.xb[1]) / 2), r3((fire.xb[2] + fire.xb[3]) / 2)],
+        area: r4(area),
+        z0: r3(fire.xb[4]),
+        peakW: Math.max(...hrrW.map((x) => x[1])),
+        hrrW,
+        ramp: `FDS ${surf.rampQ} x HRRPUA ${surf.hrrpua} kW/m2 x ${area.toFixed(4)} m2 (RST calorimeter dHc 41.345 MJ/kg)`,
+        ...radiantOf(geo),
+      },
+      fuel: testFuel("heptane", geo.reac?.soot ?? 0.0354, geo.reac?.co ?? 0.01, `Hasenheide C7 heptane batch (${series}); configuration-matched soot ${geo.reac?.soot} and dHc 41.345 MJ/kg from RST calorimeter`, 41.345e6),
+    };
+  }
+  const rLines = runsFile.text.split(/\r?\n/).filter((l) => l.trim());
+  const rHead = rLines[0].split(",");
+  const tests = [];
+  for (const line of rLines.slice(1)) {
+    const rec = Object.fromEntries(line.split(",").map((v, q) => [rHead[q], v]));
+    const D = decks[rec.series];
+    if (!D) throw new Error(`Hasenheide: unknown series ${rec.series}`);
+    const tsFile = readLocal(`results/measurement/timeseries/${rec.run}.csv`);
+    sources.push(tsFile.source);
+    const table = csv(tsFile.text);
+    const tIdx = table.col("t_s");
+    const tRaw = table.rows.map((r) => r[tIdx]);
+    const ventS = Math.round(Number(rec.ventilation_start_s));
+    const out = { times: null, trees: {}, points: {} };
+    const points = [];
+    for (const b of D.beams) {
+      if (excluded.has(`${rec.run}|${b.col}`)) continue;
+      const ci = table.col(b.col);
+      if (ci < 0) continue;
+      // Subtract each channel's -10 to 0 s pre-ignition mean (README.md: values are not zeroed),
+      // then convert extinction k (1/m) to obscuration 100 * (1 - exp(-k)) (%/m).
+      let k0Sum = 0, k0N = 0;
+      for (let i = 0; i < table.rows.length; i += 1) {
+        const t = tRaw[i], v = table.rows[i][ci];
+        if (t >= -10 && t <= 0 && Number.isFinite(v)) (k0Sum += v), (k0N += 1);
+      }
+      const k0 = k0N ? k0Sum / k0N : 0;
+      const obsRaw = table.rows.map((r) => {
+        const v = r[ci];
+        if (!Number.isFinite(v)) return NaN;
+        const dk = Math.max(0, v - k0);
+        return 100 * (1 - Math.exp(-dk));
+      });
+      const binned = binSeries5s(tRaw, obsRaw, ventS);
+      out.times = binned.times;
+      out.points[b.id] = binned.values;
+      points.push({ id: b.id, x: b.x, y: b.y, z: b.z, path: b.path, quantity: "smoke" });
+    }
+    tests.push({
+      id: rec.run,
+      series: rec.series,
+      source: `results/measurement/timeseries/${rec.run}.csv`,
+      geometry: D.geo,
+      ventilation: "apartment door and exterior windows closed; three open interior doorways (F1-F2, F2-FC, FC-F3); blower-door leakage 0.035 m2 at 50 Pa",
+      sealedByDesign: true,
+      ambientC: r3(Number(rec.ambient_T_C)),
+      horizon: D.horizon,
+      ventilationStartS: ventS,
+      burner: D.burner,
+      co2PerJ: +(D.fuel.yields.co2 / D.fuel.heatOfCombustion).toPrecision(5),
+      fuel: D.fuel,
+      materials: D.materials,
+      leakage: D.leakage,
+      windows: { smoke: [0, D.horizon] },
+      trees: [],
+      points,
+      measured: out,
+    });
+  }
+  return {
+    dataset: "hasenheide",
+    notice: HASENHEIDE_NOTICE,
+    heldOut: "held out for Stage V smoke (egress-calibration-plan-2026-12-06.md, Addenda 1 and 2); never used to fit any solver parameter",
+    openChoices: [
+      "Mass extinction coefficient: Hasenheide FDS decks use Km = 7566 m2/kg at 638 nm while Flamescapes fixes Mulholland and Croarkin Km = 8700 m2/kg (+15.0 % ratio).",
+      "Comparison horizon: 600 s for Hep_160_075 (flameout 189 s, all measured F1-F3 peaks 155-367 s) and 700 s for Hep_160_150 and Hep_220_300 (flameout 268-333 s, all measured F1-F3 peaks 294-455 s); full 5 s measured series are stored up to ventilation start (900 or 1200 s).",
+      "Leakage: pass --leakage on the suite command so the measured 0.035 m2 (50 Pa, n=0.65) blower-door leak is active rather than a sealed box.",
+    ],
+    tests,
+  };
+}
+
 export const DATASETS = {
   steckler: {
     run: steckler,
@@ -1259,6 +1616,24 @@ DATASETS.atf = {
   run: atf,
   title: "ATF corridors: two corridors joined by a stairwell, natural gas 48 to 485 kW (ATF Fire Research Laboratory, 2008)",
   reference: "Sheppard, D. T. (2008), ATF corridor experiments, as described and reduced in the FDS Validation Guide (NIST SP 1018-3, release 6.11.1), section ATF Corridors; no DOI found",
+};
+
+DATASETS["fm-datacenter"] = {
+  run: fmDatacenter,
+  title: "FM/FPRF Data Center experiments: 4 propylene runs (78 and 265 ACH forced airflow, subfloor and hot-aisle fires; FM Global / FPRF)",
+  reference: "Mealy, C. et al. / Floyd, J. (2014), FM/FPRF Data Center smoke detection experiments, as documented in the FDS Validation Guide (NIST SP 1018-3, release 6.11.1), section FM/FPRF Data Center Experiments",
+};
+
+DATASETS.hasenheide = {
+  run: hasenheide,
+  title: "BCL/VIB Hasenheide apartment: 14 heptane pool-fire runs across 3 rooms (2.3 m 638 nm LEM paths; Osburg et al. 2026)",
+  reference: "Osburg, M. et al. (2026). Measuring and Modelling Smoke Light Extinction in Well-Ventilated, Multi-Room Compartment Fires: Co-located Transmissometry and A-priori FDS Validation. Fire Safety Journal, doi:10.1016/j.firesaf.2026.104997; data v1.0.0 doi:10.5281/zenodo.24054120 (CC BY 4.0)",
+};
+
+DATASETS["faa-cargo"] = {
+  run: faaCargo,
+  title: "FAA Cargo Compartments (Boeing 707): 3 mixed-polymer resin fires with 6 smoke transmission paths (FAA / NIST)",
+  reference: "Blake, D. and Suo-Anttila, J. (2008), FAA Cargo Compartment fire tests (DOT/FAA/AR-03/49, AR-06/21, AR-07/27), as described in the FDS Validation Guide (NIST SP 1018-3, release 6.11.1), section FAA Cargo Compartments",
 };
 
 async function main() {

@@ -1,0 +1,31 @@
+# Source: Geoerg P., de Schot L., Lovreglio R. (2025), "Decoding Hospital Evacuation Drills: Pre-movement and Movement Analysis in New Zealand", Fire Technology 61(6):4303-4329, doi:10.1007/s10694-025-01731-z (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+# Correction checked first: Geoerg P., de Schot L., Lovreglio R. (2025), Fire Technology 61(7):5959-5962, doi:10.1007/s10694-025-01763-5 (CC BY 4.0). The correction fixes only an in-text citation in Sect. 3.1 (Appendix C) and replaces Fig. 2 (p. 5961); Table 3 (p. 4317), Table 4 (pp. 4322-4323), and Tables 5-6 (p. 4325) are unchanged.
+# Extracted table: Appendix A ("Introducing Geoerg (2018)-Data"), Table 4 ("Main results of Geoerg 2018"), journal pp. 4322-4323 (PDF pp. 20-21). Unannounced evacuation drill (p. 4321; heading p. 4320 says "announced") in a residential community for people with disabilities in Germany (04 Dec 2017, 19:15 h; 28 residents + 6 caregivers = 34 total participants, p. 4321).
+# Completeness and data check: Table 4 lists 26 resident rows (caregivers n=6 and 2 residents absent); 18 rows have numeric Preperation time [s] (exact printed spelling) and 8 ground-floor rows (IDs 23,24,25,26,27,22,21,20) have missing values ("-" in table, left blank here). For Participant ID 17, Table 4 prints 341 s although Total=110 s, Vertical=0 s, Horizontal=97 s (Total-Horizontal = 13 s); p. 4324 text states reaction time range 13 to 905 s and mean 264 s (replacing 341 with 13 gives mean 264.11 s over n=18). Exact printed Table 4 values are preserved below; sensitivity with ID 17 = 13 s is reported separately.
+participant_id,starting_floor,sex,type_of_assistance,pre_movement_s,total_evacuation_s,vertical_movement_s,horizontal_movement_s,vertical_speed_mps,horizontal_speed_mps,source_page,note
+6,UPR,F,Assistance,55,589,40,494,0.23,0.04,4322,
+17,GF,F,Walking frame,341,110,0,97,,0.13,4322,Printed 341 s exceeds total 110 s (total minus horizontal = 13 s; p. 4324 states range 13-905 s and mean 264 s)
+9,UPR,M,Walking frame,342,501,72,87,0.13,0.14,4322,
+5,UPR,F,Walking frame,50,247,74,124,0.12,0.15,4322,
+3,UPR,F,Walking frame,62,306,79,166,0.12,0.15,4322,
+14,UPR,F,None,27,249,39,182,0.23,0.16,4322,
+1,UPR,M,None,63,245,18,165,0.52,0.18,4322,
+8,UPR,M,Special request,607,702,21,73,0.43,0.22,4322,
+11,UPR,F,Wheelchair,905,1028,41,82,0.22,0.22,4322,
+18,GF,F,Wheelchair,2,70,0,69,,0.23,4322,
+12,UPR,F,Assistance,144,284,44,96,0.21,0.26,4322,
+15,UPR,F,Assistance,774,929,34,121,0.27,0.27,4322,
+4,UPR,F,None,26,129,35,68,0.27,0.27,4322,
+13,UPR,M,Wheelchair,712,818,36,70,0.25,0.43,4322,
+2,UPR,M,Wheelchair,626,720,34,60,0.27,0.45,4322,
+7,UPR,F,None,56,118,32,30,0.28,0.52,4322,
+10,UPR,M,None,235,316,48,34,0.19,0.54,4322,
+16,GF,F,Wheelchair,55,68,0,12,,0.96,4322,
+23,GF,F,None,,35,,,,,4322,Preparation time missing ("-") in Table 4
+24,GF,M,None,,50,,,,,4322,Preparation time missing ("-") in Table 4
+25,GF,F,Wheelchair,,92,,,,,4322,Preparation time missing ("-") in Table 4
+26,GF,M,Assistance,,93,,,,,4322,Preparation time missing ("-") in Table 4
+27,GF,F,Walking frame,,97,,,,,4322,Preparation time missing ("-") in Table 4
+22,GF,F,Wheelchair,,284,,,,,4322,Preparation time missing ("-") in Table 4
+21,GF,F,Assistance,,301,,,,,4323,Preparation time missing ("-") in Table 4
+20,GF,M,None,,456,,,,,4323,Preparation time missing ("-") in Table 4

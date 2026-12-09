@@ -1,0 +1,1016 @@
+{
+  "generated": "2026-12-08",
+  "tool": "tools/validation/m1-juelich-reduce.mjs",
+  "plan": "wiki/research/egress-calibration-plan-2026-12-06.md, Stage M1 and Addendum 1",
+  "license": "Forschungszentrum Julich, Pedestrian Dynamics Data Archive (https://ped.fz-juelich.de/da/), licensed under Creative Commons Attribution 4.0 International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/deed.en).",
+  "bottlenecks": {
+    "caserne2006": {
+      "role": "calibration",
+      "doi": "10.34735/ped.2006.2",
+      "fps": 25,
+      "crossingPlaneY": 0,
+      "direction": "+y",
+      "manifest": {
+        "title": "Bottleneck, Caserne (2006)",
+        "doi": "10.34735/ped.2006.2",
+        "landing": "https://ped.fz-juelich.de/da/doku.php?id=bottleneck2",
+        "files": [
+          {
+            "name": "2006bottleneck2_metadata.json",
+            "bytes": 25537,
+            "sha256": "517a9813d4c420464c2608ed6bd1c2b7648e13f9a018671c784a5f8c8118634f"
+          },
+          {
+            "name": "2006bottleneck2_trajectories_txt.zip",
+            "bytes": 11485217,
+            "sha256": "a66ed94acd83a96b69d16e1d27e9fadfd98a864787f7eaa5af6da44d9d4caef7"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "run": "b090",
+          "series": "width",
+          "widthM": 0.9,
+          "lengthM": 4,
+          "people": 170,
+          "steadyPeople": 136,
+          "steadyDurationS": 85.648,
+          "flowPerS": 1.576,
+          "specificFlow": 1.751,
+          "band10to90": [
+            1.479,
+            2.102
+          ],
+          "medianFlowWindow": 1.771,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.333,
+            2
+          ]
+        },
+        {
+          "run": "b100",
+          "series": "width",
+          "widthM": 1,
+          "lengthM": 4,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 77.356,
+          "flowPerS": 1.849,
+          "specificFlow": 1.849,
+          "band10to90": [
+            1.56,
+            2.21
+          ],
+          "medianFlowWindow": 1.881,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.6,
+            2.2
+          ]
+        },
+        {
+          "run": "b110",
+          "series": "width",
+          "widthM": 1.1,
+          "lengthM": 4,
+          "people": 179,
+          "steadyPeople": 145,
+          "steadyDurationS": 72.15,
+          "flowPerS": 1.996,
+          "specificFlow": 1.814,
+          "band10to90": [
+            1.604,
+            2.223
+          ],
+          "medianFlowWindow": 1.816,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.455,
+            2.182
+          ]
+        },
+        {
+          "run": "b120",
+          "series": "width",
+          "widthM": 1.2,
+          "lengthM": 4,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 62.58,
+          "flowPerS": 2.285,
+          "specificFlow": 1.904,
+          "band10to90": [
+            1.614,
+            2.456
+          ],
+          "medianFlowWindow": 1.907,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.5,
+            2.333
+          ]
+        },
+        {
+          "run": "b140",
+          "series": "width",
+          "widthM": 1.4,
+          "lengthM": 4,
+          "people": 176,
+          "steadyPeople": 142,
+          "steadyDurationS": 51.729,
+          "flowPerS": 2.726,
+          "specificFlow": 1.947,
+          "band10to90": [
+            1.64,
+            2.36
+          ],
+          "medianFlowWindow": 1.897,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.714,
+            2.286
+          ]
+        },
+        {
+          "run": "b160",
+          "series": "width",
+          "widthM": 1.6,
+          "lengthM": 4,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 49.251,
+          "flowPerS": 2.904,
+          "specificFlow": 1.815,
+          "band10to90": [
+            1.482,
+            2.366
+          ],
+          "medianFlowWindow": 1.846,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.5,
+            2.25
+          ]
+        },
+        {
+          "run": "b180",
+          "series": "width",
+          "widthM": 1.8,
+          "lengthM": 4,
+          "people": 176,
+          "steadyPeople": 142,
+          "steadyDurationS": 39.352,
+          "flowPerS": 3.583,
+          "specificFlow": 1.991,
+          "band10to90": [
+            1.666,
+            2.626
+          ],
+          "medianFlowWindow": 1.994,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.667,
+            2.356
+          ]
+        },
+        {
+          "run": "b200",
+          "series": "width",
+          "widthM": 2,
+          "lengthM": 4,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 39.825,
+          "flowPerS": 3.591,
+          "specificFlow": 1.795,
+          "band10to90": [
+            1.336,
+            2.485
+          ],
+          "medianFlowWindow": 1.882,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.2,
+            2.31
+          ]
+        },
+        {
+          "run": "b220",
+          "series": "width",
+          "widthM": 2.2,
+          "lengthM": 4,
+          "people": 177,
+          "steadyPeople": 143,
+          "steadyDurationS": 33.249,
+          "flowPerS": 4.271,
+          "specificFlow": 1.941,
+          "band10to90": [
+            1.52,
+            2.623
+          ],
+          "medianFlowWindow": 1.941,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.509,
+            2.345
+          ]
+        },
+        {
+          "run": "b250",
+          "series": "width",
+          "widthM": 2.5,
+          "lengthM": 4,
+          "people": 176,
+          "steadyPeople": 142,
+          "steadyDurationS": 26.478,
+          "flowPerS": 5.325,
+          "specificFlow": 2.13,
+          "band10to90": [
+            1.625,
+            2.786
+          ],
+          "medianFlowWindow": 2.151,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.68,
+            2.544
+          ]
+        },
+        {
+          "run": "l0",
+          "series": "length",
+          "widthM": 1.2,
+          "lengthM": 0.06,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 52.998,
+          "flowPerS": 2.698,
+          "specificFlow": 2.248,
+          "band10to90": [
+            1.866,
+            2.788
+          ],
+          "medianFlowWindow": 2.221,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.833,
+            2.667
+          ]
+        },
+        {
+          "run": "l2",
+          "series": "length",
+          "widthM": 1.2,
+          "lengthM": 2,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 63.06,
+          "flowPerS": 2.268,
+          "specificFlow": 1.89,
+          "band10to90": [
+            1.634,
+            2.196
+          ],
+          "medianFlowWindow": 1.899,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.5,
+            2.167
+          ]
+        },
+        {
+          "run": "l4",
+          "series": "length",
+          "widthM": 1.2,
+          "lengthM": 4,
+          "people": 178,
+          "steadyPeople": 144,
+          "steadyDurationS": 63.651,
+          "flowPerS": 2.247,
+          "specificFlow": 1.872,
+          "band10to90": [
+            1.588,
+            2.366
+          ],
+          "medianFlowWindow": 1.912,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            1.5,
+            2.333
+          ]
+        }
+      ]
+    },
+    "hermes2009": {
+      "role": "held-out",
+      "doi": "10.34735/ped.2009.6",
+      "fps": 16,
+      "crossingPlaneY": 0,
+      "direction": "-y",
+      "manifest": {
+        "title": "Pedestrian flow through a bottleneck, HERMES (2009)",
+        "doi": "10.34735/ped.2009.6",
+        "landing": "https://ped.fz-juelich.de/da/doku.php?id=hermes_bottleneck",
+        "files": [
+          {
+            "name": "2009bottleneck_metadata.json",
+            "bytes": 8278,
+            "sha256": "2e3caed61be085ddd79cb194acd7d16652bf35b63970494fecd806d98c5dee74"
+          },
+          {
+            "name": "2009bottleneck_trajectories_txt.zip",
+            "bytes": 5734950,
+            "sha256": "b77d92badc9a1de6d7981786c2580b8ce0bbaf38092f6f6273c385027def1a36"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "run": "ao-240-400",
+          "series": "width",
+          "widthM": 2.4,
+          "lengthM": 1,
+          "people": 350,
+          "steadyPeople": 280,
+          "steadyDurationS": 46.073,
+          "flowPerS": 6.056,
+          "specificFlow": 2.523,
+          "band10to90": [
+            2.153,
+            2.977
+          ],
+          "medianFlowWindow": 2.538,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            2.267,
+            2.817
+          ]
+        },
+        {
+          "run": "ao-300-400",
+          "series": "width",
+          "widthM": 3,
+          "lengthM": 1,
+          "people": 348,
+          "steadyPeople": 280,
+          "steadyDurationS": 38.956,
+          "flowPerS": 7.162,
+          "specificFlow": 2.387,
+          "band10to90": [
+            1.998,
+            2.918
+          ],
+          "medianFlowWindow": 2.405,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            2.2,
+            2.6
+          ]
+        },
+        {
+          "run": "ao-360-400",
+          "series": "width",
+          "widthM": 3.6,
+          "lengthM": 1,
+          "people": 349,
+          "steadyPeople": 281,
+          "steadyDurationS": 31.302,
+          "flowPerS": 8.945,
+          "specificFlow": 2.485,
+          "band10to90": [
+            2.075,
+            2.989
+          ],
+          "medianFlowWindow": 2.552,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            2.333,
+            2.667
+          ]
+        },
+        {
+          "run": "ao-440-400",
+          "series": "width",
+          "widthM": 4.4,
+          "lengthM": 1,
+          "people": 348,
+          "steadyPeople": 280,
+          "steadyDurationS": 25.743,
+          "flowPerS": 10.838,
+          "specificFlow": 2.463,
+          "band10to90": [
+            2.06,
+            3.073
+          ],
+          "medianFlowWindow": 2.538,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            2.227,
+            2.727
+          ]
+        },
+        {
+          "run": "ao-500-400",
+          "series": "width",
+          "widthM": 5,
+          "lengthM": 1,
+          "people": 348,
+          "steadyPeople": 280,
+          "steadyDurationS": 20.196,
+          "flowPerS": 13.815,
+          "specificFlow": 2.763,
+          "band10to90": [
+            2.121,
+            3.637
+          ],
+          "medianFlowWindow": 2.878,
+          "windowMethod": "sliding dN=10 crossings in middle 80 % steady core",
+          "band5sCheck": [
+            2.4,
+            3.16
+          ]
+        }
+      ]
+    }
+  },
+  "corridors": {
+    "role": "held-out",
+    "measurementBoxY": [
+      -2,
+      2
+    ],
+    "velocityDeltaT": 1,
+    "open2009": {
+      "doi": "10.34735/ped.2009.14",
+      "fps": 16,
+      "manifest": {
+        "title": "Unidirectional flow, open boundary condition, 2D (2009)",
+        "doi": "10.34735/ped.2009.14",
+        "landing": "https://ped.fz-juelich.de/da/doku.php?id=corridor3",
+        "files": [
+          {
+            "name": "2009unidirectional_open_metadata.json",
+            "bytes": 30198,
+            "sha256": "34b4992ff11c631da957ff97215b1247912d2cbeb98097c325c7e8124a09b781"
+          },
+          {
+            "name": "2009unidirectional_open_trajectories_txt.zip",
+            "bytes": 17837801,
+            "sha256": "dd57948f026440d1c0f0aa947e7ec474861c6a549d235d394fa1a6d8deb05a31"
+          }
+        ]
+      },
+      "runsUsed": 29,
+      "totalSamples": 4315,
+      "widthsM": [
+        1.8,
+        2.4,
+        3
+      ],
+      "bins": [
+        {
+          "densityRange": [
+            0,
+            0.25
+          ],
+          "densityMid": 0.125,
+          "n": 146,
+          "p10": 0.425,
+          "median": 1.361,
+          "p90": 1.804,
+          "mean": 1.271
+        },
+        {
+          "densityRange": [
+            0.25,
+            0.5
+          ],
+          "densityMid": 0.375,
+          "n": 504,
+          "p10": 1.163,
+          "median": 1.46,
+          "p90": 1.715,
+          "mean": 1.414
+        },
+        {
+          "densityRange": [
+            0.5,
+            0.75
+          ],
+          "densityMid": 0.625,
+          "n": 608,
+          "p10": 1.202,
+          "median": 1.413,
+          "p90": 1.604,
+          "mean": 1.374
+        },
+        {
+          "densityRange": [
+            0.75,
+            1
+          ],
+          "densityMid": 0.875,
+          "n": 272,
+          "p10": 0.79,
+          "median": 1.356,
+          "p90": 1.526,
+          "mean": 1.275
+        },
+        {
+          "densityRange": [
+            1,
+            1.25
+          ],
+          "densityMid": 1.125,
+          "n": 221,
+          "p10": 0.755,
+          "median": 1.227,
+          "p90": 1.446,
+          "mean": 1.181
+        },
+        {
+          "densityRange": [
+            1.25,
+            1.5
+          ],
+          "densityMid": 1.375,
+          "n": 332,
+          "p10": 0.732,
+          "median": 1.159,
+          "p90": 1.344,
+          "mean": 1.09
+        },
+        {
+          "densityRange": [
+            1.5,
+            1.75
+          ],
+          "densityMid": 1.625,
+          "n": 344,
+          "p10": 0.757,
+          "median": 1.028,
+          "p90": 1.213,
+          "mean": 0.99
+        },
+        {
+          "densityRange": [
+            1.75,
+            2
+          ],
+          "densityMid": 1.875,
+          "n": 381,
+          "p10": 0.554,
+          "median": 0.841,
+          "p90": 1.025,
+          "mean": 0.812
+        },
+        {
+          "densityRange": [
+            2,
+            2.25
+          ],
+          "densityMid": 2.125,
+          "n": 302,
+          "p10": 0.437,
+          "median": 0.573,
+          "p90": 0.818,
+          "mean": 0.601
+        },
+        {
+          "densityRange": [
+            2.25,
+            2.5
+          ],
+          "densityMid": 2.375,
+          "n": 277,
+          "p10": 0.351,
+          "median": 0.514,
+          "p90": 0.598,
+          "mean": 0.494
+        },
+        {
+          "densityRange": [
+            2.5,
+            2.75
+          ],
+          "densityMid": 2.625,
+          "n": 362,
+          "p10": 0.31,
+          "median": 0.389,
+          "p90": 0.518,
+          "mean": 0.393
+        },
+        {
+          "densityRange": [
+            2.75,
+            3
+          ],
+          "densityMid": 2.875,
+          "n": 263,
+          "p10": 0.238,
+          "median": 0.318,
+          "p90": 0.404,
+          "mean": 0.32
+        },
+        {
+          "densityRange": [
+            3,
+            3.25
+          ],
+          "densityMid": 3.125,
+          "n": 171,
+          "p10": 0.17,
+          "median": 0.295,
+          "p90": 0.346,
+          "mean": 0.268
+        },
+        {
+          "densityRange": [
+            3.25,
+            3.5
+          ],
+          "densityMid": 3.375,
+          "n": 82,
+          "p10": 0.163,
+          "median": 0.181,
+          "p90": 0.254,
+          "mean": 0.195
+        }
+      ]
+    },
+    "closed2009": {
+      "doi": "10.34735/ped.2009.13",
+      "fps": 16,
+      "trimEndsPct": 15,
+      "manifest": {
+        "title": "Unidirectional flow, closed boundary condition (2009)",
+        "doi": "10.34735/ped.2009.13",
+        "landing": "https://ped.fz-juelich.de/da/doku.php?id=corridor3",
+        "files": [
+          {
+            "name": "2009unidirectional_closed_metadata.json",
+            "bytes": 19084,
+            "sha256": "0967ea58931a968d8a64535258b135e70adec5bd19a9b6459b818b9dd8b5774a"
+          },
+          {
+            "name": "2009unidirectional_closed_trajectories_txt.zip",
+            "bytes": 18128181,
+            "sha256": "d04855e579809430d42998c64d9c16f29f0ce138f533f1c99b0b19edfd77433f"
+          }
+        ]
+      },
+      "runsUsed": 24,
+      "totalSamples": 4761,
+      "widthsM": [
+        1,
+        1.4,
+        1.8
+      ],
+      "bins": [
+        {
+          "densityRange": [
+            0,
+            0.25
+          ],
+          "densityMid": 0.125,
+          "n": 90,
+          "p10": 1.112,
+          "median": 1.309,
+          "p90": 1.419,
+          "mean": 1.288
+        },
+        {
+          "densityRange": [
+            0.25,
+            0.5
+          ],
+          "densityMid": 0.375,
+          "n": 314,
+          "p10": 1.035,
+          "median": 1.275,
+          "p90": 1.456,
+          "mean": 1.257
+        },
+        {
+          "densityRange": [
+            0.5,
+            0.75
+          ],
+          "densityMid": 0.625,
+          "n": 209,
+          "p10": 0.943,
+          "median": 1.292,
+          "p90": 1.471,
+          "mean": 1.169
+        },
+        {
+          "densityRange": [
+            0.75,
+            1
+          ],
+          "densityMid": 0.875,
+          "n": 166,
+          "p10": 0.714,
+          "median": 0.98,
+          "p90": 1.41,
+          "mean": 1.027
+        },
+        {
+          "densityRange": [
+            1,
+            1.25
+          ],
+          "densityMid": 1.125,
+          "n": 232,
+          "p10": 0.692,
+          "median": 0.921,
+          "p90": 1.322,
+          "mean": 0.949
+        },
+        {
+          "densityRange": [
+            1.25,
+            1.5
+          ],
+          "densityMid": 1.375,
+          "n": 519,
+          "p10": 0.015,
+          "median": 0.803,
+          "p90": 1.258,
+          "mean": 0.739
+        },
+        {
+          "densityRange": [
+            1.5,
+            1.75
+          ],
+          "densityMid": 1.625,
+          "n": 446,
+          "p10": 0.339,
+          "median": 0.591,
+          "p90": 0.877,
+          "mean": 0.611
+        },
+        {
+          "densityRange": [
+            1.75,
+            2
+          ],
+          "densityMid": 1.875,
+          "n": 452,
+          "p10": 0.274,
+          "median": 0.496,
+          "p90": 0.818,
+          "mean": 0.526
+        },
+        {
+          "densityRange": [
+            2,
+            2.25
+          ],
+          "densityMid": 2.125,
+          "n": 314,
+          "p10": 0.179,
+          "median": 0.418,
+          "p90": 0.714,
+          "mean": 0.419
+        },
+        {
+          "densityRange": [
+            2.25,
+            2.5
+          ],
+          "densityMid": 2.375,
+          "n": 280,
+          "p10": 0.009,
+          "median": 0.303,
+          "p90": 0.472,
+          "mean": 0.285
+        },
+        {
+          "densityRange": [
+            2.5,
+            2.75
+          ],
+          "densityMid": 2.625,
+          "n": 489,
+          "p10": 0.009,
+          "median": 0.248,
+          "p90": 0.343,
+          "mean": 0.219
+        },
+        {
+          "densityRange": [
+            2.75,
+            3
+          ],
+          "densityMid": 2.875,
+          "n": 294,
+          "p10": 0.004,
+          "median": 0.219,
+          "p90": 0.331,
+          "mean": 0.199
+        },
+        {
+          "densityRange": [
+            3,
+            3.25
+          ],
+          "densityMid": 3.125,
+          "n": 230,
+          "p10": 0.015,
+          "median": 0.176,
+          "p90": 0.271,
+          "mean": 0.167
+        },
+        {
+          "densityRange": [
+            3.25,
+            3.5
+          ],
+          "densityMid": 3.375,
+          "n": 127,
+          "p10": 0.067,
+          "median": 0.141,
+          "p90": 0.196,
+          "mean": 0.137
+        }
+      ]
+    },
+    "combined": {
+      "totalSamples": 9076,
+      "bins": [
+        {
+          "densityRange": [
+            0,
+            0.25
+          ],
+          "densityMid": 0.125,
+          "n": 236,
+          "p10": 0.538,
+          "median": 1.32,
+          "p90": 1.741,
+          "mean": 1.277
+        },
+        {
+          "densityRange": [
+            0.25,
+            0.5
+          ],
+          "densityMid": 0.375,
+          "n": 818,
+          "p10": 1.047,
+          "median": 1.394,
+          "p90": 1.655,
+          "mean": 1.354
+        },
+        {
+          "densityRange": [
+            0.5,
+            0.75
+          ],
+          "densityMid": 0.625,
+          "n": 817,
+          "p10": 0.995,
+          "median": 1.385,
+          "p90": 1.582,
+          "mean": 1.321
+        },
+        {
+          "densityRange": [
+            0.75,
+            1
+          ],
+          "densityMid": 0.875,
+          "n": 438,
+          "p10": 0.72,
+          "median": 1.297,
+          "p90": 1.502,
+          "mean": 1.181
+        },
+        {
+          "densityRange": [
+            1,
+            1.25
+          ],
+          "densityMid": 1.125,
+          "n": 453,
+          "p10": 0.693,
+          "median": 1.139,
+          "p90": 1.38,
+          "mean": 1.062
+        },
+        {
+          "densityRange": [
+            1.25,
+            1.5
+          ],
+          "densityMid": 1.375,
+          "n": 851,
+          "p10": 0.385,
+          "median": 0.923,
+          "p90": 1.307,
+          "mean": 0.876
+        },
+        {
+          "densityRange": [
+            1.5,
+            1.75
+          ],
+          "densityMid": 1.625,
+          "n": 790,
+          "p10": 0.394,
+          "median": 0.813,
+          "p90": 1.106,
+          "mean": 0.776
+        },
+        {
+          "densityRange": [
+            1.75,
+            2
+          ],
+          "densityMid": 1.875,
+          "n": 833,
+          "p10": 0.336,
+          "median": 0.685,
+          "p90": 0.97,
+          "mean": 0.657
+        },
+        {
+          "densityRange": [
+            2,
+            2.25
+          ],
+          "densityMid": 2.125,
+          "n": 616,
+          "p10": 0.245,
+          "median": 0.502,
+          "p90": 0.789,
+          "mean": 0.508
+        },
+        {
+          "densityRange": [
+            2.25,
+            2.5
+          ],
+          "densityMid": 2.375,
+          "n": 557,
+          "p10": 0.105,
+          "median": 0.415,
+          "p90": 0.573,
+          "mean": 0.389
+        },
+        {
+          "densityRange": [
+            2.5,
+            2.75
+          ],
+          "densityMid": 2.625,
+          "n": 851,
+          "p10": 0.075,
+          "median": 0.309,
+          "p90": 0.455,
+          "mean": 0.293
+        },
+        {
+          "densityRange": [
+            2.75,
+            3
+          ],
+          "densityMid": 2.875,
+          "n": 557,
+          "p10": 0.072,
+          "median": 0.28,
+          "p90": 0.385,
+          "mean": 0.256
+        },
+        {
+          "densityRange": [
+            3,
+            3.25
+          ],
+          "densityMid": 3.125,
+          "n": 401,
+          "p10": 0.07,
+          "median": 0.195,
+          "p90": 0.333,
+          "mean": 0.21
+        },
+        {
+          "densityRange": [
+            3.25,
+            3.5
+          ],
+          "densityMid": 3.375,
+          "n": 209,
+          "p10": 0.103,
+          "median": 0.167,
+          "p90": 0.204,
+          "mean": 0.16
+        }
+      ]
+    }
+  }
+}
