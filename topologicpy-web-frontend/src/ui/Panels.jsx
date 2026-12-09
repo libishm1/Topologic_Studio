@@ -39,6 +39,7 @@ import {
   serviceResponse,
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
+import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "../core/wallMaterials.js";
 import { TURNSTILE_SITE_KEY, mountHumanCheck, unmountHumanCheck } from "../lib/turnstile.js";
 import {
   Button,
@@ -3021,6 +3022,15 @@ export function CombustionStatus({ combustion, running }) {
             <dd className="result__value">{systemsLine(combustion.systems, combustion.systemsSummary, combustion.horizon)}</dd>
           </div>
         )}
+        {combustion.layeredWalls && (
+          <div className="result__item">
+            <dt className="result__label">Walls</dt>
+            <dd className="result__value">
+              {layeredWallsSummaryLine(combustion.layeredWalls)}
+              <span className="field__hint"> ({layeredWallsUnmatchedLine(combustion.layeredWalls)})</span>
+            </dd>
+          </div>
+        )}
         {combustion.repeats && (
           <div className="result__item">
             <dt className="result__label">Repeat runs</dt>
@@ -3067,6 +3077,18 @@ export function CombustionStatus({ combustion, running }) {
             <div className="result__item">
               <dt className="result__label">First item</dt>
               <dd className="result__value">{itemLine(combustion.designFire, combustion.itemSummary, combustion.horizon)}</dd>
+            </div>
+          )}
+          {combustion.layeredWalls && (
+            <div className="result__item">
+              <dt className="result__label">IFC wall materials</dt>
+              <dd className="result__value">
+                {combustion.layeredWalls.elementsMatched} of {combustion.layeredWalls.elementsTotal} enclosure elements matched across{" "}
+                {combustion.layeredWalls.distinctBuildups} build-ups ({combustion.layeredWalls.slots?.length ?? 1} solver slots).
+                {combustion.layeredWalls.unmatchedNames?.length > 0
+                  ? ` Unmatched (stone fallback): ${combustion.layeredWalls.unmatchedNames.join(", ")}.`
+                  : " All IFC material names matched."}
+              </dd>
             </div>
           )}
           {combustion.grid && (

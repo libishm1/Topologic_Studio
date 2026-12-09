@@ -65,6 +65,13 @@ async function gpuRunner(backend) {
 }
 
 function sceneFor(payload, backend) {
+  const lw = payload.layeredWalls;
+  const materialOf = lw?.inert?.length
+    ? (mesh, group) =>
+        group === "walls" || group === "floors" || group === "roofs" || group === "ceilings"
+          ? (lw.slotByItemId?.[mesh.itemId] ?? 0)
+          : 0
+    : null;
   const scene = buildScene(payload.geometry, {
     upAxis: payload.upAxis,
     fire: payload.fire,
@@ -79,6 +86,7 @@ function sceneFor(payload, backend) {
     designFire: payload.designFire ?? null,
     ventilation: payload.ventilation || null,
     seed: payload.seed ?? 1,
+    ...(materialOf ? { materialOf } : {}),
   });
   if (!scene.ignition) throw new Error("The fire origin is not inside the fire grid. Pick it on a floor of the building.");
   // The solver asked for, for the run card (core/solverVersions.js).
@@ -117,7 +125,8 @@ function describe(scene, backend, t0, restarted, resized = false, openings = nul
 
 /** The repeat runs of a GPU run: each one's summary as progress, then the list. */
 async function repeatRuns(id, payload) {
-  const backend = await chooseBackend(payload.backend || "auto");
+  const wantBackend = payload.solverOptions?.thickWalls > 0 ? "cpu" : (payload.backend || "auto");
+  const backend = await chooseBackend(wantBackend);
   const gpu = await gpuRunner(backend);
   // On the CPU each would take as long as the run itself: none.
   if (!gpu) return { members: [], skipped: "no GPU" };
@@ -171,7 +180,10 @@ self.onmessage = async (event) => {
     }
     const t0 = performance.now();
     const policy = payload.grid || "standard";
-    let backend = await chooseBackend(payload.backend || "auto");
+    // Thick-wall layered conduction (thickWalls > 0) runs on the CPU (flamescapesGpu.js supported).
+    // Picking CPU up front sizes the grid directly to the CPU budget without an unnecessary GPU fallback.
+    const wantBackend = payload.solverOptions?.thickWalls > 0 ? "cpu" : (payload.backend || "auto");
+    let backend = await chooseBackend(wantBackend);
     const gpu = await gpuRunner(backend);
     if (backend.kind === "gpu" && !gpu) backend = await chooseBackend("cpu");
     const bySpeed = policy === "speed";
@@ -181,11 +193,15 @@ self.onmessage = async (event) => {
     const configMeta = {
       snapDoors: Boolean(payload.snapDoors),
       burnerVapour: Boolean(payload.solverOptions?.burnerVapour > 0),
+      ...(payload.layeredWalls?.summary ? { layeredWalls: payload.layeredWalls.summary } : {}),
     };
     let scene = sceneFor(payload, backend);
     let info = describe(scene, backend, t0, false, false, payload.openings, policy, backend.cells, configMeta);
     self.postMessage({ id, progress: { type: "scene", info } });
     let frames = 0;
+    const solverBase = payload.layeredWalls?.inert?.length
+      ? { ...(payload.solverOptions || {}), inert: payload.layeredWalls.inert }
+      : (payload.solverOptions || {});
     const options = {
       nodes: payload.nodes,
       upAxis: payload.upAxis,
@@ -199,7 +215,7 @@ self.onmessage = async (event) => {
       // The solver asked for (core/solverVersions.js): none for the validated one.
       // With gasRadiation (calibration plan 16.43, item 8; 16.44, decision 7) the gas radiation tables are
       // fetched here, and only then: the app's own file (public/gas-radiation), or payload.gasTablesUrl.
-      solverOptions: payload.solverOptions?.gasRadiation > 0 ? { ...payload.solverOptions, gasTables: await fetchGasTables(payload.gasTablesUrl || `${import.meta.env?.BASE_URL ?? "/"}${GAS_TABLES_PATH}`) } : payload.solverOptions || {},
+      solverOptions: solverBase.gasRadiation > 0 ? { ...solverBase, gasTables: await fetchGasTables(payload.gasTablesUrl || `${import.meta.env?.BASE_URL ?? "/"}${GAS_TABLES_PATH}`) } : solverBase,
       // Sprinklers (src/core/suppression.js): heads, mode and reading; none when off.
       sprinklers: payload.sprinklers ?? null,
       // Rooms flooded with clean agent or blanketed with foam (src/core/suppressionSystems.js); none when off.

@@ -126,6 +126,7 @@ export function ifcSemantics(api, modelID, W) {
     storeys: storeys(api, modelID, W, ids, line),
     spaces,
     sprinklers: sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }),
+    materials: elementMaterials(api, modelID, W, { ids, line, typeOf, scale }),
     lengthScale: scale,
     frame: modelFrame(W, ids, line, scale),
   };
@@ -614,3 +615,150 @@ export function exitDoors(graphDoors, semantics, graph = null) {
 
 /** How far above the lowest external door (m) another still opens at street level. */
 export const STREET_BAND = 1.5;
+
+/**
+ * Wall, slab, roof and covering material build-ups from IfcRelAssociatesMaterial
+ * (IfcMaterialLayerSetUsage, IfcMaterialLayerSet, single IfcMaterial, lists,
+ * constituent sets and profile sets), with type fallback via IfcRelDefinesByType
+ * and parent fallback via IfcRelAggregates. Thicknesses are scaled to metres by
+ * the model's lengthScale and kept in the IFC file's layer order.
+ *
+ * Returns a plain JSON-serializable map { [elementId]: record } cached with
+ * semantics in IndexedDB (lib/fragmentCache.js).
+ */
+function elementMaterials(api, modelID, W, { ids, line, typeOf, scale }) {
+  if (!W.IFCRELASSOCIATESMATERIAL) return {};
+  const targetIds = new Set();
+  for (const typeCode of [
+    W.IFCWALL,
+    W.IFCWALLSTANDARDCASE,
+    W.IFCCURTAINWALL,
+    W.IFCSLAB,
+    W.IFCROOF,
+    W.IFCCOVERING,
+    W.IFCBUILDINGELEMENTPART,
+  ]) {
+    if (!typeCode) continue;
+    for (const id of ids(typeCode)) targetIds.add(id);
+  }
+  if (!targetIds.size) return {};
+
+  const typeCodeOf = (id, rec) => {
+    if (rec && rec.type != null) return rec.type;
+    if (typeof api.GetLineType === "function") {
+      try {
+        return api.GetLineType(modelID, id);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+  const nameOf = (id) => {
+    if (!id) return null;
+    try {
+      return val(line(id)?.Name) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const describe = (id, depth = 0, directionSense = null) => {
+    if (!id || depth > 3) return null;
+    let rec;
+    try {
+      rec = line(id);
+    } catch {
+      return null;
+    }
+    if (!rec) return null;
+    const tc = typeCodeOf(id, rec);
+    if (W.IFCMATERIAL && tc === W.IFCMATERIAL) {
+      const name = val(rec.Name) ?? null;
+      return { kind: "material", name, layers: null, materials: name ? [name] : [] };
+    }
+    if (W.IFCMATERIALLAYERSETUSAGE && tc === W.IFCMATERIALLAYERSETUSAGE) {
+      const dir = val(rec.DirectionSense) ?? directionSense;
+      return describe(val(rec.ForLayerSet), depth + 1, dir);
+    }
+    if (W.IFCMATERIALLAYERSET && tc === W.IFCMATERIALLAYERSET) {
+      const layers = (rec.MaterialLayers || [])
+        .map((ref) => {
+          const layer = line(val(ref));
+          if (!layer) return null;
+          const rawThickness = Number(val(layer.LayerThickness));
+          return {
+            name: nameOf(val(layer.Material)) ?? val(layer.Name) ?? null,
+            thickness: Number.isFinite(rawThickness) ? rawThickness * scale : 0,
+          };
+        })
+        .filter(Boolean);
+      return {
+        kind: "layerSet",
+        name: val(rec.LayerSetName) ?? null,
+        layers,
+        materials: layers.map((l) => l.name),
+        ...(directionSense ? { directionSense: String(directionSense) } : {}),
+      };
+    }
+    if (W.IFCMATERIALLIST && tc === W.IFCMATERIALLIST) {
+      const materials = (rec.Materials || []).map((ref) => nameOf(val(ref)));
+      return { kind: "list", name: materials.filter(Boolean).join(", ") || null, layers: null, materials };
+    }
+    if (W.IFCMATERIALCONSTITUENTSET && tc === W.IFCMATERIALCONSTITUENTSET) {
+      const materials = (rec.MaterialConstituents || []).map((ref) => nameOf(val(line(val(ref))?.Material)));
+      return { kind: "constituents", name: val(rec.Name) ?? null, layers: null, materials };
+    }
+    if (W.IFCMATERIALPROFILESETUSAGE && tc === W.IFCMATERIALPROFILESETUSAGE) {
+      return describe(val(rec.ForProfileSet), depth + 1, directionSense);
+    }
+    if (W.IFCMATERIALPROFILESET && tc === W.IFCMATERIALPROFILESET) {
+      const materials = (rec.MaterialProfiles || []).map((ref) => nameOf(val(line(val(ref))?.Material)));
+      return { kind: "profiles", name: val(rec.Name) ?? null, layers: null, materials };
+    }
+    return null;
+  };
+
+  const own = new Map();
+  for (const r of ids(W.IFCRELASSOCIATESMATERIAL)) {
+    const rel = line(r);
+    let material = null;
+    try {
+      material = describe(val(rel?.RelatingMaterial));
+    } catch {
+      material = null;
+    }
+    if (!material) continue;
+    for (const obj of rel.RelatedObjects || []) {
+      const id = val(obj);
+      if (id != null) own.set(id, material);
+    }
+  }
+
+  const out = {};
+  for (const id of targetIds) {
+    const direct = own.get(id);
+    if (direct) {
+      out[id] = { ...direct, from: "element" };
+      continue;
+    }
+    const typeId = typeOf.get(id);
+    const typed = typeId != null ? own.get(typeId) : null;
+    if (typed) out[id] = { ...typed, from: "type" };
+  }
+
+  // Decomposed parts (IfcRelAggregates) inherit their parent wall/slab/roof material if they have none.
+  if (W.IFCRELAGGREGATES) {
+    for (const r of ids(W.IFCRELAGGREGATES)) {
+      const rel = line(r);
+      const parentId = val(rel?.RelatingObject);
+      const parentMat = parentId != null ? out[parentId] : null;
+      if (!parentMat) continue;
+      for (const obj of rel.RelatedObjects || []) {
+        const partId = val(obj);
+        if (partId != null && !out[partId]) out[partId] = { ...parentMat, from: "parent" };
+      }
+    }
+  }
+
+  return out;
+}

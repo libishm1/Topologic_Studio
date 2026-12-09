@@ -72,9 +72,9 @@ export const MAX_RUN = 96 * 2 ** 20;
  * Item 13's timberLinings (plan 16.11) is keyed the same way; the app sets
  * none of them. Item 8's gasRadiation (plan 16.43, point 21) is keyed the
  * same way, and so are item 4's oxygenLimit and item 5's twoStepCO (plan
- * 16.61).
+ * 16.61) and thickWalls (layered walls Advanced toggle).
  */
-export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings", "gasRadiation", "oxygenLimit", "twoStepCO"]);
+export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings", "gasRadiation", "oxygenLimit", "twoStepCO", "thickWalls"]);
 export function switchesKey(solverOptions) {
   return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
 }
