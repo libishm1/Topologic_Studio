@@ -3164,7 +3164,7 @@ export default function App() {
     // A moment for the panel to say it is working before the walk is worked out.
     const timer = setTimeout(() => {
       if (!exitNodes.length) {
-        finish({ error: "No exit to walk to: the model marks none out of the building, so pick one in Route." });
+        finish({ error: "No exit to walk to: the model marks none out of the building, so pick an exit in Run." });
         return;
       }
       import("./core/crowd.js")
@@ -3314,7 +3314,7 @@ export default function App() {
     if (!graph) return;
     const exits = buildingExitNodes();
     if (!exits.length) {
-      toast("No exit to grow towards: the model marks none out of the building, so pick one in Route.", { variant: "warning" });
+      toast("No exit to grow towards: the model marks none out of the building, so pick an exit in Run.", { variant: "warning" });
       return;
     }
     const withFire = settings.slimeFire === "soft" || settings.slimeFire === "hard";
@@ -3435,7 +3435,7 @@ export default function App() {
       if (!graph) return;
       const exits = buildingExitNodes();
       if (!exits.length) {
-        toast("No exit to map towards: the model marks none out of the building, so pick one in Route.", { variant: "warning" });
+        toast("No exit to map towards: the model marks none out of the building, so pick an exit in Run.", { variant: "warning" });
         return;
       }
       egressRef.current ||= workerClient(() => new Worker(new URL("./workers/egress.worker.js", import.meta.url), { type: "module" }), {

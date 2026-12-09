@@ -362,7 +362,7 @@ test("run key, settings lists, and validated badge handle flamescapesLayeredWall
   });
   assert.equal(cfg.kind, "validated");
   assert.equal(cfg.isValidated, true);
-  assert.equal(cfg.badge, "Validated configuration");
+  assert.equal(cfg.badge, "Validation configuration");
   assert.match(cfg.detail, /layered walls: 57 of 57 walls matched, CPU/);
   assert.match(cfg.detail, /2 IFC material names not recognised/);
 });

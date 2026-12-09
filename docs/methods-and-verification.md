@@ -54,9 +54,9 @@ Studio classifies predicted-to-measured ratios using two statistics from the FDS
 - **Indicative:** `0.67 <= delta <= 1.50` and `sigma_M <= 0.50`, or within the calibrated band on one laboratory only.
 - **Not calibrated:** outside the indicative band, or not evaluated against measurements.
 
-### Validated compartment fire baseline (0.34 m and 0.27 m grids)
+### Validation configuration compartment fire baseline (0.34 m and 0.27 m grids)
 
-The default PlumeGraph solver baseline (`a18cd68`, `--snap holes --burner-vapour`, `conserveMass = 0`) was evaluated across a 218-run validation suite covering five compartment fire series (Steckler, NBS multi-room, NIST/NRC, WTC, and ATF corridors), and earlier across eight held-out series (178 runs adding UL/NIST vents and UL FSRI burners and furniture).
+The default PlumeGraph validation configuration (`a18cd68`, `--snap holes --burner-vapour`, `conserveMass = 0`) was evaluated across a 218-run validation suite covering five compartment fire series (Steckler, NBS multi-room, NIST/NRC, WTC, and ATF corridors), and earlier across eight held-out series (178 runs adding UL/NIST vents and UL FSRI burners and furniture).
 
 | Quantity | Default lumped walls (`0.27 m`) | Default lumped walls (`0.34 m`) | Layered walls (`thickWalls = 1`, `0.27 m` / `0.34 m`) |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ The default PlumeGraph solver baseline (`a18cd68`, `--snap holes --burner-vapour
 | Hot gas layer depth (`hglDepth`) | Calibrated (`delta = 0.978`, `sigma_M = 0.172`, 2 labs) | Calibrated (1 lab, `1.106`, `0.158`) | Calibrated at both `0.27 m` and `0.34 m` (2 labs) |
 | Ceiling jet temperature (`ceilingJet`) | Indicative (`1.083`, `0.257`) | Calibrated (`delta = 1.104`, `sigma_M = 0.156`, 2 labs) | Calibrated at both `0.27 m` and `0.34 m` (2 labs) |
 | Head-height temperature (`headTemperature`) | Calibrated (1 lab, `0.990`, `0.209`) | Indicative (`1.034`, `0.212`) | Calibrated at `0.27 m` (1 lab); indicative at `0.34 m` |
-| O2, CO2, neutral plane | Indicative (`0.27 m`) | Indicative (`co2`), not calibrated (`o2`, `neutralPlane`) | Same bands as baseline |
+| O2, CO2, neutral plane | Indicative (`0.27 m`) | Indicative (`neutralPlane`, `0.912`, `0.065`, 1 lab), not calibrated (`o2`, `co2`) | Same bands as baseline |
 | Smoke density (`smoke`), doorway velocity, doorway mass flow | Not calibrated | Not calibrated | Not calibrated |
 
 In the live browser UI, `src/core/calibrationStatus.js` summarizes the earlier 8-series held-out check on the Run card (where layer depth is calibrated on `0.20`, `0.27`, and `0.34 m`; neutral plane is calibrated at `0.20 m` and indicative at `0.27 m`; layer temperature, ceiling jet, and CO2 are indicative; head temperature, O2, doorway flow, and visibility are not calibrated).
@@ -73,12 +73,13 @@ In the live browser UI, `src/core/calibrationStatus.js` summarizes the earlier 8
 
 Switching **Layered walls (from the IFC)** on in Advanced runs multi-layer wall conduction on the CPU. Across the 218-run validation suite (`0` stopped runs, `0` drops), multi-laboratory calibrated cells double from `3` to `6`: `hglTemperature`, `hglDepth`, and `ceilingJet` all reach multi-lab calibrated status at both `0.27 m` and `0.34 m`. Note that IFC material name mapping itself (matching BIM layer names to thermal conductivity, density, and heat capacity, with stone fallback for unmatched names) is not validated; unmatched layers are disclosed on the Run card.
 
-### Grid convergence study (not grid independent)
+### Grid convergence and shift sensitivity (not grid independent)
 
-A 174-run grid study across `0.34 m`, `0.17 m`, and `0.085 m` cells on the Steckler and NBS multi-room series showed that calibration holds at `0.34 m` and is **not grid independent**:
+A 174-run grid refinement study across `0.34 m`, `0.17 m`, and `0.085 m` cells and a 406-run horizontal grid-translation study at `0.34 m` on the Steckler and NBS multi-room series showed that calibration holds at `0.34 m` and is **not grid independent** or shift-invariant:
 
-- On Steckler, refining from `0.34 m` to `0.17 m` and `0.085 m` shifts hot gas layer temperature bias upward (`delta = 1.029 -> 1.292 -> 1.353`) and layer depth downward (`1.145 -> 0.776 -> 0.747`).
-- On NBS multi-room tests, the solver is not yet in an asymptotic grid-independent range between `0.34 m` and `0.085 m`, though higher plume resolution (`D*/dx` crossing `4.7` at `0.085 m`) brings NBS temperatures into band.
+- On Steckler refinement (`0.34 m -> 0.17 m -> 0.085 m`), hot gas layer temperature bias shifts upward (`delta = 1.029 -> 1.292 -> 1.353`) and layer depth downward (`1.145 -> 0.776 -> 0.747`).
+- On NBS multi-room refinement, the solver is not yet in an asymptotic grid-independent range between `0.34 m` and `0.085 m`, though higher plume resolution (`D*/dx` crossing `4.7` at `0.085 m`) brings NBS temperatures into band.
+- Across 406 horizontal grid-translation runs (`0.1 m` and `0.2 m` shifts at `0.34 m`), non-clipping shifts produce `20.2%` median hot-layer temperature movement on Steckler (`20.6%` head-height temperature; `3.9%` layer depth) and `32.2%` to `38.7%` on NBS (`9.5%` layer depth), while `dy = +0.1 m` triggers wall-clipping failure on `3/3` NBS and `15/55` Steckler corner-burner runs.
 
 ### Smoke density and visibility (not calibrated)
 
@@ -88,17 +89,17 @@ Pooled smoke extinction evaluation across the calibration datasets (NIST/NRC and
 
 A 316-run study of item-to-item flame-front spread (Stage 3a, testing both default `gasBurningFloor = 0` and off-by-default `gasBurningFloor = 1` at `0.27 m` and `0.34 m`) gives **`not calibrated`** (`FAIL`). Spreading between separate combustible items hits a ballistic percolation threshold (`flameSpeed * flameLifetime >= h`). Only pooled held-out peak heat release rate at `0.34 m` enters the band (`delta = 0.800 to 0.865`), capped at **indicative (one laboratory)** and never calibrated. Embers remain off by default and **not calibrated**.
 
-### Smoke exhaust from the IFC (off by default, not yet verified)
+### Smoke exhaust from the IFC (off by default, failed NFPA 92 verification)
 
-**Smoke exhaust (from the IFC)** under Advanced extracts gas through ceiling or wall solid-face vent patches on the CPU using `Pset_FanTypeCommon.NominalAirFlowRate` (or a mandatory user-entered assumption shown on the Run card; no default flow is invented). It is off by default and **not yet verified against NFPA 92 (2021)**. The planned 40-run NFPA 92 verification harness (`tools/verification/nfpa92-smoke-exhaust.mjs`) checks conservation, steady exhaust sizing, plug-holing, and plume extraction once scheduled.
+**Smoke exhaust (from the IFC)** under Advanced extracts gas through ceiling or wall solid-face vent patches on the CPU using `Pset_FanTypeCommon.NominalAirFlowRate` (or a mandatory user-entered assumption shown on the Run card; no default flow is invented). Across the completed 40-run NFPA 92 (2021) verification matrix (`tools/verification/nfpa92-smoke-exhaust.mjs`, gating adiabatic set plus comparison gypsum set at `0.34 m` and `0.27 m`), it **failed verification (`NOT verified against NFPA 92`)**: steady-layer height `MAE` reached `1.68 m` (`0.34 m`) and `1.93 m` (`0.27 m`) with max errors of `3.47 m` and `3.56 m` (criterion `<= 1.50 m` / `<= 0.85 m`; secondary BRE BR 368 `1.73 / 1.99 m`, CIBSE Guide E `2.13 / 2.38 m`), heat-release monotonicity failed (`0/3` at `0.34 m`, `1/3` at `0.27 m`), centered-vent plugholing dilution inverted (`B3` exhaust-to-layer ratio `2.68 / 2.94` vs `B3-split` `1.69 / 1.75`), and adiabatic energy ledger residuals reached `0.264 to 0.410` (partly an omitted burner radiant term in the script ledger). It passed below-flame `C1` depth, four-inlet split lift (`+0.55 m` and `+1.42 m`), `0.27` vs `0.34 m` grid convergence (`0.145 m` median), and `20/20` adiabatic solver health. This check is analytical code-to-equation verification only, not experimental validation, and mechanical smoke exhaust remains off by default.
 
 ### FDS replays (code-to-code comparison)
 
-All nine example buildings include pre-computed FDS 6.11.2 replay files (plain `.fds-replay.json` for Duplex apartment and Office, two storeys; gzipped `.fds-replay.json.gz` decoded with `DecompressionStream("gzip")` for the remaining seven examples, including two selectable boxes on Medical clinic covering the centre and the nearest stair route). Switching **Results from** to **FDS (imported)** under Advanced PlumeGraph fire settings maps PLOT3D gas and soot fields onto graph nodes by 3D position (refusing matches below 90%) and labels clipped domains with `FDS covers this box only`. Comparing PlumeGraph against FDS is code-to-code verification, not experimental validation.
+All nine example buildings include pre-computed FDS 6.11.2 replay files: one whole-model replay (`buildingSMART sample scene`, `112/112` walkable nodes, `100.0%`) and eight clipped 30k-cell boxes (plain `.fds-replay.json` for `Duplex apartment` at `66.6%` and `Office, two storeys` at `45.2%`; gzipped `.fds-replay.json.gz` decoded with `DecompressionStream("gzip")` for the remaining examples, including two selectable boxes on `Medical clinic` covering `2.1%` centre and `5.1%` stair route). Switching **Results from** to **FDS (imported)** under Advanced PlumeGraph fire settings maps PLOT3D gas and soot fields onto graph nodes by 3D position (refusing matches below 90%) and labels clipped domains with `FDS covers this box only`. Wassim Jabi first proposed checking the fire solver against FDS; Dr Abdulrahman reinforced it. Comparing PlumeGraph against FDS is code-to-code verification, not experimental validation.
 
-### Sprinkler activation validation
+### Sprinkler activation cross-validation
 
-The Alpert ceiling jet and Heskestad RTI sprinkler opening estimate was checked against 77 measured compartment and open-ceiling sprinkler tests across four NIST reports (Vettori 1998, NISTIR 6253; Vettori 2003, NISTIR 7079; UL/NFPRF 1998, NISTIR 6196-1; Evans 1993, NISTIR 5254; plus Bittern 2004 via the FDS Validation Guide). Predicted first-head opening times sit at a median `0.96 to 1.10` of measured times (about one tenth late in small closed rooms). See [wiki/research/sprinkler-validation-data-2026-11-07.md](../wiki/research/sprinkler-validation-data-2026-11-07.md) and `benchmark/validation/sprinkler-tests.json`.
+The Alpert ceiling jet and Heskestad RTI sprinkler opening estimate was cross-validated against 29 measured compartment and open-ceiling sprinkler tests (71 measured heads across four data sets: Vettori 1998, NISTIR 6253; Vettori 2003, NISTIR 7079; Bittern 2004 via the FDS Validation Guide; and UL/NFPRF 1998, NISTIR 6196-1; with Evans 1993, NISTIR 5254 used for suppression decay). In the 2026-11-24 check (walls at `10 W/(m^2 K)`), predicted first-head opening times sit at a median `0.96 to 1.10` of measured times (about one tenth late in small closed rooms); leaving each laboratory out in turn gives `0.98 to 1.03`. This is cross-validation rather than independent calibration because the `10 W/(m^2 K)` wall coefficient was first set on these tests (since 2026-12-06, PlumeGraph uses FDS natural wall convection by default). See [wiki/research/sprinkler-validation-data-2026-11-07.md](../wiki/research/sprinkler-validation-data-2026-11-07.md) and `benchmark/validation/sprinkler-tests.json`.
 
 ---
 
@@ -146,7 +147,7 @@ All experimental datasets stored under `tools/calibration/data/` and `tools/vali
 
 ## What is proved in Lean 4
 
-[formal/fireegress/README.md](../formal/fireegress/README.md) catalogues 38 Lean 4 modules (Lean 4.34.1 with Mathlib) checking Studio's routing, fire dynamics, suppression, and performance-check invariants. All theorems depend only on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`) with no `sorry` (`formal/fireegress/axioms-all-2026-11-08.txt`). Key modules cover:
+[formal/fireegress/README.md](../formal/fireegress/README.md) catalogues 41 Lean 4 modules (Lean 4.34.1 with Mathlib: 38 modules in the 2026-11-08 full build plus `Physarum`, `Sixteen`, and `Transport`) checking Studio's routing, fire dynamics, suppression, and performance-check invariants. All theorems depend only on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`) with no `sorry` (`formal/fireegress/axioms-all-2026-11-08.txt`). Key modules cover:
 
 - **Routing and safe escape:** `AStar.lean` (least-cost optimality under consistent heuristics), `Heuristic.lean`, `Shaping.lean` (potential-based reward shaping with zero terminal potential), `SafeEscape.lean` (shielded earliest escape).
 - **Fire dynamics and numerics:** `Dim.lean` (decidable SI dimensional analysis), `FireDynamics.lean`, `Tenability.lean`, `GraphNumerics.lean`, `FireX.lean`, `Flamescapes.lean`, `FlamescapesPort.lean` (with unit tests mirroring Lean claims for `snapHoles`, `burnerVapour`, and corridor decay).

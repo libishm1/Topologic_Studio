@@ -250,20 +250,20 @@ export function classifyRunConfig({
   const vapourOn = combustionInfo?.burnerVapour !== undefined ? Boolean(combustionInfo.burnerVapour) : settings.flamescapesVapourBurner !== false;
   if (!vapourOn) diffs.push("vapour burner off");
   const smokeExhaustOn = Boolean(combustionInfo?.smokeExhaust?.active || settings.flamescapesSmokeExhaust);
-  if (smokeExhaustOn) diffs.push("smoke exhaust on CPU (calibration covers natural ventilation only)");
+  if (smokeExhaustOn) diffs.push("smoke exhaust on CPU (failed NFPA 92 verification; calibration covers natural ventilation only)");
   if (diffs.length > 0) {
     return {
       kind: "modified",
       isValidated: false,
       badge: "Modified configuration",
-      detail: `Differs from validated PlumeGraph setup: ${diffs.join(", ")}.`,
+      detail: `Differs from validation configuration: ${diffs.join(", ")}.`,
     };
   }
   return {
     kind: "validated",
     isValidated: true,
-    badge: "Validated configuration",
-    detail: `PlumeGraph baseline (doors snapped, vapour burner, non-conserving baseline).${layeredDetail}`,
+    badge: "Validation configuration",
+    detail: `PlumeGraph validation configuration (doors snapped, vapour burner, non-conserving baseline; calibrated for selected thermal quantities only).${layeredDetail}`,
   };
 }
 

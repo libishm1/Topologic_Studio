@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fire suppression: Topologic Studio guide</title>
-<meta name="description" content="Sprinklers and extinguishers in Topologic Studio: heads from the IFC or laid out by NFPA 13, activation by the RTI equation and Alpert's ceiling jet, Evans's cap, the spray and wetting, water by fire class, validation against NIST tests, and portable extinguishers.">
+<meta name="description" content="Sprinklers and extinguishers in Topologic Studio: heads from the IFC or laid out by NFPA 13, activation by the RTI equation and Alpert's ceiling jet, Evans's cap, the spray and wetting, water by fire class, cross-validation against measured tests, and portable extinguishers.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="docs.css">
@@ -35,7 +35,7 @@
           <li><a href="#activation">When a head opens</a></li>
           <li><a href="#open-head">What an open head does</a></li>
           <li><a href="#fire-class">Water by fire class</a></li>
-          <li><a href="#validation">Validation</a></li>
+          <li><a href="#validation">Cross-validation</a></li>
           <li><a href="#extinguishers">Extinguishers</a></li>
           <li><a href="#systems">Suppression systems</a></li>
           <li><a href="#proofs">What is proved</a></li>
@@ -52,11 +52,11 @@
 
   <main id="main">
     <h1>Fire suppression</h1>
-    <p class="lead">Sprinklers, suppression systems by room use and portable extinguishers are in the Simulate step, the sprinklers and systems under the Flamescapes models. All are off by default; off, a run is exactly as before, at the same speed.</p>
+    <p class="lead">Sprinklers, suppression systems by room use and portable extinguishers are in the Run step, the sprinklers and systems under the PlumeGraph models. All are off by default; off, a run is exactly as before, at the same speed.</p>
 
     <figure>
       <img src="media/suppression-workflow.gif" loading="lazy" onerror="this.parentElement.classList.add('pending')" alt="Switching sprinklers on: the heads laid out in the rooms, a fire started, and the heads near it opening and spraying.">
-      <figcaption>Switching <span class="label">Sprinklers</span> on lays out the heads; a Flamescapes fire then opens the heads its hot gas reaches, and the open heads spray. Here the first item (class A, 20 kg) grows as a medium design fire: the first head opens at 132 s, with the fire at about 290 kW, four are open by 135 s, and the water on the item brings it down as Evans measured, to 2 kW at 180 s. One run: its numbers are not to be quoted.</figcaption>
+      <figcaption>Switching <span class="label">Sprinklers</span> on lays out the heads; a PlumeGraph fire then opens the heads its hot gas reaches, and the open heads spray. Here the first item (class A, 20 kg) grows as a medium design fire: the first head opens at 132 s, with the fire at about 290 kW, four are open by 135 s, and the water on the item brings it down as Evans measured, to 2 kW at 180 s. One run: its numbers are not to be quoted.</figcaption>
     </figure>
     <div class="note" id="earlier-recordings">
       <p>The workflow, open office and server room recordings on this page were made on 2026-11-08, with the <a href="#why-late">activation fix</a> and the first item as a <a href="fire-and-smoke.html#growth">design fire</a>. The recordings made on 2026-11-07, before both, are kept in <code>docs/media/2026-11-07/</code>: the earlier versions of those three (<a href="media/2026-11-07/suppression-workflow.gif">workflow</a>, <a href="media/2026-11-07/suppression-office.gif">open office</a>, <a href="media/2026-11-07/suppression-systems.gif">server room</a>), the four modes compared and the fire classes (shown below), and an 84 s video that compares the fires and sums up the results then. In them the item burns as the solver burns it, faster than a design fire, so their heads open sooner but against larger fires than the app's now.</p>
@@ -67,7 +67,7 @@
     </figure>
 
     <h2 id="switching-on">Switching sprinklers on</h2>
-    <p>With the Flamescapes solver on, the <span class="label">Sprinklers</span> section of the Simulate step offers these choices:</p>
+    <p>With the PlumeGraph solver on, the <span class="label">Sprinklers</span> section of the Run step offers these choices:</p>
     <ul>
       <li><span class="label">Heads:</span> the IFC's (this model's, else a second model's), else placed per room; only the model's; or placed per room by NFPA 13.</li>
       <li><span class="label">Hazard:</span> by room name (kitchens, plant and parking ordinary hazard 1, the rest light); light hazard (offices, homes, classrooms), 20.9 m² a head; ordinary hazard 1, 12.1 m² a head; or ordinary hazard 2, 12.1 m² a head with more water.</li>
@@ -100,10 +100,10 @@
     <h2 id="second-model">A second model and obstructions</h2>
     <p>In the Model step, <span class="label">Second model (MEP, structure)</span> adds an MEP or structural IFC of the same building. It is converted and cached as the first is, and drawn in the first one's frame through the two models' coordination matrices, or through both files' <code>IfcMapConversion</code> when both have one. Studio then checks the units, the site placement, TrueNorth (as metadata only), the map conversions, the storeys matched by elevation (a storey outside the first model's range, such as a foundation level, is a note) and the share of the smaller plan the two have in common. A file with no geometry says so.</p>
     <p>Measured: the NIBS Office with its HVAC model (292 sprinklers, all placed 5 cm under the architecture's ceilings, 4.7 s to add) and its structural model (356 beams, 96 % overlap, the foundation level noted); the Duplex with its MEP model (98 %); and the buildingSMART Simple-Scene building with its HVAC model and its plumbing, the latter through the two map conversions, checked by hand to 0.1 m. The second model's sprinklers feed the layout when the first has none.</p>
-    <p>Beams from either model, and ducts and cable trays from a second model, are checked as obstructions; pipes are left out of the beam rule. The rules are NFPA 13-2019 Table 10.2.7.1.2 (the beam rule, without interpolation), NFPA 13-2022 10.2.7.3.1.3 and .4 (the three times rule, structural members only in light and ordinary hazard) and NFPA 13-2019 9.5.5.3 (heads beneath obstructions wider than 1.2 m). A head that fails a rule moves within its bay to the nearest point meeting every rule, and wide obstructions get heads beneath. Without obstructions the layout is unchanged. 198 heads against 1,000 obstructions lay out in about 40 ms. A switch in the Flamescapes settings, <span class="label">Beams and ducts in the fire grid</span>, off by default, makes them solid (the NIBS Office: 999 items, 82 ms to extract).</p>
+    <p>Beams from either model, and ducts and cable trays from a second model, are checked as obstructions; pipes are left out of the beam rule. The rules are NFPA 13-2019 Table 10.2.7.1.2 (the beam rule, without interpolation), NFPA 13-2022 10.2.7.3.1.3 and .4 (the three times rule, structural members only in light and ordinary hazard) and NFPA 13-2019 9.5.5.3 (heads beneath obstructions wider than 1.2 m). A head that fails a rule moves within its bay to the nearest point meeting every rule, and wide obstructions get heads beneath. Without obstructions the layout is unchanged. 198 heads against 1,000 obstructions lay out in about 40 ms. A switch in the PlumeGraph settings, <span class="label">Beams and ducts in the fire grid</span>, off by default, makes them solid (the NIBS Office: 999 items, 82 ms to extract).</p>
 
     <h2 id="activation">When a head opens</h2>
-    <p>A Flamescapes run opens each head when its link reaches its rating, by the RTI equation with conduction to the mount. The link is stepped exactly on the gas, held at the mean of each frame's two readings, and the crossing time is found inside the frame. Two readings of the gas are kept:</p>
+    <p>A PlumeGraph run opens each head when its link reaches its rating, by the RTI equation with conduction to the mount. The link is stepped exactly on the gas, held at the mean of each frame's two readings, and the crossing time is found inside the frame. Two readings of the gas are kept:</p>
     <ul>
       <li><span class="label">The estimate</span> (the default) takes Alpert's ceiling jet for the frame's heat release, with the ignition cell as the plume's axis, each head's own height over it and its distance from the head's position, for heads with a clear line to the plume's ceiling cell (walls and lintels part rooms), over the grid's layer.</li>
       <li><span class="label">The late bound</span> reads the gas at the top cell of the head's column.</li>
@@ -117,7 +117,7 @@
     <p>Where the head sprays, part of its water evaporates in the hot gas on the way down, at most what cools each cell to boiling (Fire-X's energy-limited evaporation on the grid); the steam joins the gas and dilutes the oxygen, and the drops drag on the gas. The rest reaches the floor. At sprinkler scale this direct effect is small: on the Duplex 0.14 of 37.7 kg evaporated in 60 s.</p>
     <dl>
       <dt class="label">Wetting (the default)</dt>
-      <dd><p>The water that reaches the fuel soaks into the fuel cell it ends on, a share of 0.52 of what reaches it, mixed in at 20 °C; the solver's drying then holds the surface near 100 °C. Fuel stacked below the top cell stays dry. The share was calibrated on a test room so that at 0.068 mm/s, the light hazard density, wetting burns as much covered fuel after the head opens as Evans's cap (7.4 kg, against 21.3 kg with no water). It then follows the water: 9.0 kg at 0.026 mm/s and 4.5 kg at 0.133 mm/s, where the cap gives 8.6 and 7.4 kg. CPU and GPU agree (54.3 and 52.9 MJ released in a 200 kW test case, against 72.5 and 66.7 MJ with no water).</p></dd>
+      <dd><p>The water that reaches the fuel soaks into the fuel cell it ends on, a share of 0.52 of what reaches it, mixed in at 20 °C; the solver's drying then holds the surface near 100 °C. Fuel stacked below the top cell stays dry. The share was fitted on a test room so that at 0.068 mm/s, the light hazard density, wetting burns as much covered fuel after the head opens as Evans's cap (7.4 kg, against 21.3 kg with no water). It then follows the water: 9.0 kg at 0.026 mm/s and 4.5 kg at 0.133 mm/s, where the cap gives 8.6 and 7.4 kg. CPU and GPU agree (54.3 and 52.9 MJ released in a 200 kW test case, against 72.5 and 66.7 MJ with no water).</p></dd>
       <dt class="label">Evans's cap and the spray</dt>
       <dd><p>Each covered cell's burning is capped at its rate when the head opened, decaying as Evans (1993) measured for the spray's density. Below 0.026 mm/s there is no cap. Evans's correlation gives the least reduction to expect. The head also sprays.</p></dd>
       <dt class="label">Evans's cap only</dt>
@@ -160,8 +160,8 @@
       <figcaption>A heptane item as the first to burn. The water does not reach the pool, but it wets the room's other contents, so the fire stays smaller (recorded on 2026-11-07; a pool still burns as the solver burns it).</figcaption>
     </figure>
 
-    <h2 id="validation">Validation against measured tests</h2>
-    <p>The activation model was checked against full-scale tests from NIST reports (<code>tools/sprinkler-validation.mjs</code>). A prescribed heat-release burner was added to the CPU solver for this; without it the fields are bit-identical to the unchanged solver. Each test is a box built from its data, on cells of about 0.3 m (0.507 m for UL/NFPRF), with the heads at their measured positions and their measured RTI and C, run with the walls' surface coefficient at the app's 10 W/(m² K) and at 200 W/(m² K), the value walls had until 2026-11-08.</p>
+    <h2 id="validation">Cross-validation against measured tests</h2>
+    <p>The activation model was cross-validated against 29 full-scale tests (71 measured heads) from NIST reports and Bittern (2004) via the FDS Validation Guide (<code>tools/sprinkler-validation.mjs</code>). A prescribed heat-release burner was added to the CPU solver for this; without it the fields are bit-identical to the unchanged solver. Each test is a box built from its data, on cells of about 0.3 m (0.507 m for UL/NFPRF), with the heads at their measured positions and their measured RTI and C, run in November 2026 with the walls' surface coefficient at 10 W/(m² K) and at 200 W/(m² K) (the value walls had until 2026-11-08; since 2026-12-06 PlumeGraph uses FDS natural wall convection by default).</p>
     <ul>
       <li><span class="label">Vettori 1998</span> (NISTIR 6253): a flat ceiling, a methane burner on fast, medium or slow growth, RTI 55, C 0.25, 68 °C.</li>
       <li><span class="label">Vettori 2003</span> (NISTIR 7079): flat, sloped and beamed ceilings in a second room.</li>
@@ -203,7 +203,7 @@
     <h3 id="why-late">Why the estimate was late, and what was changed</h3>
     <p>Until 2026-11-08 the estimate was late in rooms: the first head at a median 1.64 of the measured time in the 1998 room, none behind the 2003 beams, 23 of 29 first heads within twice the measured time. In the app's large rooms it was far later, or no head opened. Four causes were found (<code>tools/activation-diagnose.mjs</code>, which also drives each head's link by Alpert's jet alone on the run's own heat release as a reference).</p>
     <ol>
-      <li><span class="label">Heat lost to the walls.</span> One surface coefficient, 200 W/(m² K), the top of the Flamescapes paper's range and kept for the fuel so that a burning item lights its neighbours, took most of the ceiling jet's heat into the walls. Walls, slabs and ceilings now have their own, 10 W/(m² K): FDS's default convection in rooms like these gives 4 to 14, and Cooper's ceiling correlation (1982) 7 to 13 two metres from a plume.</li>
+      <li><span class="label">Heat lost to the walls.</span> One surface coefficient, 200 W/(m² K), the top of the Flamescapes paper's range and kept for the fuel so that a burning item lights its neighbours, took most of the ceiling jet's heat into the walls. On 2026-11-08 walls, slabs and ceilings were given their own coefficient of 10 W/(m² K) (within FDS's 4 to 14 and Cooper's 7 to 13 two metres from a plume), and on 2026-12-06 PlumeGraph moved to FDS natural wall convection by default.</li>
       <li><span class="label">Suspended ceilings missing from the fire grid.</span> The import dropped ceilings (<code>IfcCovering</code> CEILING) so that they would not be walked on. In the NIBS Office's 610 m² open office the fire's gas rose past the heads to a ceiling 6.1 m over the fire and no head opened in 120 s; in the Clinic, heads hung at the 4.57 m slab over 2.68 m ceilings and opened at 65 s against 4.5 MW. The ceilings are now in the fire grid, and the heads hang from them. A 52 mm ceiling split evenly between two 0.4 m cells filled each by 6.5 %, under the 8 % at which a thin element seals; the larger half of such a pair now seals.</li>
       <li><span class="label">Grid geometry.</span> The estimate took the ceiling's height from the open column over the first item and each head's distance between cell centres: in Vienna's garage the column stopped under a low solid 0.6 m over the fire, and UL's heads all 2.15 m from the burner sat 1.43 to 2.87 m from it on the grid. It now takes each head's own height over the first item and its distance from the head's position.</li>
       <li><span class="label">The coarse grid.</span> On 0.3 m cells a 100 kW plume and the 0.2 m ceiling jet are not resolved, and the hot layer is spread down the room. This is why the 1998 room stays late: about a quarter on the runs of 2026-11-08, about a tenth on those of 2026-11-24. A finer grid (0.2 m) did not help.</li>
@@ -216,14 +216,14 @@
     <ul>
       <li><span class="label">Hazard (NFPA 10):</span> light (offices, classrooms, hotels: 279 m² per A unit), ordinary (shops, car parks, workshops: 139 m²) or extra (kitchens, storage of flammables: 92.9 m², 4-A).</li>
       <li><span class="label">The unit used:</span> ABC dry chemical 2.3 kg (2-A:10-B:C, 14 s of discharge) or 4.5 kg (4-A:80-B:C, 20 s), water 9.5 L (2-A, 60 s), foam 9.5 L (3-A:20-B, 50 s), or CO2 2 kg (34B, 8.5 s).</li>
-      <li><span class="label">The person sets off:</span> when they see the fire, 30 s after ignition (the default), or after detection, the alarm and the median pre-movement time, from the performance check (Route step). Detection is taken as the check takes it: from the Flamescapes run's smoke when <span class="label">Detection from the fire run's smoke</span> is on and the plan with the forecast found it, else <span class="label">Detection (s)</span>. The result says which.</li>
+      <li><span class="label">The person sets off:</span> when they see the fire, 30 s after ignition (the default), or after detection, the alarm and the median pre-movement time, from the performance check. Detection is taken as the check takes it: from the PlumeGraph run's smoke when <span class="label">Detection from the fire run's smoke</span> is on and the plan with the forecast found it, else <span class="label">Detection (s)</span>. The result says which.</li>
       <li><span class="label">Trained to use it (7.2 s to ready it, not 13.4 s):</span> off by default.</li>
     </ul>
-    <p>After a fire, <span class="label">Try to put the fire out</span> sends one person near it. They set off as chosen, walk to the nearest suitable unit at the forecast's walking speed, ready it (13.4 s, or 7.2 s if trained) and attack from 1.8 m. The heat release then, from the Flamescapes run or else from the two-zone settings' t-squared fire (the result says which), is judged against what the unit's rating can put out: put out, not put out, or cannot tell.</p>
+    <p>After a fire, <span class="label">Try to put the fire out</span> sends one person near it. They set off as chosen, walk to the nearest suitable unit at the forecast's walking speed, ready it (13.4 s, or 7.2 s if trained) and attack from 1.8 m. The heat release then, from the PlumeGraph run or else from the two-zone settings' t-squared fire (the result says which), is judged against what the unit's rating can put out: put out, not put out, or cannot tell.</p>
     <p>On the Duplex, a person who sets off on seeing the fire attacks at 58 s against 37 kW (put out); one who waits for the alarm attacks at 222 s against 547 kW (cannot tell: between 80 and 900 kW for a 2-A unit). Not yet modelled: the unit's effect on the fire in the run, mounting heights, and the rule for units on the escape route.</p>
 
     <h2 id="systems">Suppression systems by room use</h2>
-    <p><span class="label">Systems by room use</span>, under the Flamescapes models and off by default, gives each room its system from its name and the building's occupancy. The occupancy is the performance check's occupants setting, shared with it.</p>
+    <p><span class="label">Systems by room use</span>, under the PlumeGraph models and off by default, gives each room its system from its name and the building's occupancy. The occupancy is the performance check's occupants setting, shared with it.</p>
     <ul>
       <li><span class="label">Apartments and hotels (Group R):</span> water sprinklers in every room, whatever its name (SBC 801-CR-2018 903.2.8).</li>
       <li><span class="label">Server, computer, telecom, electrical and UPS or battery rooms:</span> a clean agent, HFC-227ea (FM-200), at NFPA 2001's class C design concentration of 7 %. The room keeps its sprinklers, as NFPA 75 asks (9.1.1, 9.4.1); <span class="label">Agent only in the agent rooms</span>, off by default, leaves them out, which needs the fire official's approval (SBC 801-CR-2018 903.3.1.1.1). A computer lab or classroom is a room of desks and stays on sprinklers.</li>
@@ -260,7 +260,7 @@
     <h2 id="sources">Sources</h2>
     <ul>
       <li>NFPA 13 (2019 and 2022 editions) for placement and obstructions; NFPA 10 for extinguishers; SBC 801-CR-2018 Sections 903 and 906 and IBC 2021 Section 903, cited by clause number.</li>
-      <li>Alpert's ceiling jet correlation and Heskestad's plume, as formalised in <code>FireDynamics.lean</code>; McCaffrey (1979), NBSIR 79-1910, <a href="https://doi.org/10.6028/NBS.IR.79-1910">doi:10.6028/NBS.IR.79-1910</a>, for the colours of the design-fire item's drawn flame.</li>
+      <li>Alpert's ceiling jet correlation and Heskestad's plume, as formalised in <code>FireDynamics.lean</code>; McCaffrey (1979), NBSIR 79-1910, <a href="https://doi.org/10.6028/NBS.IR.79-1910">doi:10.6028/NBS.IR.79-1910</a> (plume temperature reference; current builds colour the design-fire item's drawn flame by cell gas temperature).</li>
       <li>Evans (1993). Sprinkler fire suppression algorithm for HAZARD. NISTIR 5254. <a href="https://doi.org/10.6028/NIST.IR.5254">doi:10.6028/NIST.IR.5254</a>.</li>
       <li>Vettori (1998). Effect of an obstructed ceiling on activation time of a residential sprinkler. NISTIR 6253. <a href="https://doi.org/10.6028/NIST.IR.6253">doi:10.6028/NIST.IR.6253</a>.</li>
       <li>Vettori (2003). Effect of beamed, sloped, and sloped beamed ceilings on the activation time of a residential sprinkler. NISTIR 7079. <a href="https://doi.org/10.6028/NIST.IR.7079">doi:10.6028/NIST.IR.7079</a>.</li>
@@ -284,7 +284,7 @@
 
 <footer class="site-footer">
   <div>
-    <p>Topologic Studio is a research tool; its results do not replace a fire engineer's egress assessment. This guide describes the version of 2026-11-12.</p>
+    <p>Topologic Studio is a research tool; its results do not replace a fire engineer's egress assessment. This guide describes the version of 2026-12-09.</p>
     <p><a href="../">Open the app</a> · <a href="https://github.com/libishm1/Topologic_Studio">README on GitHub</a> · <a href="methods-and-proofs.html#credits">Credits and licences</a></p>
   </div>
 </footer>

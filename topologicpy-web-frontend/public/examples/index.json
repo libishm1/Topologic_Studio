@@ -86,7 +86,7 @@
       { "id": "nibs-clinic", "file": "nibs-clinic.fds-replay.json.gz", "label": "Centre box (2.1% nodes)" },
       { "id": "nibs-clinic-stair", "file": "nibs-clinic-stair.fds-replay.json.gz", "label": "Stair box (5.1% nodes)" }
     ],
-    "description": "A two-storey medical and dental clinic with 269 spaces: waiting areas, exam and dental rooms, communication and electrical rooms, a computer room and plant. Its graph is large (about 34,000 nodes) and takes a few seconds to build.",
+    "description": "A two-storey medical and dental clinic with 269 spaces: waiting areas, exam and dental rooms, communication and electrical rooms, a computer room and plant. Its graph is large (about 25,700 nodes) and takes a few seconds to build.",
     "credit": "BSI (2020) \"Medical-Dental Test Files,\" buildingSMART International (Community Sample Test Files), from the NIBS Common BIM Files Clinic (2011).",
     "source": "https://github.com/buildingsmart-community/Community-Sample-Test-Files",
     "licence": "CC-BY-4.0",
@@ -98,7 +98,7 @@
     "file": "kit-ac20-institute.ifc",
     "fds": true,
     "fdsFile": "kit-ac20-institute.fds-replay.json.gz",
-    "description": "KIT's office test building on five levels, from the basement to the attic: 82 spaces, 77 doors and four stairs. Its graph has about 12,500 nodes.",
+    "description": "KIT's office test building on five levels, from the basement to the attic: 82 spaces, 77 doors and four stairs. Its graph has about 10,500 nodes.",
     "credit": "AC20-Institute-Var-2 (\"Phantasy Office Building\", ArchiCAD 20, IFC4), KIT IFC Examples, Institute for Automation and Applied Informatics (IAI), Karlsruhe Institute of Technology (KIT), 2017.",
     "source": "https://www.ifcwiki.org/index.php?title=KIT_IFC_Examples",
     "licence": "Published by KIT for unrestricted use; credited as the publisher asks. Unchanged from ifcwiki.org.",
