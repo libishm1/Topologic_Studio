@@ -566,6 +566,10 @@ export const DEFAULTS = Object.freeze({
   // releases at incipient piloted ignition, 24 kW/m^2 at 1 g/(m^2 s) (Lyon &
   // Quintiere 2007, doi:10.1016/j.combustflame.2007.07.020), so no flame is lost.
   burningFlux: 1e3, // W / m^2
+  // Candidate off-by-default switch (TASK-034): gate gas-phase sim.burning[c]
+  // and sim.ignitedAt[c] by burningFlux too so trace vapour puffs below the
+  // threshold do not flip cold cells to burning.
+  gasBurningFloor: 0,
   embers: false,
   emberRate: 20, // embers per kg of charring solid burnt
   emberPatch: 1e-3, // m^2 of surface layer an ember heats where it lands
@@ -3559,8 +3563,11 @@ function chemistry(sim, dt) {
           burnt += dF;
           // Item 13: timber vapour's heat (kind 2 exists only with timber faces).
           if (kindF === 2) sim.stats.timberReleased += heat;
-          sim.burning[c] = 1;
-          if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+          const gasArea = sim.area[c] > 0 ? sim.area[c] : sim.grid.h * sim.grid.h;
+          if (!(P.gasBurningFloor > 0) || heat >= P.burningFlux * gasArea * dt) {
+            sim.burning[c] = 1;
+            if (sim.ignitedAt[c] === Infinity) sim.ignitedAt[c] = sim.time;
+          }
         }
       }
       // Item 5 (plan 16.61), step 2: the cell's intermediate products burn with the oxygen left, the share
