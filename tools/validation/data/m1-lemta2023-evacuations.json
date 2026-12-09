@@ -1,0 +1,704 @@
+{
+  "id": "m1-lemta2023-evacuations",
+  "stage": "M1",
+  "role": "held_out",
+  "laboratory": "LEMTA, Universite de Lorraine, CNRS (France)",
+  "citation": "Collin, A., Zeinali, D., Marchand, A., and Gasparotto, T. (2023). Experimental data of free evacuations dedicated to the validation of egress models. Recherche Data Gouv. https://doi.org/10.12763/XNYB9A",
+  "doi": "10.12763/XNYB9A",
+  "relatedPaperDoi": "10.1007/s10694-025-01734-w",
+  "licence": "Licence Ouverte / Etalab 2.0",
+  "licenceUrl": "https://spdx.org/licenses/etalab-2.0.html",
+  "sourceFiles": "ReadMe.txt and DATABASE/Test001..Test146/Doorway*.tab (164 data files)",
+  "tableOrSection": "146 experimental drills (Tests 001 to 140 single room 0.85 m door; Tests 141 to 146 3-room multi-compartment 0.90 m doors)",
+  "units": {
+    "width": "m",
+    "time": "s",
+    "flow": "persons/s",
+    "specificFlow": "persons/(s*m)"
+  },
+  "summary": {
+    "totalDrills": 146,
+    "singleRoomDrills": 140,
+    "multiCompartmentDrills": 6,
+    "multi60pSingleExitSpecificFlowMean": 1.633,
+    "multi60pTwoExitsSpecificFlowMean": 1.733
+  },
+  "scenarios": [
+    {
+      "scenario": "single_1p",
+      "description": "Single room 2.5 x 4.0 m, 0.85 m Doorway 1, 1 person",
+      "nTests": 100,
+      "nominalPeople": 1,
+      "doorWidthM": 0.85,
+      "totalEvacTimeMeanS": 2.657,
+      "totalEvacTimeSdS": 0.888,
+      "totalEvacTimeP10S": 1.443,
+      "totalEvacTimeMedianS": 2.67,
+      "totalEvacTimeP90S": 3.873,
+      "doorwayFlowMeanPerS": null,
+      "doorwaySpecificFlowMean": null,
+      "doorwaySpecificFlowRange": null
+    },
+    {
+      "scenario": "single_5p",
+      "description": "Single room 2.5 x 4.0 m, 0.85 m Doorway 1, 5 people",
+      "nTests": 20,
+      "nominalPeople": 5,
+      "doorWidthM": 0.85,
+      "totalEvacTimeMeanS": 5.504,
+      "totalEvacTimeSdS": 0.494,
+      "totalEvacTimeP10S": 4.997,
+      "totalEvacTimeMedianS": 5.505,
+      "totalEvacTimeP90S": 5.957,
+      "doorwayFlowMeanPerS": 1.034,
+      "doorwaySpecificFlowMean": 1.217,
+      "doorwaySpecificFlowRange": [
+        0.953,
+        1.457
+      ]
+    },
+    {
+      "scenario": "single_10p",
+      "description": "Single room 2.5 x 4.0 m, 0.85 m Doorway 1, 10 people",
+      "nTests": 20,
+      "nominalPeople": 10,
+      "doorWidthM": 0.85,
+      "totalEvacTimeMeanS": 9.619,
+      "totalEvacTimeSdS": 0.752,
+      "totalEvacTimeP10S": 8.865,
+      "totalEvacTimeMedianS": 9.7,
+      "totalEvacTimeP90S": 10.392,
+      "doorwayFlowMeanPerS": 1.14,
+      "doorwaySpecificFlowMean": 1.341,
+      "doorwaySpecificFlowRange": [
+        1.175,
+        1.677
+      ]
+    },
+    {
+      "scenario": "multi_60p_2exits",
+      "description": "3-room multi-compartment, 60 people (30 Room 1 -> DW1, 30 Room 3 -> DW2), 0.90 m doors",
+      "nTests": 3,
+      "nominalPeople": 60,
+      "doorWidthM": 0.9,
+      "totalEvacTimeMeanS": 25.9,
+      "totalEvacTimeSdS": 1.1,
+      "totalEvacTimeP10S": 25.02,
+      "totalEvacTimeMedianS": 25.9,
+      "totalEvacTimeP90S": 26.78,
+      "doorwayFlowMeanPerS": 1.56,
+      "doorwaySpecificFlowMean": 1.733,
+      "doorwaySpecificFlowRange": [
+        1.597,
+        1.893
+      ]
+    },
+    {
+      "scenario": "multi_60p_1exit",
+      "description": "3-room multi-compartment, 60 people (Rooms 2 and 3 -> single exit DW1), 0.90 m doors",
+      "nTests": 2,
+      "nominalPeople": 60,
+      "doorWidthM": 0.9,
+      "totalEvacTimeMeanS": 41.6,
+      "totalEvacTimeSdS": 1.98,
+      "totalEvacTimeP10S": 40.48,
+      "totalEvacTimeMedianS": 41.6,
+      "totalEvacTimeP90S": 42.72,
+      "doorwayFlowMeanPerS": 1.47,
+      "doorwaySpecificFlowMean": 1.633,
+      "doorwaySpecificFlowRange": [
+        1.235,
+        2.185
+      ]
+    },
+    {
+      "scenario": "multi_60p_free",
+      "description": "3-room multi-compartment, 60 people (20 per room, free exit choice DW1/DW2), 0.90 m doors",
+      "nTests": 1,
+      "nominalPeople": 60,
+      "doorWidthM": 0.9,
+      "totalEvacTimeMeanS": 26.4,
+      "totalEvacTimeSdS": 0.0,
+      "totalEvacTimeP10S": 26.4,
+      "totalEvacTimeMedianS": 26.4,
+      "totalEvacTimeP90S": 26.4,
+      "doorwayFlowMeanPerS": 1.504,
+      "doorwaySpecificFlowMean": 1.671,
+      "doorwaySpecificFlowRange": [
+        1.412,
+        1.975
+      ]
+    }
+  ],
+  "multiCompartmentRuns": [
+    {
+      "test": "Test141",
+      "scenario": "multi_60p_2exits",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 24.8,
+      "doorways": {
+        "Doorway1": {
+          "count": 30,
+          "firstExitS": 6.2,
+          "lastExitS": 24.5,
+          "flowPerS": 1.565,
+          "specificFlow": 1.738,
+          "band10to90": [
+            1.425,
+            2.172
+          ]
+        },
+        "Doorway2": {
+          "count": 30,
+          "firstExitS": 5.9,
+          "lastExitS": 24.8,
+          "flowPerS": 1.704,
+          "specificFlow": 1.893,
+          "band10to90": [
+            1.494,
+            2.525
+          ]
+        },
+        "Doorway3": {
+          "count": 30,
+          "firstExitS": 2.5,
+          "lastExitS": 20.9,
+          "flowPerS": 1.575,
+          "specificFlow": 1.75,
+          "band10to90": [
+            1.527,
+            1.999
+          ]
+        },
+        "Doorway5": {
+          "count": 30,
+          "firstExitS": 2.1,
+          "lastExitS": 21.0,
+          "flowPerS": 1.679,
+          "specificFlow": 1.865,
+          "band10to90": [
+            1.535,
+            2.091
+          ]
+        }
+      }
+    },
+    {
+      "test": "Test142",
+      "scenario": "multi_60p_2exits",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 27.0,
+      "doorways": {
+        "Doorway1": {
+          "count": 30,
+          "firstExitS": 7.2,
+          "lastExitS": 26.5,
+          "flowPerS": 1.465,
+          "specificFlow": 1.628,
+          "band10to90": [
+            1.342,
+            2.129
+          ]
+        },
+        "Doorway2": {
+          "count": 30,
+          "firstExitS": 5.4,
+          "lastExitS": 27.0,
+          "flowPerS": 1.438,
+          "specificFlow": 1.597,
+          "band10to90": [
+            1.281,
+            1.916
+          ]
+        },
+        "Doorway3": {
+          "count": 30,
+          "firstExitS": 3.0,
+          "lastExitS": 21.6,
+          "flowPerS": 1.608,
+          "specificFlow": 1.787,
+          "band10to90": [
+            1.527,
+            2.241
+          ]
+        },
+        "Doorway5": {
+          "count": 30,
+          "firstExitS": 2.3,
+          "lastExitS": 22.8,
+          "flowPerS": 1.456,
+          "specificFlow": 1.617,
+          "band10to90": [
+            1.454,
+            1.852
+          ]
+        }
+      }
+    },
+    {
+      "test": "Test143",
+      "scenario": "multi_60p_2exits",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 25.9,
+      "doorways": {
+        "Doorway1": {
+          "count": 30,
+          "firstExitS": 5.9,
+          "lastExitS": 25.7,
+          "flowPerS": 1.513,
+          "specificFlow": 1.681,
+          "band10to90": [
+            1.487,
+            2.073
+          ]
+        },
+        "Doorway2": {
+          "count": 30,
+          "firstExitS": 6.9,
+          "lastExitS": 25.9,
+          "flowPerS": 1.503,
+          "specificFlow": 1.67,
+          "band10to90": [
+            1.326,
+            2.091
+          ]
+        },
+        "Doorway3": {
+          "count": 30,
+          "firstExitS": 1.7,
+          "lastExitS": 20.4,
+          "flowPerS": 1.586,
+          "specificFlow": 1.762,
+          "band10to90": [
+            1.527,
+            2.015
+          ]
+        },
+        "Doorway5": {
+          "count": 30,
+          "firstExitS": 3.1,
+          "lastExitS": 21.8,
+          "flowPerS": 1.631,
+          "specificFlow": 1.812,
+          "band10to90": [
+            1.494,
+            2.315
+          ]
+        }
+      }
+    },
+    {
+      "test": "Test144",
+      "scenario": "multi_60p_1exit",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 43.0,
+      "doorways": {
+        "Doorway1": {
+          "count": 60,
+          "firstExitS": 11.4,
+          "lastExitS": 43.0,
+          "flowPerS": 1.967,
+          "specificFlow": 2.185,
+          "band10to90": [
+            1.906,
+            2.486
+          ]
+        },
+        "Doorway4": {
+          "count": 30,
+          "firstExitS": 2.4,
+          "lastExitS": 28.4,
+          "flowPerS": 1.111,
+          "specificFlow": 1.235,
+          "band10to90": [
+            1.034,
+            1.717
+          ]
+        },
+        "Doorway5": {
+          "count": 30,
+          "firstExitS": 2.8,
+          "lastExitS": 25.2,
+          "flowPerS": 1.285,
+          "specificFlow": 1.428,
+          "band10to90": [
+            1.198,
+            1.759
+          ]
+        }
+      }
+    },
+    {
+      "test": "Test145",
+      "scenario": "multi_60p_1exit",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 40.2,
+      "doorways": {
+        "Doorway1": {
+          "count": 60,
+          "firstExitS": 8.2,
+          "lastExitS": 40.2,
+          "flowPerS": 1.95,
+          "specificFlow": 2.167,
+          "band10to90": [
+            1.916,
+            2.522
+          ]
+        },
+        "Doorway4": {
+          "count": 30,
+          "firstExitS": 2.6,
+          "lastExitS": 26.8,
+          "flowPerS": 1.192,
+          "specificFlow": 1.324,
+          "band10to90": [
+            1.064,
+            1.628
+          ]
+        },
+        "Doorway5": {
+          "count": 30,
+          "firstExitS": 1.9,
+          "lastExitS": 25.5,
+          "flowPerS": 1.314,
+          "specificFlow": 1.46,
+          "band10to90": [
+            1.148,
+            1.694
+          ]
+        }
+      }
+    },
+    {
+      "test": "Test146",
+      "scenario": "multi_60p_free",
+      "doorWidthM": 0.9,
+      "totalPeople": 120,
+      "totalEvacTimeS": 26.4,
+      "doorways": {
+        "Doorway1": {
+          "count": 31,
+          "firstExitS": 7.5,
+          "lastExitS": 24.2,
+          "flowPerS": 1.778,
+          "specificFlow": 1.975,
+          "band10to90": [
+            1.685,
+            2.555
+          ]
+        },
+        "Doorway2": {
+          "count": 29,
+          "firstExitS": 5.9,
+          "lastExitS": 26.4,
+          "flowPerS": 1.333,
+          "specificFlow": 1.481,
+          "band10to90": [
+            1.322,
+            2.083
+          ]
+        },
+        "Doorway3": {
+          "count": 20,
+          "firstExitS": 3.1,
+          "lastExitS": 18.9,
+          "flowPerS": 1.271,
+          "specificFlow": 1.412,
+          "band10to90": [
+            1.209,
+            1.832
+          ]
+        },
+        "Doorway4": {
+          "count": 20,
+          "firstExitS": 2.7,
+          "lastExitS": 15.9,
+          "flowPerS": 1.471,
+          "specificFlow": 1.634,
+          "band10to90": [
+            1.462,
+            1.852
+          ]
+        },
+        "Doorway5": {
+          "count": 20,
+          "firstExitS": 3.3,
+          "lastExitS": 15.4,
+          "flowPerS": 1.667,
+          "specificFlow": 1.852,
+          "band10to90": [
+            1.429,
+            2.564
+          ]
+        }
+      }
+    }
+  ],
+  "singleRoom10pRuns": [
+    {
+      "test": "Test121",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 0.98,
+      "lastExitS": 8.37,
+      "flowPerS": 1.254,
+      "specificFlow": 1.476,
+      "band10to90": [
+        1.219,
+        1.598
+      ]
+    },
+    {
+      "test": "Test122",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 0.95,
+      "lastExitS": 8.92,
+      "flowPerS": 1.165,
+      "specificFlow": 1.37,
+      "band10to90": [
+        1.195,
+        1.501
+      ]
+    },
+    {
+      "test": "Test123",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.1,
+      "lastExitS": 9.1,
+      "flowPerS": 1.169,
+      "specificFlow": 1.375,
+      "band10to90": [
+        1.137,
+        1.713
+      ]
+    },
+    {
+      "test": "Test124",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.06,
+      "lastExitS": 10.39,
+      "flowPerS": 1.049,
+      "specificFlow": 1.235,
+      "band10to90": [
+        1.134,
+        1.334
+      ]
+    },
+    {
+      "test": "Test125",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.9,
+      "lastExitS": 9.64,
+      "flowPerS": 1.146,
+      "specificFlow": 1.348,
+      "band10to90": [
+        1.194,
+        1.548
+      ]
+    },
+    {
+      "test": "Test126",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.69,
+      "lastExitS": 9.9,
+      "flowPerS": 1.113,
+      "specificFlow": 1.309,
+      "band10to90": [
+        1.148,
+        1.562
+      ]
+    },
+    {
+      "test": "Test127",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.48,
+      "lastExitS": 9.16,
+      "flowPerS": 1.157,
+      "specificFlow": 1.361,
+      "band10to90": [
+        1.276,
+        1.535
+      ]
+    },
+    {
+      "test": "Test128",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 2.0,
+      "lastExitS": 10.06,
+      "flowPerS": 1.169,
+      "specificFlow": 1.375,
+      "band10to90": [
+        1.179,
+        1.619
+      ]
+    },
+    {
+      "test": "Test129",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.29,
+      "lastExitS": 10.19,
+      "flowPerS": 1.146,
+      "specificFlow": 1.348,
+      "band10to90": [
+        1.239,
+        1.642
+      ]
+    },
+    {
+      "test": "Test130",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.27,
+      "lastExitS": 9.7,
+      "flowPerS": 1.18,
+      "specificFlow": 1.389,
+      "band10to90": [
+        1.227,
+        1.634
+      ]
+    },
+    {
+      "test": "Test131",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.65,
+      "lastExitS": 10.41,
+      "flowPerS": 1.133,
+      "specificFlow": 1.333,
+      "band10to90": [
+        1.194,
+        1.584
+      ]
+    },
+    {
+      "test": "Test132",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 2.34,
+      "lastExitS": 10.31,
+      "flowPerS": 1.182,
+      "specificFlow": 1.391,
+      "band10to90": [
+        1.221,
+        1.475
+      ]
+    },
+    {
+      "test": "Test133",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.62,
+      "lastExitS": 9.7,
+      "flowPerS": 1.12,
+      "specificFlow": 1.318,
+      "band10to90": [
+        1.274,
+        1.393
+      ]
+    },
+    {
+      "test": "Test134",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 0.69,
+      "lastExitS": 9.87,
+      "flowPerS": 1.006,
+      "specificFlow": 1.183,
+      "band10to90": [
+        1.041,
+        1.46
+      ]
+    },
+    {
+      "test": "Test135",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.94,
+      "lastExitS": 10.28,
+      "flowPerS": 1.116,
+      "specificFlow": 1.313,
+      "band10to90": [
+        1.185,
+        1.432
+      ]
+    },
+    {
+      "test": "Test136",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 0.7,
+      "lastExitS": 8.98,
+      "flowPerS": 0.999,
+      "specificFlow": 1.175,
+      "band10to90": [
+        1.116,
+        1.398
+      ]
+    },
+    {
+      "test": "Test137",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 2.13,
+      "lastExitS": 10.98,
+      "flowPerS": 1.032,
+      "specificFlow": 1.215,
+      "band10to90": [
+        1.065,
+        1.426
+      ]
+    },
+    {
+      "test": "Test138",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 0.94,
+      "lastExitS": 8.95,
+      "flowPerS": 1.195,
+      "specificFlow": 1.405,
+      "band10to90": [
+        1.143,
+        1.637
+      ]
+    },
+    {
+      "test": "Test139",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.49,
+      "lastExitS": 9.5,
+      "flowPerS": 1.045,
+      "specificFlow": 1.229,
+      "band10to90": [
+        1.189,
+        1.239
+      ]
+    },
+    {
+      "test": "Test140",
+      "doorWidthM": 0.85,
+      "people": 10,
+      "firstExitS": 1.19,
+      "lastExitS": 7.98,
+      "flowPerS": 1.426,
+      "specificFlow": 1.677,
+      "band10to90": [
+        1.493,
+        2.331
+      ]
+    }
+  ]
+}

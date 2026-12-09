@@ -1,0 +1,446 @@
+{
+  "id": "v2-boerger2022-mirex",
+  "stage": "V2",
+  "role": "held_out",
+  "laboratory": "FZ Juelich / University of Wuppertal / University of Duisburg-Essen",
+  "citation": "Boerger, K., Belt, A., Schultze, T., and Arnold, L. (2022). Remote sensing of the light-obscuring smoke properties in real-scale fires using a photometric measurement method [Dataset]. Zenodo. https://doi.org/10.5281/zenodo.7016689; companion paper Fire Technology 60(1), 19 to 45 (2024), https://doi.org/10.1007/s10694-023-01470-z",
+  "doi": "10.5281/zenodo.7016689",
+  "companionPaperDoi": "10.1007/s10694-023-01470-z",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/legalcode",
+  "sourceFiles": "MIREX.zip (MIREX_V001.dat to MIREX_V011.dat) and postprocessing_tools.zip (postprocessing_tools/mirex.py)",
+  "tableOrSection": "11 real-scale EN 54 TF5-style room fires (ceiling 3.37 m); pre-ignition zeroed, natural-ventilation window before exhaust activation",
+  "units": {
+    "extinction": "1/m",
+    "obscuration": "%/m (100 * (1 - exp(-K)))",
+    "time": "s",
+    "height": "m",
+    "fuelMassBurned": "g",
+    "temperature": "C"
+  },
+  "conversionFormulas": {
+    "mirex1_ceiling": "K = ln(10^(b/10)) from dB/m reading",
+    "mirex2_and_mirex3": "K = 5 * log10(10 / b) / (10 * log10(e)) = 0.5 * ln(10 / b) from 0 to 10 V transmittance over 2 m path"
+  },
+  "summary": {
+    "totalRuns": 11,
+    "heptaneRuns": 9,
+    "heptaneTolueneRuns": 2,
+    "heptanePeakK_z330_mean": 0.2521,
+    "heptanePeakK_z230_mean": 0.159,
+    "heptanePeakK_zLow_mean": 0.0733,
+    "heptaneLowerToUpperRatio_mean": 0.463,
+    "toluenePeakK_z330_mean": 0.3899,
+    "toluenePeakK_z230_mean": 0.2413,
+    "toluenePeakK_zLow_mean": 0.0883
+  },
+  "runs": [
+    {
+      "run": "V001",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 19,
+      "ventilationStartS": 380,
+      "naturalWindowEndS": 380.0,
+      "fuelMassBurned_g": 514.0,
+      "peakTemp_C": 58.63,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2509,
+        "peakObscuration_pct_per_m": 22.187,
+        "timeToPeakFromStart_s": 238.0,
+        "timeToPeakFromIgn_s": 219.0,
+        "plateauMeanExtinction_per_m": 0.2075,
+        "plateauMeanObscuration_pct_per_m": 18.738
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1626,
+        "peakObscuration_pct_per_m": 15.006,
+        "timeToPeakFromStart_s": 351.0,
+        "timeToPeakFromIgn_s": 332.0,
+        "plateauMeanExtinction_per_m": 0.1353,
+        "plateauMeanObscuration_pct_per_m": 12.657
+      },
+      "mirex3_lower": {
+        "heightM": 1.3,
+        "peakExtinction_per_m": 0.0159,
+        "peakObscuration_pct_per_m": 1.578,
+        "timeToPeakFromStart_s": 336.0,
+        "timeToPeakFromIgn_s": 317.0,
+        "plateauMeanExtinction_per_m": 0.001,
+        "plateauMeanObscuration_pct_per_m": 0.101
+      },
+      "lowerToUpperPeakRatio": 0.098
+    },
+    {
+      "run": "V002",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 18,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 418.0,
+      "fuelMassBurned_g": 0.0,
+      "peakTemp_C": 60.12,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2545,
+        "peakObscuration_pct_per_m": 22.473,
+        "timeToPeakFromStart_s": 239.0,
+        "timeToPeakFromIgn_s": 221.0,
+        "plateauMeanExtinction_per_m": 0.204,
+        "plateauMeanObscuration_pct_per_m": 18.454
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.16,
+        "peakObscuration_pct_per_m": 14.788,
+        "timeToPeakFromStart_s": 314.0,
+        "timeToPeakFromIgn_s": 296.0,
+        "plateauMeanExtinction_per_m": 0.1348,
+        "plateauMeanObscuration_pct_per_m": 12.615
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0799,
+        "peakObscuration_pct_per_m": 7.682,
+        "timeToPeakFromStart_s": 269.0,
+        "timeToPeakFromIgn_s": 251.0,
+        "plateauMeanExtinction_per_m": 0.0268,
+        "plateauMeanObscuration_pct_per_m": 2.643
+      },
+      "lowerToUpperPeakRatio": 0.499
+    },
+    {
+      "run": "V003",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 18,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 418.0,
+      "fuelMassBurned_g": 510.0,
+      "peakTemp_C": 58.4,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2467,
+        "peakObscuration_pct_per_m": 21.864,
+        "timeToPeakFromStart_s": 239.0,
+        "timeToPeakFromIgn_s": 221.0,
+        "plateauMeanExtinction_per_m": 0.2059,
+        "plateauMeanObscuration_pct_per_m": 18.61
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1607,
+        "peakObscuration_pct_per_m": 14.847,
+        "timeToPeakFromStart_s": 262.0,
+        "timeToPeakFromIgn_s": 244.0,
+        "plateauMeanExtinction_per_m": 0.137,
+        "plateauMeanObscuration_pct_per_m": 12.805
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0806,
+        "peakObscuration_pct_per_m": 7.746,
+        "timeToPeakFromStart_s": 267.0,
+        "timeToPeakFromIgn_s": 249.0,
+        "plateauMeanExtinction_per_m": 0.0317,
+        "plateauMeanObscuration_pct_per_m": 3.123
+      },
+      "lowerToUpperPeakRatio": 0.502
+    },
+    {
+      "run": "V004",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 19,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 419.0,
+      "fuelMassBurned_g": 523.0,
+      "peakTemp_C": 58.59,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2538,
+        "peakObscuration_pct_per_m": 22.415,
+        "timeToPeakFromStart_s": 239.0,
+        "timeToPeakFromIgn_s": 220.0,
+        "plateauMeanExtinction_per_m": 0.2096,
+        "plateauMeanObscuration_pct_per_m": 18.906
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1597,
+        "peakObscuration_pct_per_m": 14.758,
+        "timeToPeakFromStart_s": 404.0,
+        "timeToPeakFromIgn_s": 385.0,
+        "plateauMeanExtinction_per_m": 0.1312,
+        "plateauMeanObscuration_pct_per_m": 12.294
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0821,
+        "peakObscuration_pct_per_m": 7.885,
+        "timeToPeakFromStart_s": 264.0,
+        "timeToPeakFromIgn_s": 245.0,
+        "plateauMeanExtinction_per_m": 0.0281,
+        "plateauMeanObscuration_pct_per_m": 2.769
+      },
+      "lowerToUpperPeakRatio": 0.514
+    },
+    {
+      "run": "V005",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 20,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 420.0,
+      "fuelMassBurned_g": 503.0,
+      "peakTemp_C": 59.06,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2545,
+        "peakObscuration_pct_per_m": 22.473,
+        "timeToPeakFromStart_s": 236.0,
+        "timeToPeakFromIgn_s": 216.0,
+        "plateauMeanExtinction_per_m": 0.2063,
+        "plateauMeanObscuration_pct_per_m": 18.642
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1607,
+        "peakObscuration_pct_per_m": 14.848,
+        "timeToPeakFromStart_s": 370.0,
+        "timeToPeakFromIgn_s": 350.0,
+        "plateauMeanExtinction_per_m": 0.1327,
+        "plateauMeanObscuration_pct_per_m": 12.429
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0643,
+        "peakObscuration_pct_per_m": 6.229,
+        "timeToPeakFromStart_s": 239.0,
+        "timeToPeakFromIgn_s": 219.0,
+        "plateauMeanExtinction_per_m": 0.024,
+        "plateauMeanObscuration_pct_per_m": 2.37
+      },
+      "lowerToUpperPeakRatio": 0.4
+    },
+    {
+      "run": "V006",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 19,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 419.0,
+      "fuelMassBurned_g": 514.0,
+      "peakTemp_C": 58.16,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2476,
+        "peakObscuration_pct_per_m": 21.936,
+        "timeToPeakFromStart_s": 240.0,
+        "timeToPeakFromIgn_s": 221.0,
+        "plateauMeanExtinction_per_m": 0.2063,
+        "plateauMeanObscuration_pct_per_m": 18.642
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1559,
+        "peakObscuration_pct_per_m": 14.431,
+        "timeToPeakFromStart_s": 410.0,
+        "timeToPeakFromIgn_s": 391.0,
+        "plateauMeanExtinction_per_m": 0.1304,
+        "plateauMeanObscuration_pct_per_m": 12.223
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0773,
+        "peakObscuration_pct_per_m": 7.439,
+        "timeToPeakFromStart_s": 242.0,
+        "timeToPeakFromIgn_s": 223.0,
+        "plateauMeanExtinction_per_m": 0.0329,
+        "plateauMeanObscuration_pct_per_m": 3.234
+      },
+      "lowerToUpperPeakRatio": 0.496
+    },
+    {
+      "run": "V007",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 19,
+      "ventilationStartS": null,
+      "naturalWindowEndS": 419.0,
+      "fuelMassBurned_g": 559.0,
+      "peakTemp_C": 54.61,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2548,
+        "peakObscuration_pct_per_m": 22.494,
+        "timeToPeakFromStart_s": 239.0,
+        "timeToPeakFromIgn_s": 220.0,
+        "plateauMeanExtinction_per_m": 0.206,
+        "plateauMeanObscuration_pct_per_m": 18.615
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1586,
+        "peakObscuration_pct_per_m": 14.664,
+        "timeToPeakFromStart_s": 275.0,
+        "timeToPeakFromIgn_s": 256.0,
+        "plateauMeanExtinction_per_m": 0.1312,
+        "plateauMeanObscuration_pct_per_m": 12.294
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0723,
+        "peakObscuration_pct_per_m": 6.978,
+        "timeToPeakFromStart_s": 272.0,
+        "timeToPeakFromIgn_s": 253.0,
+        "plateauMeanExtinction_per_m": 0.0294,
+        "plateauMeanObscuration_pct_per_m": 2.896
+      },
+      "lowerToUpperPeakRatio": 0.456
+    },
+    {
+      "run": "V008",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 90,
+      "ventilationStartS": 405,
+      "naturalWindowEndS": 405.0,
+      "fuelMassBurned_g": -1021.0,
+      "peakTemp_C": 56.13,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2553,
+        "peakObscuration_pct_per_m": 22.535,
+        "timeToPeakFromStart_s": 307.0,
+        "timeToPeakFromIgn_s": 217.0,
+        "plateauMeanExtinction_per_m": 0.2038,
+        "plateauMeanObscuration_pct_per_m": 18.438
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1568,
+        "peakObscuration_pct_per_m": 14.511,
+        "timeToPeakFromStart_s": 393.0,
+        "timeToPeakFromIgn_s": 303.0,
+        "plateauMeanExtinction_per_m": 0.1276,
+        "plateauMeanObscuration_pct_per_m": 11.977
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0804,
+        "peakObscuration_pct_per_m": 7.721,
+        "timeToPeakFromStart_s": 340.0,
+        "timeToPeakFromIgn_s": 250.0,
+        "plateauMeanExtinction_per_m": 0.0327,
+        "plateauMeanObscuration_pct_per_m": 3.216
+      },
+      "lowerToUpperPeakRatio": 0.513
+    },
+    {
+      "run": "V009",
+      "fuel": "500 g n-heptane",
+      "ignitionS": 64,
+      "ventilationStartS": 405,
+      "naturalWindowEndS": 405.0,
+      "fuelMassBurned_g": 510.0,
+      "peakTemp_C": 58.4,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.2504,
+        "peakObscuration_pct_per_m": 22.151,
+        "timeToPeakFromStart_s": 279.0,
+        "timeToPeakFromIgn_s": 215.0,
+        "plateauMeanExtinction_per_m": 0.2044,
+        "plateauMeanObscuration_pct_per_m": 18.489
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.1563,
+        "peakObscuration_pct_per_m": 14.474,
+        "timeToPeakFromStart_s": 405.0,
+        "timeToPeakFromIgn_s": 341.0,
+        "plateauMeanExtinction_per_m": 0.1323,
+        "plateauMeanObscuration_pct_per_m": 12.389
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.107,
+        "peakObscuration_pct_per_m": 10.148,
+        "timeToPeakFromStart_s": 311.0,
+        "timeToPeakFromIgn_s": 247.0,
+        "plateauMeanExtinction_per_m": 0.034,
+        "plateauMeanObscuration_pct_per_m": 3.339
+      },
+      "lowerToUpperPeakRatio": 0.685
+    },
+    {
+      "run": "V010",
+      "fuel": "500 g n-heptane + 15 g toluene",
+      "ignitionS": 50,
+      "ventilationStartS": 415,
+      "naturalWindowEndS": 415.0,
+      "fuelMassBurned_g": 524.0,
+      "peakTemp_C": 58.52,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.3936,
+        "peakObscuration_pct_per_m": 32.539,
+        "timeToPeakFromStart_s": 263.0,
+        "timeToPeakFromIgn_s": 213.0,
+        "plateauMeanExtinction_per_m": 0.3057,
+        "plateauMeanObscuration_pct_per_m": 26.339
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.2422,
+        "peakObscuration_pct_per_m": 21.51,
+        "timeToPeakFromStart_s": 381.0,
+        "timeToPeakFromIgn_s": 331.0,
+        "plateauMeanExtinction_per_m": 0.1867,
+        "plateauMeanObscuration_pct_per_m": 17.029
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0892,
+        "peakObscuration_pct_per_m": 8.531,
+        "timeToPeakFromStart_s": 263.0,
+        "timeToPeakFromIgn_s": 213.0,
+        "plateauMeanExtinction_per_m": 0.0394,
+        "plateauMeanObscuration_pct_per_m": 3.862
+      },
+      "lowerToUpperPeakRatio": 0.368
+    },
+    {
+      "run": "V011",
+      "fuel": "500 g n-heptane + 15 g toluene",
+      "ignitionS": 28,
+      "ventilationStartS": 405,
+      "naturalWindowEndS": 405.0,
+      "fuelMassBurned_g": 523.0,
+      "peakTemp_C": 60.23,
+      "mirex1_ceiling": {
+        "heightM": 3.3,
+        "peakExtinction_per_m": 0.3862,
+        "peakObscuration_pct_per_m": 32.04,
+        "timeToPeakFromStart_s": 243.0,
+        "timeToPeakFromIgn_s": 215.0,
+        "plateauMeanExtinction_per_m": 0.2959,
+        "plateauMeanObscuration_pct_per_m": 25.611
+      },
+      "mirex2_upper": {
+        "heightM": 2.3,
+        "peakExtinction_per_m": 0.2404,
+        "peakObscuration_pct_per_m": 21.372,
+        "timeToPeakFromStart_s": 360.0,
+        "timeToPeakFromIgn_s": 332.0,
+        "plateauMeanExtinction_per_m": 0.18,
+        "plateauMeanObscuration_pct_per_m": 16.472
+      },
+      "mirex3_lower": {
+        "heightM": 1.52,
+        "peakExtinction_per_m": 0.0875,
+        "peakObscuration_pct_per_m": 8.379,
+        "timeToPeakFromStart_s": 247.0,
+        "timeToPeakFromIgn_s": 219.0,
+        "plateauMeanExtinction_per_m": 0.0308,
+        "plateauMeanObscuration_pct_per_m": 3.036
+      },
+      "lowerToUpperPeakRatio": 0.364
+    }
+  ]
+}

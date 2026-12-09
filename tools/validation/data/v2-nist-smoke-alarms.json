@@ -1,0 +1,1516 @@
+{
+  "id": "v2-nist-smoke-alarms",
+  "stage": "V2",
+  "role": "held_out",
+  "laboratory": "NIST (Dunes 2000 Home Smoke Alarm campaign)",
+  "citation": "Bukowski, R. W., Peacock, R. D., Averill, J. D., Cleary, T. G., Bryner, N. P., Walton, W. D., Reneke, P. A., and Kuligowski, E. D. (2008). Performance of Home Smoke Alarms: Analysis of the Response of Several Available Technologies in Residential Fire Settings (NIST Technical Note 1455-1, Feb 2008 rev.). https://doi.org/10.6028/NIST.TN.1455-1r2008",
+  "doi": "10.6028/NIST.TN.1455-1r2008",
+  "licence": "US Government Public Domain (NIST)",
+  "licenceUrl": "https://www.nist.gov/open/license",
+  "sourceFiles": "firemodels/exp/NIST_Smoke_Alarms/NIST_Smoke_Alarms_SDC*.csv, Activation_Times.csv, and firemodels/fds/Validation/NIST_Smoke_Alarms/FDS_Input_Files/NIST_Smoke_Alarms_SDC*.fds",
+  "tableOrSection": "8 full-scale residential chair and mattress fire tests (SDC02, SDC05, SDC07, SDC10, SDC33, SDC35, SDC38, SDC39); SMA_1 drift excluded on SDC35 and SDC38 per NIST TN 1455-1 revision notes",
+  "units": {
+    "opticalDensity": "OD/m (base-10)",
+    "extinction": "1/m (ln(10) * OD)",
+    "obscuration": "%/m (100 * (1 - 10^(-OD)))",
+    "time": "s",
+    "coordinates": "m"
+  },
+  "summary": {
+    "totalTests": 8,
+    "manufacturedHomeTests": 4,
+    "twoStoryHomeTests": 4,
+    "totalSmokeChannels": 109,
+    "cleanSmokeChannels": 107,
+    "driftExcludedChannels": 2
+  },
+  "tests": [
+    {
+      "test": "SDC02",
+      "title": "NIST Dunes 2000 Test SDC02 (Chair Specimen 108858)",
+      "structure": "manufactured_home",
+      "fuel": "flaming upholstered chair",
+      "durationS": 200.0,
+      "samples": 101,
+      "alarmActivationsCount": 19,
+      "alarmFirstActivationS": 24.0,
+      "alarmMedianActivationS": 82.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.242,
+          "peakExtinction_per_m": 0.5572,
+          "peakObscuration_pct_per_m": 42.72,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0426
+        },
+        {
+          "channel": "SMA_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.297,
+          "peakExtinction_per_m": 0.6839,
+          "peakObscuration_pct_per_m": 49.534,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0427
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.475,
+          "peakExtinction_per_m": 1.0937,
+          "peakObscuration_pct_per_m": 66.503,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0979
+        },
+        {
+          "channel": "SMB_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.182,
+          "peakExtinction_per_m": 0.4191,
+          "peakObscuration_pct_per_m": 34.234,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0257
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.47,
+          "peakExtinction_per_m": 5.6874,
+          "peakObscuration_pct_per_m": 99.661,
+          "timeToPeak_s": 196.0,
+          "meanOpticalDensity_OD_per_m": 0.1579
+        },
+        {
+          "channel": "SMC_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.315,
+          "peakExtinction_per_m": 0.7253,
+          "peakObscuration_pct_per_m": 51.583,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0584
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.633,
+          "peakExtinction_per_m": 1.4575,
+          "peakObscuration_pct_per_m": 76.719,
+          "timeToPeak_s": 196.0,
+          "meanOpticalDensity_OD_per_m": 0.1771
+        },
+        {
+          "channel": "SMD_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.549,
+          "peakExtinction_per_m": 1.2641,
+          "peakObscuration_pct_per_m": 71.751,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0849
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.06,
+          "peakExtinction_per_m": 4.7433,
+          "peakObscuration_pct_per_m": 99.129,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.6153
+        },
+        {
+          "channel": "SME_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0069,
+          "peakExtinction_per_m": 0.0158,
+          "peakObscuration_pct_per_m": 1.572,
+          "timeToPeak_s": 172.0,
+          "meanOpticalDensity_OD_per_m": 0.0024
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.742,
+          "peakExtinction_per_m": 1.7085,
+          "peakObscuration_pct_per_m": 81.887,
+          "timeToPeak_s": 190.0,
+          "meanOpticalDensity_OD_per_m": 0.2268
+        },
+        {
+          "channel": "SMF_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.231,
+          "peakExtinction_per_m": 0.5319,
+          "peakObscuration_pct_per_m": 41.251,
+          "timeToPeak_s": 192.0,
+          "meanOpticalDensity_OD_per_m": 0.023
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0048,
+          "peakExtinction_per_m": 0.0111,
+          "peakObscuration_pct_per_m": 1.106,
+          "timeToPeak_s": 174.0,
+          "meanOpticalDensity_OD_per_m": 0.0016
+        }
+      ]
+    },
+    {
+      "test": "SDC05",
+      "title": "NIST Dunes 2000 Test SDC05 (Mattress Specimen 108856)",
+      "structure": "manufactured_home",
+      "fuel": "flaming mattress",
+      "durationS": 202.0,
+      "samples": 41,
+      "alarmActivationsCount": 21,
+      "alarmFirstActivationS": 32.0,
+      "alarmMedianActivationS": 117.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.461,
+          "peakExtinction_per_m": 1.0615,
+          "peakObscuration_pct_per_m": 65.406,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.0576
+        },
+        {
+          "channel": "SMA_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.347,
+          "peakExtinction_per_m": 0.799,
+          "peakObscuration_pct_per_m": 55.022,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.0497
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 4.38,
+          "peakExtinction_per_m": 10.0853,
+          "peakObscuration_pct_per_m": 99.996,
+          "timeToPeak_s": 192.0,
+          "meanOpticalDensity_OD_per_m": 1.4457
+        },
+        {
+          "channel": "SMB_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.33,
+          "peakExtinction_per_m": 3.0624,
+          "peakObscuration_pct_per_m": 95.323,
+          "timeToPeak_s": 187.0,
+          "meanOpticalDensity_OD_per_m": 0.3205
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.791,
+          "peakExtinction_per_m": 1.8213,
+          "peakObscuration_pct_per_m": 83.819,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.1349
+        },
+        {
+          "channel": "SMC_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.451,
+          "peakExtinction_per_m": 1.0385,
+          "peakObscuration_pct_per_m": 64.6,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.0757
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.98,
+          "peakExtinction_per_m": 2.2565,
+          "peakObscuration_pct_per_m": 89.529,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.1794
+        },
+        {
+          "channel": "SMD_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.34,
+          "peakExtinction_per_m": 3.0855,
+          "peakObscuration_pct_per_m": 95.429,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.2176
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.9,
+          "peakExtinction_per_m": 4.3749,
+          "peakObscuration_pct_per_m": 98.741,
+          "timeToPeak_s": 197.0,
+          "meanOpticalDensity_OD_per_m": 0.4538
+        },
+        {
+          "channel": "SME_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.593,
+          "peakExtinction_per_m": 1.3654,
+          "peakObscuration_pct_per_m": 74.473,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.1039
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.06,
+          "peakExtinction_per_m": 4.7433,
+          "peakObscuration_pct_per_m": 99.129,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.5408
+        },
+        {
+          "channel": "SMF_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.123,
+          "peakExtinction_per_m": 0.2832,
+          "peakObscuration_pct_per_m": 24.664,
+          "timeToPeak_s": 202.0,
+          "meanOpticalDensity_OD_per_m": 0.0169
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0063,
+          "peakExtinction_per_m": 0.0145,
+          "peakObscuration_pct_per_m": 1.436,
+          "timeToPeak_s": 192.0,
+          "meanOpticalDensity_OD_per_m": 0.0018
+        }
+      ]
+    },
+    {
+      "test": "SDC07",
+      "title": "NIST Dunes 2000 Test SDC07 (Mattress Specimen 108856)",
+      "structure": "manufactured_home",
+      "fuel": "flaming mattress",
+      "durationS": 239.0,
+      "samples": 120,
+      "alarmActivationsCount": 14,
+      "alarmFirstActivationS": 43.0,
+      "alarmMedianActivationS": 120.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.53,
+          "peakExtinction_per_m": 3.523,
+          "peakObscuration_pct_per_m": 97.049,
+          "timeToPeak_s": 233.0,
+          "meanOpticalDensity_OD_per_m": 0.1889
+        },
+        {
+          "channel": "SMA_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 5.0,
+          "peakExtinction_per_m": 11.5129,
+          "peakObscuration_pct_per_m": 99.999,
+          "timeToPeak_s": 227.0,
+          "meanOpticalDensity_OD_per_m": 0.4588
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.85,
+          "peakExtinction_per_m": 4.2598,
+          "peakObscuration_pct_per_m": 98.587,
+          "timeToPeak_s": 165.0,
+          "meanOpticalDensity_OD_per_m": 0.8421
+        },
+        {
+          "channel": "SMB_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.83,
+          "peakExtinction_per_m": 8.8189,
+          "peakObscuration_pct_per_m": 99.985,
+          "timeToPeak_s": 237.0,
+          "meanOpticalDensity_OD_per_m": 0.6599
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.88,
+          "peakExtinction_per_m": 4.3289,
+          "peakObscuration_pct_per_m": 98.682,
+          "timeToPeak_s": 237.0,
+          "meanOpticalDensity_OD_per_m": 0.3256
+        },
+        {
+          "channel": "SMC_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.86,
+          "peakExtinction_per_m": 4.2828,
+          "peakObscuration_pct_per_m": 98.62,
+          "timeToPeak_s": 239.0,
+          "meanOpticalDensity_OD_per_m": 0.22
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.19,
+          "peakExtinction_per_m": 7.3452,
+          "peakObscuration_pct_per_m": 99.935,
+          "timeToPeak_s": 221.0,
+          "meanOpticalDensity_OD_per_m": 0.8704
+        },
+        {
+          "channel": "SMD_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.19,
+          "peakExtinction_per_m": 7.3452,
+          "peakObscuration_pct_per_m": 99.935,
+          "timeToPeak_s": 221.0,
+          "meanOpticalDensity_OD_per_m": 0.6515
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.11,
+          "peakExtinction_per_m": 7.161,
+          "peakObscuration_pct_per_m": 99.922,
+          "timeToPeak_s": 239.0,
+          "meanOpticalDensity_OD_per_m": 0.5884
+        },
+        {
+          "channel": "SME_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.59,
+          "peakExtinction_per_m": 5.9637,
+          "peakObscuration_pct_per_m": 99.743,
+          "timeToPeak_s": 239.0,
+          "meanOpticalDensity_OD_per_m": 0.1779
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.51,
+          "peakExtinction_per_m": 5.7795,
+          "peakObscuration_pct_per_m": 99.691,
+          "timeToPeak_s": 235.0,
+          "meanOpticalDensity_OD_per_m": 0.7168
+        },
+        {
+          "channel": "SMF_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.59,
+          "peakExtinction_per_m": 5.9637,
+          "peakObscuration_pct_per_m": 99.743,
+          "timeToPeak_s": 235.0,
+          "meanOpticalDensity_OD_per_m": 0.2092
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.6,
+          "peakExtinction_per_m": 8.2893,
+          "peakObscuration_pct_per_m": 99.975,
+          "timeToPeak_s": 219.0,
+          "meanOpticalDensity_OD_per_m": 0.3324
+        }
+      ]
+    },
+    {
+      "test": "SDC10",
+      "title": "NIST Dunes 2000 Test SDC10 (Chair Specimen 108858)",
+      "structure": "manufactured_home",
+      "fuel": "flaming upholstered chair",
+      "durationS": 230.0,
+      "samples": 116,
+      "alarmActivationsCount": 17,
+      "alarmFirstActivationS": 40.0,
+      "alarmMedianActivationS": 102.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.16,
+          "peakExtinction_per_m": 2.671,
+          "peakObscuration_pct_per_m": 93.082,
+          "timeToPeak_s": 228.0,
+          "meanOpticalDensity_OD_per_m": 0.124
+        },
+        {
+          "channel": "SMA_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.547,
+          "peakExtinction_per_m": 1.2595,
+          "peakObscuration_pct_per_m": 71.621,
+          "timeToPeak_s": 228.0,
+          "meanOpticalDensity_OD_per_m": 0.0571
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.6,
+          "peakExtinction_per_m": 3.6841,
+          "peakObscuration_pct_per_m": 97.488,
+          "timeToPeak_s": 222.0,
+          "meanOpticalDensity_OD_per_m": 0.1924
+        },
+        {
+          "channel": "SMB_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.853,
+          "peakExtinction_per_m": 1.9641,
+          "peakObscuration_pct_per_m": 85.972,
+          "timeToPeak_s": 230.0,
+          "meanOpticalDensity_OD_per_m": 0.0622
+        },
+        {
+          "channel": "SMC_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.38,
+          "peakExtinction_per_m": 3.1776,
+          "peakObscuration_pct_per_m": 95.831,
+          "timeToPeak_s": 230.0,
+          "meanOpticalDensity_OD_per_m": 0.132
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.09,
+          "peakExtinction_per_m": 4.8124,
+          "peakObscuration_pct_per_m": 99.187,
+          "timeToPeak_s": 220.0,
+          "meanOpticalDensity_OD_per_m": 0.3859
+        },
+        {
+          "channel": "SMD_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 1.13,
+          "peakExtinction_per_m": 2.6019,
+          "peakObscuration_pct_per_m": 92.587,
+          "timeToPeak_s": 230.0,
+          "meanOpticalDensity_OD_per_m": 0.1299
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 3.07,
+          "peakExtinction_per_m": 7.0689,
+          "peakObscuration_pct_per_m": 99.915,
+          "timeToPeak_s": 226.0,
+          "meanOpticalDensity_OD_per_m": 0.4273
+        },
+        {
+          "channel": "SMF_4",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 2.9,
+          "peakExtinction_per_m": 6.6775,
+          "peakObscuration_pct_per_m": 99.874,
+          "timeToPeak_s": 230.0,
+          "meanOpticalDensity_OD_per_m": 0.3762
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0204,
+          "peakExtinction_per_m": 0.047,
+          "peakObscuration_pct_per_m": 4.589,
+          "timeToPeak_s": 224.0,
+          "meanOpticalDensity_OD_per_m": 0.0032
+        }
+      ]
+    },
+    {
+      "test": "SDC33",
+      "title": "NIST Dunes 2000 Test SDC33 (Chair Specimen 108858)",
+      "structure": "two_story_home",
+      "fuel": "flaming upholstered chair",
+      "durationS": 200.0,
+      "samples": 101,
+      "alarmActivationsCount": 21,
+      "alarmFirstActivationS": 20.0,
+      "alarmMedianActivationS": 112.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0091,
+          "peakExtinction_per_m": 0.021,
+          "peakObscuration_pct_per_m": 2.076,
+          "timeToPeak_s": 0.0,
+          "meanOpticalDensity_OD_per_m": 0.0018
+        },
+        {
+          "channel": "SMA_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0802,
+          "peakExtinction_per_m": 0.1847,
+          "peakObscuration_pct_per_m": 16.862,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0051
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.131,
+          "peakExtinction_per_m": 0.3016,
+          "peakObscuration_pct_per_m": 26.039,
+          "timeToPeak_s": 140.0,
+          "meanOpticalDensity_OD_per_m": 0.0132
+        },
+        {
+          "channel": "SMB_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.133,
+          "peakExtinction_per_m": 0.3062,
+          "peakObscuration_pct_per_m": 26.379,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0142
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.228,
+          "peakExtinction_per_m": 0.525,
+          "peakObscuration_pct_per_m": 40.844,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0514
+        },
+        {
+          "channel": "SMC_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.117,
+          "peakExtinction_per_m": 0.2694,
+          "peakObscuration_pct_per_m": 23.616,
+          "timeToPeak_s": 194.0,
+          "meanOpticalDensity_OD_per_m": 0.0168
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.381,
+          "peakExtinction_per_m": 0.8773,
+          "peakObscuration_pct_per_m": 58.409,
+          "timeToPeak_s": 182.0,
+          "meanOpticalDensity_OD_per_m": 0.0834
+        },
+        {
+          "channel": "SMD_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0341,
+          "peakExtinction_per_m": 0.0785,
+          "peakObscuration_pct_per_m": 7.551,
+          "timeToPeak_s": 172.0,
+          "meanOpticalDensity_OD_per_m": 0.0038
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.364,
+          "peakExtinction_per_m": 0.8381,
+          "peakObscuration_pct_per_m": 56.749,
+          "timeToPeak_s": 178.0,
+          "meanOpticalDensity_OD_per_m": 0.1138
+        },
+        {
+          "channel": "SME_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.119,
+          "peakExtinction_per_m": 0.274,
+          "peakObscuration_pct_per_m": 23.967,
+          "timeToPeak_s": 192.0,
+          "meanOpticalDensity_OD_per_m": 0.006
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.246,
+          "peakExtinction_per_m": 0.5664,
+          "peakObscuration_pct_per_m": 43.246,
+          "timeToPeak_s": 178.0,
+          "meanOpticalDensity_OD_per_m": 0.0683
+        },
+        {
+          "channel": "SMF_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.271,
+          "peakExtinction_per_m": 0.624,
+          "peakObscuration_pct_per_m": 46.42,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.052
+        },
+        {
+          "channel": "SMF_1O",
+          "elevationRole": "ceiling",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.17,
+          "peakExtinction_per_m": 0.3914,
+          "peakObscuration_pct_per_m": 32.392,
+          "timeToPeak_s": 180.0,
+          "meanOpticalDensity_OD_per_m": 0.033
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.007,
+          "peakExtinction_per_m": 0.016,
+          "peakObscuration_pct_per_m": 1.59,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0014
+        },
+        {
+          "channel": "SMC_B",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.258,
+          "peakExtinction_per_m": 0.5941,
+          "peakObscuration_pct_per_m": 44.792,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0618
+        }
+      ]
+    },
+    {
+      "test": "SDC35",
+      "title": "NIST Dunes 2000 Test SDC35 (Chair Specimen 108858)",
+      "structure": "two_story_home",
+      "fuel": "flaming upholstered chair",
+      "durationS": 200.0,
+      "samples": 101,
+      "alarmActivationsCount": 22,
+      "alarmFirstActivationS": 22.0,
+      "alarmMedianActivationS": 123.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": true,
+          "peakOpticalDensity_OD_per_m": 0.0207,
+          "peakExtinction_per_m": 0.0477,
+          "peakObscuration_pct_per_m": 4.655,
+          "timeToPeak_s": 78.0,
+          "meanOpticalDensity_OD_per_m": 0.0031
+        },
+        {
+          "channel": "SMA_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.06,
+          "peakExtinction_per_m": 0.1382,
+          "peakObscuration_pct_per_m": 12.904,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0053
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.124,
+          "peakExtinction_per_m": 0.2855,
+          "peakObscuration_pct_per_m": 24.838,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0182
+        },
+        {
+          "channel": "SMB_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.093,
+          "peakExtinction_per_m": 0.2141,
+          "peakObscuration_pct_per_m": 19.276,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0085
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.182,
+          "peakExtinction_per_m": 0.4191,
+          "peakObscuration_pct_per_m": 34.234,
+          "timeToPeak_s": 186.0,
+          "meanOpticalDensity_OD_per_m": 0.044
+        },
+        {
+          "channel": "SMC_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.121,
+          "peakExtinction_per_m": 0.2786,
+          "peakObscuration_pct_per_m": 24.317,
+          "timeToPeak_s": 182.0,
+          "meanOpticalDensity_OD_per_m": 0.0206
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.36,
+          "peakExtinction_per_m": 0.8289,
+          "peakObscuration_pct_per_m": 56.348,
+          "timeToPeak_s": 184.0,
+          "meanOpticalDensity_OD_per_m": 0.0853
+        },
+        {
+          "channel": "SMD_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.143,
+          "peakExtinction_per_m": 0.3293,
+          "peakObscuration_pct_per_m": 28.055,
+          "timeToPeak_s": 184.0,
+          "meanOpticalDensity_OD_per_m": 0.0255
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.29,
+          "peakExtinction_per_m": 0.6677,
+          "peakObscuration_pct_per_m": 48.714,
+          "timeToPeak_s": 178.0,
+          "meanOpticalDensity_OD_per_m": 0.0836
+        },
+        {
+          "channel": "SME_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.174,
+          "peakExtinction_per_m": 0.4006,
+          "peakObscuration_pct_per_m": 33.012,
+          "timeToPeak_s": 198.0,
+          "meanOpticalDensity_OD_per_m": 0.0075
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.224,
+          "peakExtinction_per_m": 0.5158,
+          "peakObscuration_pct_per_m": 40.296,
+          "timeToPeak_s": 180.0,
+          "meanOpticalDensity_OD_per_m": 0.0588
+        },
+        {
+          "channel": "SMF_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.349,
+          "peakExtinction_per_m": 0.8036,
+          "peakObscuration_pct_per_m": 55.229,
+          "timeToPeak_s": 188.0,
+          "meanOpticalDensity_OD_per_m": 0.052
+        },
+        {
+          "channel": "SMF_1O",
+          "elevationRole": "ceiling",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.143,
+          "peakExtinction_per_m": 0.3293,
+          "peakObscuration_pct_per_m": 28.055,
+          "timeToPeak_s": 178.0,
+          "meanOpticalDensity_OD_per_m": 0.0295
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0133,
+          "peakExtinction_per_m": 0.0306,
+          "peakObscuration_pct_per_m": 3.016,
+          "timeToPeak_s": 194.0,
+          "meanOpticalDensity_OD_per_m": 0.0034
+        },
+        {
+          "channel": "SMC_B",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.239,
+          "peakExtinction_per_m": 0.5503,
+          "peakObscuration_pct_per_m": 42.323,
+          "timeToPeak_s": 200.0,
+          "meanOpticalDensity_OD_per_m": 0.0595
+        }
+      ]
+    },
+    {
+      "test": "SDC38",
+      "title": "NIST Dunes 2000 Test SDC38 (Mattress Specimen 108856)",
+      "structure": "two_story_home",
+      "fuel": "flaming mattress",
+      "durationS": 167.0,
+      "samples": 84,
+      "alarmActivationsCount": 17,
+      "alarmFirstActivationS": 37.0,
+      "alarmMedianActivationS": 113.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": true,
+          "peakOpticalDensity_OD_per_m": 0.0043,
+          "peakExtinction_per_m": 0.0098,
+          "peakObscuration_pct_per_m": 0.974,
+          "timeToPeak_s": 9.0,
+          "meanOpticalDensity_OD_per_m": 0.0001
+        },
+        {
+          "channel": "SMA_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0054,
+          "peakExtinction_per_m": 0.0125,
+          "peakObscuration_pct_per_m": 1.245,
+          "timeToPeak_s": 21.0,
+          "meanOpticalDensity_OD_per_m": 0.0006
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.298,
+          "peakExtinction_per_m": 0.6862,
+          "peakObscuration_pct_per_m": 49.65,
+          "timeToPeak_s": 167.0,
+          "meanOpticalDensity_OD_per_m": 0.1046
+        },
+        {
+          "channel": "SMB_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.607,
+          "peakExtinction_per_m": 1.3977,
+          "peakObscuration_pct_per_m": 75.283,
+          "timeToPeak_s": 165.0,
+          "meanOpticalDensity_OD_per_m": 0.1037
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.269,
+          "peakExtinction_per_m": 0.6194,
+          "peakObscuration_pct_per_m": 46.173,
+          "timeToPeak_s": 161.0,
+          "meanOpticalDensity_OD_per_m": 0.0381
+        },
+        {
+          "channel": "SMC_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0429,
+          "peakExtinction_per_m": 0.0988,
+          "peakObscuration_pct_per_m": 9.406,
+          "timeToPeak_s": 147.0,
+          "meanOpticalDensity_OD_per_m": 0.0048
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.682,
+          "peakExtinction_per_m": 1.5704,
+          "peakObscuration_pct_per_m": 79.203,
+          "timeToPeak_s": 149.0,
+          "meanOpticalDensity_OD_per_m": 0.1431
+        },
+        {
+          "channel": "SMD_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.423,
+          "peakExtinction_per_m": 0.974,
+          "peakObscuration_pct_per_m": 62.243,
+          "timeToPeak_s": 165.0,
+          "meanOpticalDensity_OD_per_m": 0.04
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.401,
+          "peakExtinction_per_m": 0.9233,
+          "peakObscuration_pct_per_m": 60.281,
+          "timeToPeak_s": 163.0,
+          "meanOpticalDensity_OD_per_m": 0.0767
+        },
+        {
+          "channel": "SME_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0356,
+          "peakExtinction_per_m": 0.082,
+          "peakObscuration_pct_per_m": 7.87,
+          "timeToPeak_s": 161.0,
+          "meanOpticalDensity_OD_per_m": 0.0038
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.868,
+          "peakExtinction_per_m": 1.9986,
+          "peakObscuration_pct_per_m": 86.448,
+          "timeToPeak_s": 167.0,
+          "meanOpticalDensity_OD_per_m": 0.1484
+        },
+        {
+          "channel": "SMF_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.109,
+          "peakExtinction_per_m": 0.251,
+          "peakObscuration_pct_per_m": 22.196,
+          "timeToPeak_s": 167.0,
+          "meanOpticalDensity_OD_per_m": 0.0058
+        },
+        {
+          "channel": "SMF_1O",
+          "elevationRole": "ceiling",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.117,
+          "peakExtinction_per_m": 0.2694,
+          "peakObscuration_pct_per_m": 23.616,
+          "timeToPeak_s": 167.0,
+          "meanOpticalDensity_OD_per_m": 0.0069
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0105,
+          "peakExtinction_per_m": 0.0242,
+          "peakObscuration_pct_per_m": 2.389,
+          "timeToPeak_s": 117.0,
+          "meanOpticalDensity_OD_per_m": 0.0044
+        },
+        {
+          "channel": "SMC_B",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.347,
+          "peakExtinction_per_m": 0.799,
+          "peakObscuration_pct_per_m": 55.022,
+          "timeToPeak_s": 163.0,
+          "meanOpticalDensity_OD_per_m": 0.0561
+        }
+      ]
+    },
+    {
+      "test": "SDC39",
+      "title": "NIST Dunes 2000 Test SDC39 (Mattress Specimen 108856)",
+      "structure": "two_story_home",
+      "fuel": "flaming mattress",
+      "durationS": 132.0,
+      "samples": 67,
+      "alarmActivationsCount": 11,
+      "alarmFirstActivationS": 34.0,
+      "alarmMedianActivationS": 90.0,
+      "channels": [
+        {
+          "channel": "SMA_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            1.0,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0027,
+          "peakExtinction_per_m": 0.0063,
+          "peakObscuration_pct_per_m": 0.627,
+          "timeToPeak_s": 118.0,
+          "meanOpticalDensity_OD_per_m": 0.0005
+        },
+        {
+          "channel": "SMA_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0167,
+          "peakExtinction_per_m": 0.0385,
+          "peakObscuration_pct_per_m": 3.772,
+          "timeToPeak_s": 10.0,
+          "meanOpticalDensity_OD_per_m": 0.0033
+        },
+        {
+          "channel": "SMB_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            18.7,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.303,
+          "peakExtinction_per_m": 0.6977,
+          "peakObscuration_pct_per_m": 50.226,
+          "timeToPeak_s": 124.0,
+          "meanOpticalDensity_OD_per_m": 0.0697
+        },
+        {
+          "channel": "SMB_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.508,
+          "peakExtinction_per_m": 1.1697,
+          "peakObscuration_pct_per_m": 68.954,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0672
+        },
+        {
+          "channel": "SMC_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            5.0,
+            3.86,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.102,
+          "peakExtinction_per_m": 0.2349,
+          "peakObscuration_pct_per_m": 20.932,
+          "timeToPeak_s": 130.0,
+          "meanOpticalDensity_OD_per_m": 0.0164
+        },
+        {
+          "channel": "SMC_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0115,
+          "peakExtinction_per_m": 0.0265,
+          "peakObscuration_pct_per_m": 2.613,
+          "timeToPeak_s": 130.0,
+          "meanOpticalDensity_OD_per_m": 0.0006
+        },
+        {
+          "channel": "SMD_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            17.2,
+            0.1,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.667,
+          "peakExtinction_per_m": 1.5358,
+          "peakObscuration_pct_per_m": 78.472,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0934
+        },
+        {
+          "channel": "SMD_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0984,
+          "peakExtinction_per_m": 0.2266,
+          "peakObscuration_pct_per_m": 20.274,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0027
+        },
+        {
+          "channel": "SME_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            12.55,
+            2.1,
+            2.38
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.298,
+          "peakExtinction_per_m": 0.6862,
+          "peakObscuration_pct_per_m": 49.65,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0343
+        },
+        {
+          "channel": "SME_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0108,
+          "peakExtinction_per_m": 0.0249,
+          "peakObscuration_pct_per_m": 2.456,
+          "timeToPeak_s": 122.0,
+          "meanOpticalDensity_OD_per_m": 0.0021
+        },
+        {
+          "channel": "SMF_1",
+          "elevationRole": "ceiling",
+          "fdsXyzM": [
+            11.75,
+            0.38,
+            2.08
+          ],
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.43,
+          "peakExtinction_per_m": 0.9901,
+          "peakObscuration_pct_per_m": 62.846,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0585
+        },
+        {
+          "channel": "SMF_3",
+          "elevationRole": "lower",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.041,
+          "peakExtinction_per_m": 0.0944,
+          "peakObscuration_pct_per_m": 9.009,
+          "timeToPeak_s": 120.0,
+          "meanOpticalDensity_OD_per_m": 0.0081
+        },
+        {
+          "channel": "SMF_1O",
+          "elevationRole": "ceiling",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0167,
+          "peakExtinction_per_m": 0.0385,
+          "peakObscuration_pct_per_m": 3.772,
+          "timeToPeak_s": 50.0,
+          "meanOpticalDensity_OD_per_m": 0.0035
+        },
+        {
+          "channel": "SMG",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.0052,
+          "peakExtinction_per_m": 0.0121,
+          "peakObscuration_pct_per_m": 1.199,
+          "timeToPeak_s": 82.0,
+          "meanOpticalDensity_OD_per_m": 0.0009
+        },
+        {
+          "channel": "SMC_B",
+          "elevationRole": "other",
+          "fdsXyzM": null,
+          "excludedDrift": false,
+          "peakOpticalDensity_OD_per_m": 0.174,
+          "peakExtinction_per_m": 0.4006,
+          "peakObscuration_pct_per_m": 33.012,
+          "timeToPeak_s": 132.0,
+          "meanOpticalDensity_OD_per_m": 0.0222
+        }
+      ]
+    }
+  ]
+}

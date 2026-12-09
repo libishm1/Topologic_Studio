@@ -1,0 +1,1401 @@
+{
+  "id": "m1-ottawa2022-bottleneck",
+  "stage": "M1",
+  "role": "held_out",
+  "laboratory": "National Research Council Canada / Carleton University (Ottawa) with FZ Juelich",
+  "citation": "Geoerg, P., Boltes, M., Boomers, A. K., Berthiaume, M., and Kinateder, M. (2023). Crowd heterogeneity due to wheelchair users or luggage at bottlenecks. Pedestrian Dynamics Data Archive, FZ Juelich. https://doi.org/10.34735/ped.2022.3",
+  "doi": "10.34735/ped.2022.3",
+  "licence": "CC BY 4.0",
+  "licenceUrl": "https://creativecommons.org/licenses/by/4.0/deed.en",
+  "sourceFiles": "2022wheelchair_luggage_bottleneck_metadata.json and 2022wheelchair_luggage_bottleneck_trajectories_txt.zip (200 crowd trajectory files, 29.97 fps, metres)",
+  "tableOrSection": "200 bottleneck runs (0.90 m wide x 0.50 m throat, crossing plane x = 0.25 m, +x direction) grouped by Mobility profile x Pace, plus per-run table for homogeneous Control runs",
+  "units": {
+    "width": "m",
+    "flow": "persons/s",
+    "specificFlow": "persons/(s*m)",
+    "time": "s"
+  },
+  "summary": {
+    "totalReducedRuns": 200,
+    "controlBaselineRuns": 32,
+    "controlBaselineSpecificFlowMean": 1.722,
+    "controlUrgentRuns": 35,
+    "controlUrgentSpecificFlowMean": 2.418,
+    "urgentOverBaselineRatio": 1.404
+  },
+  "byCondition": [
+    {
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 32,
+      "meanPeople": 22.406,
+      "flowPerS_mean": 1.55,
+      "specificFlow_mean": 1.722,
+      "specificFlow_sd": 0.107,
+      "specificFlow_p10": 1.588,
+      "specificFlow_median": 1.72,
+      "specificFlow_p90": 1.845
+    },
+    {
+      "mobilityProfile": "Control",
+      "pace": "unknown",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 1,
+      "meanPeople": 26.0,
+      "flowPerS_mean": 1.215,
+      "specificFlow_mean": 1.35,
+      "specificFlow_sd": 0.0,
+      "specificFlow_p10": 1.35,
+      "specificFlow_median": 1.35,
+      "specificFlow_p90": 1.35
+    },
+    {
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 35,
+      "meanPeople": 22.543,
+      "flowPerS_mean": 2.176,
+      "specificFlow_mean": 2.418,
+      "specificFlow_sd": 0.161,
+      "specificFlow_p10": 2.209,
+      "specificFlow_median": 2.398,
+      "specificFlow_p90": 2.647
+    },
+    {
+      "mobilityProfile": "Luggage",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 32,
+      "meanPeople": 25.5,
+      "flowPerS_mean": 1.41,
+      "specificFlow_mean": 1.566,
+      "specificFlow_sd": 0.103,
+      "specificFlow_p10": 1.447,
+      "specificFlow_median": 1.587,
+      "specificFlow_p90": 1.697
+    },
+    {
+      "mobilityProfile": "Luggage",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 35,
+      "meanPeople": 25.514,
+      "flowPerS_mean": 1.913,
+      "specificFlow_mean": 2.126,
+      "specificFlow_sd": 0.158,
+      "specificFlow_p10": 1.906,
+      "specificFlow_median": 2.175,
+      "specificFlow_p90": 2.268
+    },
+    {
+      "mobilityProfile": "Wheelchair",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 31,
+      "meanPeople": 25.677,
+      "flowPerS_mean": 1.238,
+      "specificFlow_mean": 1.376,
+      "specificFlow_sd": 0.107,
+      "specificFlow_p10": 1.235,
+      "specificFlow_median": 1.378,
+      "specificFlow_p90": 1.496
+    },
+    {
+      "mobilityProfile": "Wheelchair",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "nRuns": 34,
+      "meanPeople": 25.588,
+      "flowPerS_mean": 1.635,
+      "specificFlow_mean": 1.816,
+      "specificFlow_sd": 0.109,
+      "specificFlow_p10": 1.682,
+      "specificFlow_median": 1.823,
+      "specificFlow_p90": 1.955
+    }
+  ],
+  "controlRuns": [
+    {
+      "run": "1AM020",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 9.672,
+      "totalDurationS": 12.124,
+      "flowPerS": 1.964,
+      "specificFlow": 2.183,
+      "band10to90": [
+        1.985,
+        2.519
+      ],
+      "medianHeadwayS": 0.495,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM030",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 14.738,
+      "totalDurationS": 17.665,
+      "flowPerS": 1.289,
+      "specificFlow": 1.432,
+      "band10to90": [
+        1.267,
+        1.717
+      ],
+      "medianHeadwayS": 0.782,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM040",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 9.573,
+      "totalDurationS": 11.538,
+      "flowPerS": 1.985,
+      "specificFlow": 2.205,
+      "band10to90": [
+        1.923,
+        2.492
+      ],
+      "medianHeadwayS": 0.541,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM050",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 13.807,
+      "totalDurationS": 17.148,
+      "flowPerS": 1.376,
+      "specificFlow": 1.529,
+      "band10to90": [
+        1.344,
+        1.887
+      ],
+      "medianHeadwayS": 0.68,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM060",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.777,
+      "totalDurationS": 11.406,
+      "flowPerS": 2.165,
+      "specificFlow": 2.405,
+      "band10to90": [
+        2.122,
+        2.765
+      ],
+      "medianHeadwayS": 0.459,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM080",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.717,
+      "totalDurationS": 10.778,
+      "flowPerS": 2.18,
+      "specificFlow": 2.422,
+      "band10to90": [
+        2.062,
+        2.859
+      ],
+      "medianHeadwayS": 0.461,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM090",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 12.615,
+      "totalDurationS": 15.416,
+      "flowPerS": 1.506,
+      "specificFlow": 1.674,
+      "band10to90": [
+        1.501,
+        1.779
+      ],
+      "medianHeadwayS": 0.605,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM100",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.794,
+      "totalDurationS": 10.518,
+      "flowPerS": 2.161,
+      "specificFlow": 2.401,
+      "band10to90": [
+        2.023,
+        3.013
+      ],
+      "medianHeadwayS": 0.456,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM110",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 13.314,
+      "totalDurationS": 16.991,
+      "flowPerS": 1.427,
+      "specificFlow": 1.586,
+      "band10to90": [
+        1.322,
+        1.935
+      ],
+      "medianHeadwayS": 0.725,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM120",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.123,
+      "totalDurationS": 10.181,
+      "flowPerS": 2.339,
+      "specificFlow": 2.599,
+      "band10to90": [
+        2.121,
+        3.118
+      ],
+      "medianHeadwayS": 0.426,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM130",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.731,
+      "totalDurationS": 14.981,
+      "flowPerS": 1.62,
+      "specificFlow": 1.8,
+      "band10to90": [
+        1.536,
+        2.282
+      ],
+      "medianHeadwayS": 0.715,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM140",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.264,
+      "totalDurationS": 10.1,
+      "flowPerS": 2.299,
+      "specificFlow": 2.555,
+      "band10to90": [
+        2.17,
+        2.801
+      ],
+      "medianHeadwayS": 0.48,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM150",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 12.449,
+      "totalDurationS": 15.212,
+      "flowPerS": 1.526,
+      "specificFlow": 1.696,
+      "band10to90": [
+        1.392,
+        1.972
+      ],
+      "medianHeadwayS": 0.727,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM160",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 12.579,
+      "totalDurationS": 15.797,
+      "flowPerS": 1.51,
+      "specificFlow": 1.678,
+      "band10to90": [
+        1.37,
+        2.178
+      ],
+      "medianHeadwayS": 0.718,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM170",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 7.777,
+      "totalDurationS": 9.823,
+      "flowPerS": 2.443,
+      "specificFlow": 2.715,
+      "band10to90": [
+        2.217,
+        3.413
+      ],
+      "medianHeadwayS": 0.392,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM180",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 12.297,
+      "totalDurationS": 15.134,
+      "flowPerS": 1.545,
+      "specificFlow": 1.717,
+      "band10to90": [
+        1.486,
+        2.348
+      ],
+      "medianHeadwayS": 0.695,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM190",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.848,
+      "totalDurationS": 10.337,
+      "flowPerS": 2.147,
+      "specificFlow": 2.386,
+      "band10to90": [
+        1.842,
+        3.197
+      ],
+      "medianHeadwayS": 0.414,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM200",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 12.74,
+      "totalDurationS": 15.479,
+      "flowPerS": 1.491,
+      "specificFlow": 1.657,
+      "band10to90": [
+        1.423,
+        1.984
+      ],
+      "medianHeadwayS": 0.72,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM210",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 7.901,
+      "totalDurationS": 9.578,
+      "flowPerS": 2.405,
+      "specificFlow": 2.672,
+      "band10to90": [
+        2.069,
+        3.465
+      ],
+      "medianHeadwayS": 0.447,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM220",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.916,
+      "totalDurationS": 11.152,
+      "flowPerS": 2.131,
+      "specificFlow": 2.368,
+      "band10to90": [
+        2.025,
+        3.101
+      ],
+      "medianHeadwayS": 0.522,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM230",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.175,
+      "totalDurationS": 14.218,
+      "flowPerS": 1.7,
+      "specificFlow": 1.889,
+      "band10to90": [
+        1.686,
+        2.336
+      ],
+      "medianHeadwayS": 0.576,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM240",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.387,
+      "totalDurationS": 10.628,
+      "flowPerS": 2.265,
+      "specificFlow": 2.517,
+      "band10to90": [
+        2.102,
+        2.842
+      ],
+      "medianHeadwayS": 0.474,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM250",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.696,
+      "totalDurationS": 14.17,
+      "flowPerS": 1.624,
+      "specificFlow": 1.805,
+      "band10to90": [
+        1.525,
+        2.401
+      ],
+      "medianHeadwayS": 0.584,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM260",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.071,
+      "totalDurationS": 9.939,
+      "flowPerS": 2.354,
+      "specificFlow": 2.616,
+      "band10to90": [
+        2.243,
+        3.232
+      ],
+      "medianHeadwayS": 0.427,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM270",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.882,
+      "totalDurationS": 14.517,
+      "flowPerS": 1.599,
+      "specificFlow": 1.777,
+      "band10to90": [
+        1.596,
+        2.17
+      ],
+      "medianHeadwayS": 0.67,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM280",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 7.912,
+      "totalDurationS": 10.36,
+      "flowPerS": 2.401,
+      "specificFlow": 2.668,
+      "band10to90": [
+        2.167,
+        3.06
+      ],
+      "medianHeadwayS": 0.399,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM290",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.866,
+      "totalDurationS": 11.001,
+      "flowPerS": 2.143,
+      "specificFlow": 2.381,
+      "band10to90": [
+        2.036,
+        3.034
+      ],
+      "medianHeadwayS": 0.466,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM300",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.431,
+      "totalDurationS": 13.747,
+      "flowPerS": 1.662,
+      "specificFlow": 1.847,
+      "band10to90": [
+        1.508,
+        2.217
+      ],
+      "medianHeadwayS": 0.607,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM310",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.387,
+      "totalDurationS": 9.881,
+      "flowPerS": 2.265,
+      "specificFlow": 2.517,
+      "band10to90": [
+        2.069,
+        3.358
+      ],
+      "medianHeadwayS": 0.425,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM320",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.161,
+      "totalDurationS": 14.088,
+      "flowPerS": 1.702,
+      "specificFlow": 1.891,
+      "band10to90": [
+        1.539,
+        2.411
+      ],
+      "medianHeadwayS": 0.553,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM330",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.8,
+      "totalDurationS": 10.917,
+      "flowPerS": 2.159,
+      "specificFlow": 2.399,
+      "band10to90": [
+        1.832,
+        3.084
+      ],
+      "medianHeadwayS": 0.477,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM340",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 11.803,
+      "totalDurationS": 14.402,
+      "flowPerS": 1.61,
+      "specificFlow": 1.789,
+      "band10to90": [
+        1.518,
+        2.144
+      ],
+      "medianHeadwayS": 0.672,
+      "windowDn": 4
+    },
+    {
+      "run": "1AM350",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 24,
+      "steadyPeople": 20,
+      "steadyDurationS": 8.106,
+      "totalDurationS": 10.266,
+      "flowPerS": 2.344,
+      "specificFlow": 2.604,
+      "band10to90": [
+        2.184,
+        3.008
+      ],
+      "medianHeadwayS": 0.48,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM010",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 11.053,
+      "totalDurationS": 13.878,
+      "flowPerS": 1.448,
+      "specificFlow": 1.608,
+      "band10to90": [
+        1.427,
+        1.938
+      ],
+      "medianHeadwayS": 0.74,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM020",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 6.82,
+      "totalDurationS": 8.757,
+      "flowPerS": 2.346,
+      "specificFlow": 2.607,
+      "band10to90": [
+        1.936,
+        3.463
+      ],
+      "medianHeadwayS": 0.437,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM030",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.981,
+      "totalDurationS": 13.244,
+      "flowPerS": 1.603,
+      "specificFlow": 1.781,
+      "band10to90": [
+        1.617,
+        1.853
+      ],
+      "medianHeadwayS": 0.662,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM040",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.979,
+      "totalDurationS": 10.253,
+      "flowPerS": 2.005,
+      "specificFlow": 2.228,
+      "band10to90": [
+        1.991,
+        2.691
+      ],
+      "medianHeadwayS": 0.501,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM050",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 11.297,
+      "totalDurationS": 14.332,
+      "flowPerS": 1.416,
+      "specificFlow": 1.574,
+      "band10to90": [
+        1.343,
+        1.91
+      ],
+      "medianHeadwayS": 0.667,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM060",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 8.102,
+      "totalDurationS": 9.606,
+      "flowPerS": 1.975,
+      "specificFlow": 2.194,
+      "band10to90": [
+        1.963,
+        2.541
+      ],
+      "medianHeadwayS": 0.515,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM070",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.45,
+      "totalDurationS": 13.721,
+      "flowPerS": 1.531,
+      "specificFlow": 1.701,
+      "band10to90": [
+        1.491,
+        1.991
+      ],
+      "medianHeadwayS": 0.609,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM080",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 8.19,
+      "totalDurationS": 10.334,
+      "flowPerS": 1.954,
+      "specificFlow": 2.171,
+      "band10to90": [
+        1.852,
+        2.692
+      ],
+      "medianHeadwayS": 0.494,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM090",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.527,
+      "totalDurationS": 13.94,
+      "flowPerS": 1.52,
+      "specificFlow": 1.689,
+      "band10to90": [
+        1.265,
+        2.28
+      ],
+      "medianHeadwayS": 0.647,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM100",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.416,
+      "totalDurationS": 9.644,
+      "flowPerS": 2.157,
+      "specificFlow": 2.397,
+      "band10to90": [
+        1.98,
+        2.864
+      ],
+      "medianHeadwayS": 0.536,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM110",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.326,
+      "totalDurationS": 13.546,
+      "flowPerS": 1.549,
+      "specificFlow": 1.722,
+      "band10to90": [
+        1.54,
+        2.049
+      ],
+      "medianHeadwayS": 0.652,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM120",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.52,
+      "totalDurationS": 9.825,
+      "flowPerS": 2.128,
+      "specificFlow": 2.364,
+      "band10to90": [
+        2.011,
+        3.377
+      ],
+      "medianHeadwayS": 0.484,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM130",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.467,
+      "totalDurationS": 13.186,
+      "flowPerS": 1.529,
+      "specificFlow": 1.698,
+      "band10to90": [
+        1.385,
+        1.984
+      ],
+      "medianHeadwayS": 0.714,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM140",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.695,
+      "totalDurationS": 9.451,
+      "flowPerS": 2.079,
+      "specificFlow": 2.31,
+      "band10to90": [
+        2.077,
+        3.118
+      ],
+      "medianHeadwayS": 0.461,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM150",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.781,
+      "totalDurationS": 13.911,
+      "flowPerS": 1.636,
+      "specificFlow": 1.817,
+      "band10to90": [
+        1.495,
+        2.362
+      ],
+      "medianHeadwayS": 0.572,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM160",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.67,
+      "totalDurationS": 13.814,
+      "flowPerS": 1.499,
+      "specificFlow": 1.666,
+      "band10to90": [
+        1.415,
+        2.085
+      ],
+      "medianHeadwayS": 0.714,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM170",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 8.028,
+      "totalDurationS": 11.227,
+      "flowPerS": 1.993,
+      "specificFlow": 2.214,
+      "band10to90": [
+        1.773,
+        2.669
+      ],
+      "medianHeadwayS": 0.589,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM180",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.321,
+      "totalDurationS": 12.994,
+      "flowPerS": 1.55,
+      "specificFlow": 1.723,
+      "band10to90": [
+        1.524,
+        1.918
+      ],
+      "medianHeadwayS": 0.641,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM190",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.286,
+      "totalDurationS": 9.306,
+      "flowPerS": 2.196,
+      "specificFlow": 2.44,
+      "band10to90": [
+        1.807,
+        3.167
+      ],
+      "medianHeadwayS": 0.469,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM200",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.768,
+      "totalDurationS": 13.924,
+      "flowPerS": 1.486,
+      "specificFlow": 1.651,
+      "band10to90": [
+        1.463,
+        2.036
+      ],
+      "medianHeadwayS": 0.73,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM210",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.802,
+      "totalDurationS": 9.853,
+      "flowPerS": 2.051,
+      "specificFlow": 2.279,
+      "band10to90": [
+        1.702,
+        2.766
+      ],
+      "medianHeadwayS": 0.495,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM220",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 6.939,
+      "totalDurationS": 9.495,
+      "flowPerS": 2.306,
+      "specificFlow": 2.562,
+      "band10to90": [
+        2.081,
+        3.248
+      ],
+      "medianHeadwayS": 0.443,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM230",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.375,
+      "totalDurationS": 12.712,
+      "flowPerS": 1.707,
+      "specificFlow": 1.896,
+      "band10to90": [
+        1.42,
+        2.24
+      ],
+      "medianHeadwayS": 0.607,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM240",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.53,
+      "totalDurationS": 9.753,
+      "flowPerS": 2.125,
+      "specificFlow": 2.361,
+      "band10to90": [
+        2.111,
+        2.861
+      ],
+      "medianHeadwayS": 0.415,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM250",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.755,
+      "totalDurationS": 14.388,
+      "flowPerS": 1.488,
+      "specificFlow": 1.653,
+      "band10to90": [
+        1.594,
+        1.923
+      ],
+      "medianHeadwayS": 0.627,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM260",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.753,
+      "totalDurationS": 9.845,
+      "flowPerS": 2.064,
+      "specificFlow": 2.293,
+      "band10to90": [
+        2.013,
+        2.539
+      ],
+      "medianHeadwayS": 0.473,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM270",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.75,
+      "totalDurationS": 12.955,
+      "flowPerS": 1.641,
+      "specificFlow": 1.823,
+      "band10to90": [
+        1.605,
+        2.166
+      ],
+      "medianHeadwayS": 0.673,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM290",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.412,
+      "totalDurationS": 9.43,
+      "flowPerS": 2.159,
+      "specificFlow": 2.398,
+      "band10to90": [
+        2.0,
+        2.965
+      ],
+      "medianHeadwayS": 0.479,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM300",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.928,
+      "totalDurationS": 13.076,
+      "flowPerS": 1.612,
+      "specificFlow": 1.791,
+      "band10to90": [
+        1.51,
+        2.466
+      ],
+      "medianHeadwayS": 0.542,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM310",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.82,
+      "totalDurationS": 9.777,
+      "flowPerS": 2.046,
+      "specificFlow": 2.274,
+      "band10to90": [
+        1.921,
+        3.065
+      ],
+      "medianHeadwayS": 0.489,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM320",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 9.956,
+      "totalDurationS": 13.006,
+      "flowPerS": 1.607,
+      "specificFlow": 1.786,
+      "band10to90": [
+        1.559,
+        2.085
+      ],
+      "medianHeadwayS": 0.627,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM330",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 6.633,
+      "totalDurationS": 9.424,
+      "flowPerS": 2.412,
+      "specificFlow": 2.68,
+      "band10to90": [
+        2.152,
+        3.282
+      ],
+      "medianHeadwayS": 0.377,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM340",
+      "mobilityProfile": "Control",
+      "pace": "baseline",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 10.119,
+      "totalDurationS": 13.107,
+      "flowPerS": 1.581,
+      "specificFlow": 1.757,
+      "band10to90": [
+        1.425,
+        2.084
+      ],
+      "medianHeadwayS": 0.693,
+      "windowDn": 4
+    },
+    {
+      "run": "3AM350",
+      "mobilityProfile": "Control",
+      "pace": "urgent",
+      "widthM": 0.9,
+      "lengthM": 0.5,
+      "people": 21,
+      "steadyPeople": 17,
+      "steadyDurationS": 7.907,
+      "totalDurationS": 9.787,
+      "flowPerS": 2.023,
+      "specificFlow": 2.248,
+      "band10to90": [
+        1.945,
+        2.912
+      ],
+      "medianHeadwayS": 0.551,
+      "windowDn": 4
+    }
+  ]
+}
