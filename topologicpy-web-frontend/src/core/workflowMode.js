@@ -249,6 +249,8 @@ export function classifyRunConfig({
   if (!snapOn) diffs.push("door snapping off");
   const vapourOn = combustionInfo?.burnerVapour !== undefined ? Boolean(combustionInfo.burnerVapour) : settings.flamescapesVapourBurner !== false;
   if (!vapourOn) diffs.push("vapour burner off");
+  const smokeExhaustOn = Boolean(combustionInfo?.smokeExhaust?.active || settings.flamescapesSmokeExhaust);
+  if (smokeExhaustOn) diffs.push("smoke exhaust on CPU (calibration covers natural ventilation only)");
   if (diffs.length > 0) {
     return {
       kind: "modified",

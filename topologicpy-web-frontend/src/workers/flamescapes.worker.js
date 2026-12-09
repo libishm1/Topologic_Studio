@@ -85,6 +85,7 @@ function sceneFor(payload, backend) {
     burner: payload.burner,
     designFire: payload.designFire ?? null,
     ventilation: payload.ventilation || null,
+    smokeExhaust: payload.smokeExhaust || null,
     seed: payload.seed ?? 1,
     ...(materialOf ? { materialOf } : {}),
   });
@@ -125,7 +126,7 @@ function describe(scene, backend, t0, restarted, resized = false, openings = nul
 
 /** The repeat runs of a GPU run: each one's summary as progress, then the list. */
 async function repeatRuns(id, payload) {
-  const wantBackend = payload.solverOptions?.thickWalls > 0 ? "cpu" : (payload.backend || "auto");
+  const wantBackend = payload.solverOptions?.thickWalls > 0 || payload.smokeExhaust?.fans?.length > 0 ? "cpu" : (payload.backend || "auto");
   const backend = await chooseBackend(wantBackend);
   const gpu = await gpuRunner(backend);
   // On the CPU each would take as long as the run itself: none.
@@ -180,9 +181,9 @@ self.onmessage = async (event) => {
     }
     const t0 = performance.now();
     const policy = payload.grid || "standard";
-    // Thick-wall layered conduction (thickWalls > 0) runs on the CPU (flamescapesGpu.js supported).
+    // Thick-wall layered conduction (thickWalls > 0) and smoke-exhaust fans run on the CPU (flamescapesGpu.js supported).
     // Picking CPU up front sizes the grid directly to the CPU budget without an unnecessary GPU fallback.
-    const wantBackend = payload.solverOptions?.thickWalls > 0 ? "cpu" : (payload.backend || "auto");
+    const wantBackend = payload.solverOptions?.thickWalls > 0 || payload.smokeExhaust?.fans?.length > 0 ? "cpu" : (payload.backend || "auto");
     let backend = await chooseBackend(wantBackend);
     const gpu = await gpuRunner(backend);
     if (backend.kind === "gpu" && !gpu) backend = await chooseBackend("cpu");
@@ -197,6 +198,24 @@ self.onmessage = async (event) => {
       ...(payload.smokeControl ? { smokeControl: payload.smokeControl } : {}),
     };
     let scene = sceneFor(payload, backend);
+    const smokeExhaustMeta = payload.smokeExhaust?.summary
+      ? (() => {
+          const placedList = scene.fansMeta?.list || [];
+          const placed = scene.fansMeta?.placed ?? payload.smokeExhaust.summary.placed;
+          const assumedFlowCount = placedList.length ? placedList.filter((f) => f.assumed).length : payload.smokeExhaust.summary.assumedFlowCount;
+          const ifcFlowCount = placedList.length ? placedList.length - assumedFlowCount : payload.smokeExhaust.summary.ifcFlowCount;
+          return {
+            ...payload.smokeExhaust.summary,
+            placed,
+            outside: (payload.smokeExhaust.summary.total ?? 0) - placed,
+            ifcFlowCount,
+            assumedFlowCount,
+            totalFlowM3s: scene.fansMeta?.totalFlowM3s ?? payload.smokeExhaust.summary.totalFlowM3s,
+            active: placed > 0,
+          };
+        })()
+      : null;
+    if (smokeExhaustMeta) configMeta.smokeExhaust = smokeExhaustMeta;
     let info = describe(scene, backend, t0, false, false, payload.openings, policy, backend.cells, configMeta);
     self.postMessage({ id, progress: { type: "scene", info } });
     let frames = 0;

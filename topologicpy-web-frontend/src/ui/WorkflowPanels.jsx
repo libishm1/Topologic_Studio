@@ -26,7 +26,7 @@ import {
   SERVICE_RESPONSE_MIN,
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
-import { smokeControlLine } from "../core/smokeControl.js";
+import { smokeControlLine, smokeExhaustCardLine } from "../core/smokeControl.js";
 import {
   EXTINGUISHER_UNITS,
   ZONE_GROWTH,
@@ -326,6 +326,9 @@ export function RunPanel({
   fdsReady = false,
   studio,
   smokeControl = null,
+  smokeExhaustDevices = [],
+  smokeExhaustPlan = null,
+  smokeExhaustBusy = false,
   exits,
   doors,
   onGoTo,
@@ -373,7 +376,12 @@ export function RunPanel({
 }) {
   const { modelInfo, graph, graphBusy, points, pickMode, settings, setSettings, fire, pathBusy, capabilities, semantics } = studio;
   const fireBusy = fire.running || Boolean(fire.starting);
-  const busy = Boolean(runBusy || graphBusy || fireBusy);
+  const smokeExhaustNeedsFlow = Boolean(settings.flamescapesSmokeExhaust && smokeExhaustPlan?.needsAssumedFlow);
+  const busy = Boolean(runBusy || graphBusy || fireBusy || smokeExhaustBusy);
+  const runBlocked = busy || smokeExhaustNeedsFlow;
+  const hasSmokeExhaustDevices = smokeExhaustDevices.length > 0;
+  const smokeIfcFlowCount = smokeExhaustDevices.filter((d) => d.nominalAirFlowM3s > 0).length;
+  const smokeMissingFlowCount = smokeExhaustDevices.length - smokeIfcFlowCount;
   const rooms = hasRooms(modelInfo);
   const fireModel = fireModelIn(settings, modelInfo);
   const flamescapes = isFlamescapes(fireModel);
@@ -421,7 +429,7 @@ export function RunPanel({
                   size="lg"
                   block
                   busy={runBusy || graphBusy}
-                  disabled={busy}
+                  disabled={runBlocked}
                   onClick={onRunAnalysis}
                 >
                   {graphBusy ? "Building graph..." : runBusy ? "Starting analysis..." : "Run analysis"}
@@ -429,7 +437,7 @@ export function RunPanel({
                 <div className="row">
                   <Button
                     block
-                    disabled={busy}
+                    disabled={runBlocked}
                     onClick={onQuickPreview}
                     title="Coarse grid (~60 s simulated) for rapid inspection; Results marks it as a preview"
                   >
@@ -445,8 +453,20 @@ export function RunPanel({
             )}
 
             <ConfigBadge config={runConfig} />
-            {smokeControlLine(smokeControl) && (
-              <Notice tone="info">{smokeControlLine(smokeControl)}</Notice>
+            {smokeExhaustNeedsFlow && (
+              <Notice tone="warning">
+                Smoke exhaust is enabled, but {smokeMissingFlowCount} of {smokeExhaustDevices.length} IFC fan
+                {smokeExhaustDevices.length === 1 ? "" : "s"} carry no nominal air flow. Enter an assumed flow rate (m3/s) under Advanced
+                Flamescapes fire settings, or switch Smoke exhaust off.
+              </Notice>
+            )}
+            {settings.flamescapesSmokeExhaust && smokeExhaustPlan?.summary?.active && (
+              <Notice tone="info">Smoke exhaust: {smokeExhaustCardLine(smokeExhaustPlan.summary)}</Notice>
+            )}
+            {smokeControlLine(smokeControl, settings.flamescapesSmokeExhaust && smokeExhaustPlan?.summary?.active ? smokeExhaustPlan.summary : null) && (
+              <Notice tone="info">
+                {smokeControlLine(smokeControl, settings.flamescapesSmokeExhaust && smokeExhaustPlan?.summary?.active ? smokeExhaustPlan.summary : null)}
+              </Notice>
             )}
 
             {flamescapes && (
@@ -886,6 +906,59 @@ export function RunPanel({
                 hint="Reads each wall's IFC layers and runs on CPU (slower). Layered walls pass the validation suite, but IFC material name mapping is not validated."
                 hintAbout={false}
               />
+              <Toggle
+                label="Smoke exhaust (from the IFC)"
+                checked={Boolean(settings.flamescapesSmokeExhaust)}
+                disabled={!hasSmokeExhaustDevices}
+                onChange={(flamescapesSmokeExhaust) => setSettings({ flamescapesSmokeExhaust })}
+                hint={
+                  !hasSmokeExhaustDevices
+                    ? "No IFC fans or smoke-extract air terminals found in this model."
+                    : smokeMissingFlowCount === 0
+                      ? `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} with nominal air flow; runs on CPU. Calibration covers natural ventilation only.`
+                      : `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} (${smokeIfcFlowCount} with IFC flow, ${smokeMissingFlowCount} missing flow); runs on CPU. Calibration covers natural ventilation only.`
+                }
+                hintAbout={false}
+              />
+              {settings.flamescapesSmokeExhaust && hasSmokeExhaustDevices && (
+                <>
+                  {smokeMissingFlowCount > 0 && (
+                    <NumberField
+                      label="Assumed extract flow per fan (m3/s)"
+                      value={settings.flamescapesSmokeExhaustFlow}
+                      min={0.1}
+                      max={200}
+                      step={0.5}
+                      optional
+                      placeholder="Required (m3/s)"
+                      onChange={(flamescapesSmokeExhaustFlow) => setSettings({ flamescapesSmokeExhaustFlow })}
+                      hint="Required for fans without Pset_FanTypeCommon.NominalAirFlowRate; shown on the run card as an assumption. No default is invented."
+                      hintAbout={false}
+                    />
+                  )}
+                  <div className={settings.flamescapesSmokeExhaustStart === "time" ? "grid-2" : undefined}>
+                    <SelectField
+                      label="Smoke exhaust start"
+                      value={settings.flamescapesSmokeExhaustStart}
+                      onChange={(flamescapesSmokeExhaustStart) => setSettings({ flamescapesSmokeExhaustStart })}
+                      options={[
+                        { value: "detection", label: "First smoke detection" },
+                        { value: "time", label: "Fixed time (s)" },
+                      ]}
+                    />
+                    {settings.flamescapesSmokeExhaustStart === "time" && (
+                      <NumberField
+                        label="Start delay (s)"
+                        value={settings.flamescapesSmokeExhaustDelay}
+                        min={0}
+                        max={900}
+                        step={5}
+                        onChange={(v) => setSettings({ flamescapesSmokeExhaustDelay: Math.max(0, v ?? 0) })}
+                      />
+                    )}
+                  </div>
+                </>
+              )}
               <Toggle
                 label="Record soot, CO2 and O2 too"
                 checked={settings.flamescapesMeasures}
@@ -1399,8 +1472,11 @@ export function ResultsPanel({
           <>
             <section className="results-summary" aria-label="Results summary">
               <ConfigBadge config={summary.config} />
-              {smokeControlLine(fire.combustion?.smokeControl || smokeControl) && (
-                <Notice tone="info">{smokeControlLine(fire.combustion?.smokeControl || smokeControl)}</Notice>
+              {fire.combustion?.smokeExhaust?.active && (
+                <Notice tone="info">Smoke exhaust: {smokeExhaustCardLine(fire.combustion.smokeExhaust)}</Notice>
+              )}
+              {smokeControlLine(fire.combustion?.smokeControl || smokeControl, fire.combustion?.smokeExhaust || null) && (
+                <Notice tone="info">{smokeControlLine(fire.combustion?.smokeControl || smokeControl, fire.combustion?.smokeExhaust || null)}</Notice>
               )}
 
               <div className="stats">

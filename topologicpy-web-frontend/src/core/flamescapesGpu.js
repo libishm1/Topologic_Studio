@@ -1181,6 +1181,8 @@ export function supported(sim) {
   if (sim.P.conserveMass > 0) return false;
   // With thickWalls, the scene runs on the CPU until thick-wall layered conduction is ported to WebGPU.
   if (sim.P.thickWalls > 0) return false;
+  // With smoke-exhaust fans (TASK-037 Step 2), the scene runs on the CPU until fan faces are ported to WebGPU.
+  if (sim.fans) return false;
   // With vapourRadiant, the scene runs on the CPU.
   if (sim.P.vapourRadiant > 0) return false;
   // With gasBurningFloor, the scene runs on the CPU.

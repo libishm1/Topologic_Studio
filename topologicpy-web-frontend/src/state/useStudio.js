@@ -244,6 +244,13 @@ export const DEFAULT_SETTINGS = {
   // Layered wall, slab, roof and covering build-ups read from the IFC
   // (core/wallMaterials.js, thickWalls: 1 on the CPU); off by default at zero cost.
   flamescapesLayeredWalls: false,
+  // Mechanical smoke exhaust read from IFC fans/smoke-extract terminals
+  // (TASK-037 Step 2, CPU-only, off by default at zero cost). Flow is null by
+  // default so no extract rate is ever invented silently when absent from IFC.
+  flamescapesSmokeExhaust: false,
+  flamescapesSmokeExhaustFlow: null,
+  flamescapesSmokeExhaustStart: "detection",
+  flamescapesSmokeExhaustDelay: 0,
   // Open doors snapped to the nearest cell plane, as FDS snaps a hole (voxelize.js snapHoles); on in validated baseline (Q2).
   flamescapesSnapDoors: true,
   // Vapour burner formulation (burnerVapour: 1); on in validated baseline (Q2), while conserveMass stays off.
@@ -348,6 +355,10 @@ export const PLAN_SETTINGS = [
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
   "flamescapesLayeredWalls",
+  "flamescapesSmokeExhaust",
+  "flamescapesSmokeExhaustFlow",
+  "flamescapesSmokeExhaustStart",
+  "flamescapesSmokeExhaustDelay",
 ];
 
 export const planSettings = (settings) => Object.fromEntries(PLAN_SETTINGS.map((key) => [key, settings[key]]));
@@ -377,6 +388,10 @@ export const RUN_SETTINGS = [
   "flamescapesMeasures",
   "flamescapesOverhead",
   "flamescapesLayeredWalls",
+  "flamescapesSmokeExhaust",
+  "flamescapesSmokeExhaustFlow",
+  "flamescapesSmokeExhaustStart",
+  "flamescapesSmokeExhaustDelay",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
   "sprinklers",

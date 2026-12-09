@@ -28,7 +28,7 @@ import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
 import { resolveWallMaterials } from "./core/wallMaterials.js";
-import { summarizeSmokeControl } from "./core/smokeControl.js";
+import { collectSmokeExhaustDevices, resolveSmokeExhaustPlan, summarizeSmokeControl } from "./core/smokeControl.js";
 import { healthReason } from "./core/runHealth.js";
 import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
@@ -1530,7 +1530,65 @@ export default function App() {
     () => summarizeSmokeControl(studio.semantics, linkedList),
     [studio.semantics, linkedList],
   );
+  const smokeExhaustDevices = useMemo(
+    () => collectSmokeExhaustDevices(studio.semantics, linkedList),
+    [studio.semantics, linkedList],
+  );
   const mainName = file?.name || "the model";
+  // Resolve 3D world positions of IFC fans / smoke-extract terminals only when
+  // the Advanced "Smoke exhaust (from the IFC)" switch is turned on.
+  const smokeFansKey =
+    settings.flamescapesSmokeExhaust && smokeExhaustDevices.length
+      ? `${mainName}|${linkedList.map((m) => m.id).join(",")}|${smokeExhaustDevices.map((d) => d.key).join(",")}`
+      : null;
+  const [smokeFanPosState, setSmokeFanPosState] = useState({ key: null, positions: null });
+  useEffect(() => {
+    if (!smokeFansKey) return undefined;
+    let live = true;
+    (async () => {
+      const merged = new Map();
+      const mainDevs = smokeExhaustDevices.filter((d) => !d.linkedId);
+      if (mainDevs.length) {
+        const map = (await viewerRef.current?.positionsOf?.(mainDevs.map((d) => d.id)).catch(() => null)) || new Map();
+        for (const d of mainDevs) {
+          const p = map.get(d.id);
+          if (p) merged.set(d.key, p);
+        }
+      }
+      for (const m of linkedList) {
+        const sub = smokeExhaustDevices.filter((d) => d.linkedId === m.id);
+        if (!sub.length) continue;
+        const map = (await viewerRef.current?.positionsOf?.(sub.map((d) => d.id), { linked: m.id }).catch(() => null)) || new Map();
+        for (const d of sub) {
+          const p = map.get(d.id);
+          if (p) merged.set(d.key, p);
+        }
+      }
+      if (live) setSmokeFanPosState({ key: smokeFansKey, positions: merged });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [smokeFansKey, smokeExhaustDevices, linkedList]);
+  const smokeFanPositions = smokeFanPosState.key === smokeFansKey ? smokeFanPosState.positions : null;
+  const smokeExhaustPositionsPending = Boolean(smokeFansKey && smokeFanPosState.key !== smokeFansKey);
+  const smokeExhaustPlan = useMemo(
+    () =>
+      resolveSmokeExhaustPlan(smokeExhaustDevices, smokeFanPositions, {
+        enabled: Boolean(settings.flamescapesSmokeExhaust),
+        assumedFlowM3s: settings.flamescapesSmokeExhaustFlow,
+        startMode: settings.flamescapesSmokeExhaustStart,
+        startDelayS: settings.flamescapesSmokeExhaustDelay,
+      }),
+    [
+      smokeExhaustDevices,
+      smokeFanPositions,
+      settings.flamescapesSmokeExhaust,
+      settings.flamescapesSmokeExhaustFlow,
+      settings.flamescapesSmokeExhaustStart,
+      settings.flamescapesSmokeExhaustDelay,
+    ],
+  );
   const addLinkedModel = useCallback(
     async (linkedFile) => {
       const viewer = viewerRef.current;
@@ -1897,6 +1955,9 @@ export default function App() {
         solverOptions,
         ...(layeredWalls ? { layeredWalls: { inert: layeredWalls.inert, slotByItemId: layeredWalls.slotByItemId, summary: layeredWalls.summary } } : {}),
         ...(smokeControl ? { smokeControl } : {}),
+        ...(settings.flamescapesSmokeExhaust && smokeExhaustPlan?.ready && smokeExhaustPlan.fans.length
+          ? { smokeExhaust: { fans: smokeExhaustPlan.fans, summary: smokeExhaustPlan.summary } }
+          : {}),
         gpuRate: gpuRateRef.current?.rate ?? null,
         gpuName: gpuRateRef.current?.name ?? null,
       };
@@ -1938,10 +1999,21 @@ export default function App() {
               ],
             ]
           : []),
+        ...(settings.flamescapesSmokeExhaust && smokeExhaustPlan?.ready && smokeExhaustPlan.fans.length
+          ? [
+              [
+                "smokeExhaust",
+                smokeExhaustPlan.summary.startMode,
+                smokeExhaustPlan.summary.startDelayS,
+                smokeExhaustPlan.summary.assumedFlowM3s,
+                smokeExhaustPlan.fans.map((f) => [f.id, +f.flow.toFixed(3), ...f.position.map((x) => Math.round(x * 100))]).join(";"),
+              ],
+            ]
+          : []),
       ]);
       return { payload, transfers, key };
     },
-    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes, smokeControl],
+    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes, smokeControl, smokeExhaustPlan],
   );
 
   // Start the Flamescapes solver, or return the run already made for the
@@ -5410,6 +5482,9 @@ export default function App() {
                 <RunPanel
                   studio={studio}
                   smokeControl={smokeControl}
+                  smokeExhaustDevices={smokeExhaustDevices}
+                  smokeExhaustPlan={smokeExhaustPlan}
+                  smokeExhaustBusy={smokeExhaustPositionsPending}
                   fdsReady={fdsReady}
                   exits={exits}
                   doors={doorList}
