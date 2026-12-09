@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { gridFor, solidBoxes } from "./lib/fds.mjs";
+import { burnerBase, gridFor, solidBoxes, treeCells } from "./lib/fds.mjs";
 import { reachesOpenBoundary, representation } from "./lib/represented.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -61,5 +61,41 @@ test("validation-suite rejects malformed --shift values before running", () => {
     const r = spawnSync(process.execPath, [suite, "--shift", bad], { encoding: "utf8" });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr + r.stdout, /--shift/);
+  }
+});
+
+test("strictSeal (TASK-040) is off by default and fixes dy=+0.1 m and dy=+0.18 m burner/tree clipping on Steckler and NBS", () => {
+  const h = 0.34;
+  const T221 = steckler.tests.find((t) => t.id === "221");
+  // Off by default: explicit false matches omitted bit-for-bit.
+  const gDef = gridFor({ ...T221.geometry, fire: [] }, h, undefined, { snap: "holes", shift: [0, 0.1] });
+  const gOff = gridFor({ ...T221.geometry, fire: [] }, h, undefined, { snap: "holes", shift: [0, 0.1], strictSeal: false });
+  assert.deepEqual(Array.from(gOff.solid), Array.from(gDef.solid));
+  assert.equal(burnerBase(gDef, T221.burner).cells.length, 1);
+
+  // Steckler/221 corner burner at dy=+0.1 m: full 6 open layers restored under strictSeal,
+  // and the thin front wall keeps zero corner leaks next to the shifted side wall.
+  const gSt = gridFor({ ...T221.geometry, fire: [] }, h, undefined, { snap: "holes", shift: [0, 0.1], strictSeal: true });
+  const bSt = burnerBase(gSt, T221.burner, { strictSeal: true });
+  assert.equal(bSt.cells.length, 6);
+  assert.equal(reachesOpenBoundary(T221, h, "holes", [0, 0.1], true), true);
+  const T10 = steckler.tests.find((t) => t.id === "10");
+  const g10 = gridFor({ ...T10.geometry, fire: [] }, h, undefined, { snap: "holes", shift: [0, 0.1], strictSeal: true });
+  for (let j = 1; j <= 6; j += 1) {
+    assert.equal(g10.solid[g10.at(9, j, 1)], 1, `front wall corner (9,${j},1) must seal`);
+    assert.equal(g10.solid[g10.at(9, j, g10.grid.nz - 2)], 1, `front wall corner (9,${j},${g10.grid.nz - 2}) must seal`);
+  }
+
+  // NBS/100A at dy=+0.1 m (overhang) and dy=+0.18 m (f>=0.5 wall over burner): burner stays inside room ceiling.
+  for (const dy of [0.1, 0.18]) {
+    const gN = gridFor({ ...T100A.geometry, fire: [] }, h, undefined, { snap: "holes", shift: [0, dy], strictSeal: true });
+    const bN = burnerBase(gN, T100A.burner, { strictSeal: true });
+    assert.ok(bN.cells.length >= 4, `dy=${dy}: expected >=4 burner layers, got ${bN.cells.length}`);
+    assert.ok(bN.cells[0].z < gN.bbox[5], `dy=${dy}: burner cell z=${bN.cells[0].z} climbed above roof ${gN.bbox[5]}`);
+    for (const tr of T100A.trees) {
+      const tc = treeCells(gN, tr.x, tr.y, (tr.z0 ?? 0) + tr.H, tr.z0 ?? null);
+      assert.ok(tc.cells.length >= 6, `dy=${dy} tree ${tr.id}: expected >=6 cells, got ${tc.cells.length}`);
+    }
+    assert.equal(reachesOpenBoundary(T100A, h, "holes", [0, dy], true), true);
   }
 });

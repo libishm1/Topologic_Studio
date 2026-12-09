@@ -217,13 +217,29 @@ export const THIN_FRACTION = 0.08;
  * plume rose through it. Where a cell and its larger neighbour along an axis
  * hold THIN_FRACTION between them, the larger of the two is solid (the lower
  * one of an equal pair).
+ *
+ * `strictSeal` (off by default, TASK-040): when true, a cell in
+ * [THIN_FRACTION, SOLID_FRACTION) seals only on a true 1-D normal crest
+ * (neither neighbour along that axis >= SOLID_FRACTION, and strictly larger
+ * than both neighbours or the lower cell of an exact 2-cell equal split), so
+ * a flat partial-wall overhang next to an already-solid thick wall does not
+ * seal via in-plane tangent equality; a second pass closes any 1-cell corner
+ * junction with fraction >= THIN_FRACTION that sits between two solid cells
+ * on opposite sides of an axis (such as a thin front wall meeting a shifted
+ * thick side wall).
  */
-export function occupancy(grid, fraction) {
+export function occupancy(grid, fraction, { strictSeal = false } = {}) {
   const { nx, ny, nz } = grid;
   const total = new Float32Array(grid.cells);
   for (let c = 0; c < grid.cells; c += 1) total[c] = solidFraction(fraction, c);
   const solid = new Uint8Array(grid.cells);
   const f = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 0 : total[i + nx * (j + ny * k)]);
+  const EPS = 1e-6;
+  const crest1D = (v, a, b, b2) => {
+    if (a >= SOLID_FRACTION || b >= SOLID_FRACTION) return false;
+    if (v > a + EPS && v > b + EPS) return true;
+    return Math.abs(v - b) <= EPS && a < v - EPS && b2 < v - EPS;
+  };
   for (let k = 0; k < nz; k += 1) {
     for (let j = 0; j < ny; j += 1) {
       for (let i = 0; i < nx; i += 1) {
@@ -231,17 +247,29 @@ export function occupancy(grid, fraction) {
         const v = total[c];
         if (v >= SOLID_FRACTION) solid[c] = 1;
         else if (v >= THIN_FRACTION) {
-          const peak =
-            (v >= f(i - 1, j, k) && v >= f(i + 1, j, k)) ||
-            (v >= f(i, j - 1, k) && v >= f(i, j + 1, k)) ||
-            (v >= f(i, j, k - 1) && v >= f(i, j, k + 1));
+          const peak = strictSeal
+            ? crest1D(v, f(i - 1, j, k), f(i + 1, j, k), f(i + 2, j, k)) ||
+              crest1D(v, f(i, j - 1, k), f(i, j + 1, k), f(i, j + 2, k)) ||
+              crest1D(v, f(i, j, k - 1), f(i, j, k + 1), f(i, j, k + 2))
+            : (v >= f(i - 1, j, k) && v >= f(i + 1, j, k)) ||
+              (v >= f(i, j - 1, k) && v >= f(i, j + 1, k)) ||
+              (v >= f(i, j, k - 1) && v >= f(i, j, k + 1));
           if (peak) solid[c] = 1;
         } else if (v > 0) {
           // Split between this cell and a neighbour across the element (the
           // other side holds less): the larger half seals.
-          for (const [a, b] of [[f(i - 1, j, k), f(i + 1, j, k)], [f(i, j - 1, k), f(i, j + 1, k)], [f(i, j, k - 1), f(i, j, k + 1)]]) {
+          for (const [a, b, b2] of [
+            [f(i - 1, j, k), f(i + 1, j, k), f(i + 2, j, k)],
+            [f(i, j - 1, k), f(i, j + 1, k), f(i, j + 2, k)],
+            [f(i, j, k - 1), f(i, j, k + 1), f(i, j, k + 2)],
+          ]) {
             const partner = Math.max(a, b);
-            if (Math.min(a, b) < v && partner < THIN_FRACTION && v + partner >= THIN_FRACTION && (v > partner || b === partner)) {
+            if (strictSeal) {
+              if (Math.min(a, b) < v - EPS && partner < THIN_FRACTION && v + partner >= THIN_FRACTION && (v > partner + EPS || (Math.abs(b - partner) <= EPS && b2 < v - EPS))) {
+                solid[c] = 1;
+                break;
+              }
+            } else if (Math.min(a, b) < v && partner < THIN_FRACTION && v + partner >= THIN_FRACTION && (v > partner || b === partner)) {
               solid[c] = 1;
               break;
             }
@@ -249,6 +277,22 @@ export function occupancy(grid, fraction) {
         }
       }
     }
+  }
+  if (strictSeal) {
+    const s = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? 0 : solid[i + nx * (j + ny * k)]);
+    const bridge = [];
+    for (let k = 0; k < nz; k += 1) {
+      for (let j = 0; j < ny; j += 1) {
+        for (let i = 0; i < nx; i += 1) {
+          const c = i + nx * (j + ny * k);
+          if (solid[c] || total[c] < THIN_FRACTION) continue;
+          if ((s(i - 1, j, k) && s(i + 1, j, k)) || (s(i, j - 1, k) && s(i, j + 1, k)) || (s(i, j, k - 1) && s(i, j, k + 1))) {
+            bridge.push(c);
+          }
+        }
+      }
+    }
+    for (const c of bridge) solid[c] = 1;
   }
   return solid;
 }
