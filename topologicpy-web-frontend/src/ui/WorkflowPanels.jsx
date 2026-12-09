@@ -27,6 +27,7 @@ import {
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
 import { smokeControlLine, smokeExhaustCardLine } from "../core/smokeControl.js";
+import { fdsBoxNote } from "../core/fdsReplay.js";
 import {
   EXTINGUISHER_UNITS,
   ZONE_GROWTH,
@@ -324,6 +325,7 @@ export function LoadPanel({
 
 export function RunPanel({
   fdsReady = false,
+  fdsBoxes = null,
   studio,
   smokeControl = null,
   smokeExhaustDevices = [],
@@ -767,13 +769,21 @@ export function RunPanel({
                   value={settings.flamescapesSource}
                   onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
                   options={[
-                    { value: "solver", label: "Flamescapes" },
+                    { value: "solver", label: "PlumeGraph" },
                     { value: "fds", label: "FDS (imported)" },
                   ]}
                 />
               )}
+              {fdsReady && settings.flamescapesSource === "fds" && fdsBoxes?.length > 1 && (
+                <Segmented
+                  label="FDS box"
+                  value={fdsBoxes.some((b) => b.id === settings.flamescapesFdsBox) ? settings.flamescapesFdsBox : fdsBoxes[0].id}
+                  onChange={(flamescapesFdsBox) => setSettings({ flamescapesFdsBox })}
+                  options={fdsBoxes.map((b) => ({ value: b.id, label: b.label }))}
+                />
+              )}
               {fdsReady && settings.flamescapesSource === "fds" && (
-                <Hint about={false}>This example&apos;s run in FDS 6.11.2, made beforehand and replayed: one fire at the middle of the ground floor, doors open, not the origin placed here.</Hint>
+                <Hint about={false}>This example&apos;s run in FDS 6.11.2, made beforehand and replayed instead of PlumeGraph: one fire at the box origin, doors open, not the origin placed here.</Hint>
               )}
               <Toggle
                 label="Run until the fire service arrives"
@@ -1472,6 +1482,9 @@ export function ResultsPanel({
           <>
             <section className="results-summary" aria-label="Results summary">
               <ConfigBadge config={summary.config} />
+              {fire.combustion?.imported && fire.combustion?.box && (
+                <Notice tone="info">{fdsBoxNote(fire.combustion.box)}</Notice>
+              )}
               {fire.combustion?.smokeExhaust?.active && (
                 <Notice tone="info">Smoke exhaust: {smokeExhaustCardLine(fire.combustion.smokeExhaust)}</Notice>
               )}

@@ -1,11 +1,18 @@
 /**
- * fdsReplay.js: a replay file decodes into the stored-run shape App.jsx replays.
+ * fdsReplay.js: a replay file (.json or .json.gz) decodes into the stored-run
+ * shape App.jsx replays, carrying box coverage metadata.
  * Run with npm test, or alone: node --test src/core/fdsReplay.test.mjs
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { storedRunFromReplay } from "./fdsReplay.js";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { fdsBoxNote, parseReplayBytes, parseReplayResponse, replayBox, storedRunFromReplay } from "./fdsReplay.js";
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPLAYS_DIR = path.resolve(HERE, "../../public/examples/replays");
 const b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString("base64");
 
 test("a replay decodes into frames with the run's readings, heat release and smoke", () => {
@@ -63,4 +70,49 @@ test("a model the page has moved: the replay's nodes and smoke are moved with it
   assert.equal(matched, 1);
   assert.deepEqual(Array.from(frames[0].T), [12, 10, 11]);
   assert.deepEqual(Array.from(frames[0].smoke.positions), [2, 1, -0.5]);
+});
+
+test("parseReplayBytes and parseReplayResponse decode both plain JSON and gzipped .json.gz payloads", async () => {
+  const sample = { source: "FDS 6.11.2 (imported)", n: 1, K: 1, frameSeconds: 5, grid: { nx: 2, ny: 2, nz: 2, h: 0.5 }, hrr: [100] };
+  const plainBuf = Buffer.from(JSON.stringify(sample), "utf8");
+  const gzBuf = gzipSync(plainBuf, { level: 9 });
+  assert.deepEqual(await parseReplayBytes(plainBuf), sample);
+  assert.deepEqual(await parseReplayBytes(gzBuf), sample);
+  assert.deepEqual(await parseReplayResponse(new Response(gzBuf)), sample);
+  assert.deepEqual(await parseReplayResponse(new Response(plainBuf)), sample);
+});
+
+test("loads a real gzipped example replay (.fds-replay.json.gz) with DecompressionStream and exposes box metadata", async () => {
+  const gzBytes = await readFile(path.join(REPLAYS_DIR, "courtyard-ring.fds-replay.json.gz"));
+  assert.equal(gzBytes[0], 0x1f);
+  assert.equal(gzBytes[1], 0x8b);
+  const json = await parseReplayResponse(new Response(gzBytes));
+  const { info, frames, result } = storedRunFromReplay(json);
+  assert.equal(frames.length, 60);
+  assert.equal(result.n, 650);
+  assert.equal(info.clipped, true);
+  assert.equal(info.box.nodesInside, 232);
+  assert.equal(info.box.nodesTotal, 650);
+  assert.match(fdsBoxNote(info.box), /^FDS covers this box only/);
+});
+
+test("legacy .json replay without an explicit box derives box coverage and clipped notice", () => {
+  const replay = {
+    source: "FDS 6.11.2 (imported)",
+    n: 2,
+    K: 1,
+    frameSeconds: 5,
+    grid: { nx: 2, ny: 2, nz: 2, h: 1, origin: [0, 0, 0], axes: [0, 1, 2] },
+    nodes: b64(Float32Array.from([0.5, 0.5, 0.5, 10, 0.5, 0.5])),
+    hrr: [50],
+    fields: Object.fromEntries(["T", "vis", "co", "soot", "co2", "o2"].map((f) => [f, b64(Float32Array.from([20, 20]))])),
+  };
+  const box = replayBox(replay);
+  assert.equal(box.clipped, true);
+  assert.equal(box.nodesInside, 1);
+  assert.equal(box.nodesTotal, 2);
+  assert.match(fdsBoxNote(box), /^FDS covers this box only/);
+  const { info } = storedRunFromReplay(replay);
+  assert.equal(info.clipped, true);
+  assert.equal(info.box.nodesInside, 1);
 });

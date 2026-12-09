@@ -92,6 +92,11 @@ test("classifyRunConfig gives validated badge ONLY for exact validated Flamescap
   const zoneMod = classifyRunConfig({ fireModel: "zone", settings: base });
   assert.equal(zoneMod.isValidated, false);
   assert.equal(zoneMod.kind, "unvalidated");
+
+  const fdsMod = classifyRunConfig({ fireModel: "flamescapes", settings: { ...base, flamescapesSource: "fds" } });
+  assert.equal(fdsMod.isValidated, false);
+  assert.equal(fdsMod.kind, "modified");
+  assert.match(fdsMod.detail, /PlumeGraph/);
 });
 
 test("pickAutoPoints picks start, exit, and fire automatically while preserving manual points", () => {

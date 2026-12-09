@@ -35,7 +35,7 @@ import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
 import { runFire } from "./core/fire.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
-import { storedRunFromReplay } from "./core/fdsReplay.js";
+import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
 import { zoneNodeFrames } from "./core/zone.js";
 import { RL_MAX_STEPS } from "./core/rl.js";
@@ -2025,7 +2025,10 @@ export default function App() {
       const { payload, transfers, key: inputsKey } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride });
       // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
       const fdsName = !preview && settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
-      const key = fdsName ? `${inputsKey}|fds:${fdsName}` : inputsKey;
+      const fdsEntry = fdsName ? examples.find((e) => e.fds && (e.file === file.name || e.id === fdsName)) || null : null;
+      const fdsChoice = fdsEntry?.fdsReplays?.find((b) => b.id === settings.flamescapesFdsBox) || fdsEntry?.fdsReplays?.[0] || null;
+      const fdsReplayFile = fdsName ? (fdsChoice?.file || fdsEntry?.fdsFile || `${fdsName}.fds-replay.json`) : null;
+      const key = fdsReplayFile ? `${inputsKey}|fds:${fdsReplayFile}` : inputsKey;
       const current = combustionRef.current;
       if (current && current.key === key && current.graph === activeGraph && !current.failed) return current;
       flamescapesRef.current?.cancel();
@@ -2237,18 +2240,27 @@ export default function App() {
         },
       );
     };
-    const fdsReplay = () =>
-      fetch(`${import.meta.env.BASE_URL}examples/replays/${fdsName}.fds-replay.json`)
-        .then((res) => {
-          if (!res.ok) throw new Error(`No FDS results are prepared for ${file.name}.`);
-          return res.json();
+    const fdsReplay = () => {
+      const base = `${import.meta.env.BASE_URL}examples/replays/`;
+      const loadFile = (fname) =>
+        fetch(`${base}${fname}`).then((res) => {
+          if (!res.ok) return null;
+          return parseReplayResponse(res);
+        });
+      return loadFile(fdsReplayFile)
+        .then((json) => {
+          if (json) return json;
+          if (!fdsReplayFile.endsWith(".gz")) return loadFile(`${fdsReplayFile}.gz`);
+          return null;
         })
         .then((json) => {
+          if (!json) throw new Error(`No FDS results are prepared for ${file.name}.`);
           // Carried to this graph's nodes by position; most must find one (core/fdsReplay.js matchNodes).
           const stored = storedRunFromReplay(json, activeGraph.nodes);
           if (stored.matched < 0.9) throw new Error(`Only ${Math.round(stored.matched * 100)} % of this graph's nodes lie where the FDS results were read. Use the default graph settings.`);
           return stored;
         });
+    };
     run.promise = (fdsName ? fdsReplay() : storeKey ? readRun(storeKey) : Promise.resolve(null)).then((stored) => {
       // Stopped or replaced while the kept runs were read (behind the last
       // run's write, that can take seconds): nothing of it was in the worker
@@ -2278,7 +2290,7 @@ export default function App() {
     });
     combustionRef.current = run;
     return run;
-  }, [combustionInputs, flamescapesJob, graph, studio, toast, file, settings.flamescapesSource, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels, systemsPlan]);
+  }, [combustionInputs, flamescapesJob, graph, studio, toast, file, examples, settings.flamescapesSource, settings.flamescapesFdsBox, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels, systemsPlan]);
 
   // Running out of memory or storage (core/memoryNotice.js): where it is met
   // (a cache write refused, an allocation failed in the page or a worker, the
@@ -4172,7 +4184,9 @@ export default function App() {
     if (patch) setSettings(patch);
   }, [settings, research, guided, setSettings]);
   // FDS results to replay: only the examples that list them (examples/index.json "fds").
-  const fdsReady = Boolean(file && examples.some((e) => e.fds && e.file === file.name));
+  const fdsExample = file ? examples.find((e) => e.fds && e.file === file.name) || null : null;
+  const fdsReady = Boolean(fdsExample);
+  const fdsBoxes = fdsExample?.fdsReplays || null;
   useEffect(() => {
     if (guided || !modelInfo || fdsReady || settings.flamescapesSource !== "fds") return;
     setSettings({ flamescapesSource: "solver" });
@@ -5486,6 +5500,7 @@ export default function App() {
                   smokeExhaustPlan={smokeExhaustPlan}
                   smokeExhaustBusy={smokeExhaustPositionsPending}
                   fdsReady={fdsReady}
+                  fdsBoxes={fdsBoxes}
                   exits={exits}
                   doors={doorList}
                   onGoTo={setTab}

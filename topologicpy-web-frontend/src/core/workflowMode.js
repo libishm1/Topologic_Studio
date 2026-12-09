@@ -239,7 +239,7 @@ export function classifyRunConfig({
       kind: "modified",
       isValidated: false,
       badge: "FDS imported replay",
-      detail: "Pre-computed FDS 6.11.2 reference replay rather than live Flamescapes run.",
+      detail: "Pre-computed FDS 6.11.2 reference replay rather than live PlumeGraph run.",
     };
   }
   const diffs = [];
