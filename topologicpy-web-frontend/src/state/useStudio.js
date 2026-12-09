@@ -304,9 +304,11 @@ export const DEFAULT_SETTINGS = {
   flamescapesMeasures: true,
   // Keep finished Flamescapes runs in the browser and replay them (core/runCache.js).
   flamescapesKeepRuns: true,
-  // Where a run's results come from: "solver" (Flamescapes) or "fds", an
+  // Where a run's results come from: "solver" (PlumeGraph) or "fds", an
   // example's FDS run prepared beforehand and replayed (core/fdsReplay.js).
   flamescapesSource: "solver",
+  // Selected FDS replay box when an example supplies more than one (e.g. nibs-clinic).
+  flamescapesFdsBox: "",
 
   showGraph: true,
   modelAppearance: "solid",

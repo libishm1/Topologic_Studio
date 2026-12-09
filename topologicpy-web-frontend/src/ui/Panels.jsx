@@ -41,6 +41,7 @@ import {
 import { SOLVERS } from "../core/solverVersions.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "../core/wallMaterials.js";
 import { smokeControlLine, smokeExhaustCardLine } from "../core/smokeControl.js";
+import { fdsBoxNote } from "../core/fdsReplay.js";
 import { TURNSTILE_SITE_KEY, mountHumanCheck, unmountHumanCheck } from "../lib/turnstile.js";
 import {
   Button,
@@ -2960,18 +2961,34 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
   const integrated = combustion.backend?.kind === "gpu" && integratedGpu(combustion.backend.name);
   const smokeNote = smokeControlLine(combustion.smokeControl || smokeControl, combustion.smokeExhaust || null);
   const smokeExhaustNote = smokeExhaustCardLine(combustion.smokeExhaust);
+  const fdsBoxLine = combustion.imported && combustion.box ? fdsBoxNote(combustion.box) : null;
   const verdict =
-    combustion.cell > 0
+    !combustion.imported && combustion.cell > 0
       ? combustion.solver === "previous"
         ? "Run on the previous solver: not checked against measured fires."
         : validationVerdict(combustion.cell, { peakKW: combustion.peak ?? null, horizon: combustion.horizon ?? null })
       : null;
   return (
-    <section className="result" aria-live="polite" aria-label="Flamescapes run">
+    <section className="result" aria-live="polite" aria-label={combustion.imported ? "FDS replay" : "PlumeGraph run"}>
       <h3 className="result__title" data-tone={stopped ? "warn" : "ok"}>
         <Icon name={stopped ? "alert" : done ? "check" : "info"} size={16} />
-        {stopped ? "Flamescapes run stopped" : done ? "Flamescapes run complete" : running ? "Flamescapes is computing" : "Flamescapes run"}
+        {combustion.imported
+          ? done
+            ? "FDS 6.11.2 replay complete"
+            : "FDS 6.11.2 replay"
+          : stopped
+            ? "PlumeGraph run stopped"
+            : done
+              ? "PlumeGraph run complete"
+              : running
+                ? "PlumeGraph is computing"
+                : "PlumeGraph run"}
       </h3>
+      {fdsBoxLine && (
+        <p className="result__note" role="note">
+          {fdsBoxLine}
+        </p>
+      )}
       {stopped && (
         <p className="result__note">
           Stopped at {Math.round(stopped.time)} s: {healthReason(stopped)}. The frames before it play; the run is not kept in this browser.
@@ -3050,9 +3067,15 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
       {smokeNote && <p className="result__note" role="note">{smokeNote}</p>}
       {combustion.backend && (
         <p className="result__note">
-          Running on {combustion.backend.kind === "gpu" ? "the GPU (WebGPU)" : "one CPU core"}: {combustion.backend.name}
-          {integrated ? ", the integrated graphics. " : ". "}
-          {integrated && <FasterGpuLink />}
+          {combustion.backend.kind === "fds" ? (
+            `Replayed from ${combustion.backend.name}.`
+          ) : (
+            <>
+              Running on {combustion.backend.kind === "gpu" ? "the GPU (WebGPU)" : "one CPU core"}: {combustion.backend.name}
+              {integrated ? ", the integrated graphics. " : ". "}
+              {integrated && <FasterGpuLink />}
+            </>
+          )}
         </p>
       )}
       <Notes summary="More">
@@ -3098,6 +3121,14 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
                 {combustion.layeredWalls.unmatchedNames?.length > 0
                   ? ` Unmatched (stone fallback): ${combustion.layeredWalls.unmatchedNames.join(", ")}.`
                   : " All IFC material names matched."}
+              </dd>
+            </div>
+          )}
+          {combustion.imported && combustion.box && (
+            <div className="result__item">
+              <dt className="result__label">FDS box</dt>
+              <dd className="result__value">
+                Origin ({combustion.box.origin.map((v) => Number(v).toFixed(2)).join(", ")}) m; size {combustion.box.size.map((v) => Number(v).toFixed(1)).join(" x ")} m
               </dd>
             </div>
           )}
@@ -3738,9 +3769,9 @@ export function SimulatePanel({
               label="Results from"
               value={settings.flamescapesSource}
               onChange={(flamescapesSource) => setSettings({ flamescapesSource })}
-              options={[{ value: "solver", label: "Flamescapes" }, { value: "fds", label: "FDS (imported)" }]}
+              options={[{ value: "solver", label: "PlumeGraph" }, { value: "fds", label: "FDS (imported)" }]}
             />
-            <p className="field__hint field__hint--about">FDS (imported): the example's run in FDS 6.11.2, prepared beforehand on the same grid with doors open, and replayed here. It burns the class A design-fire item alone, at the middle of the ground floor, not the room contents and not the origin placed here. Only the examples that have one.</p>
+            <p className="field__hint field__hint--about">FDS (imported): the example&apos;s run in FDS 6.11.2, prepared beforehand on the same grid with doors open, and replayed instead of PlumeGraph. It burns the class A design-fire item alone, not the room contents and not the origin placed here. Only the examples that have one.</p>
             <Toggle
               label="Keep finished runs in this browser"
               checked={settings.flamescapesKeepRuns}
