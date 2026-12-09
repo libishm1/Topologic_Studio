@@ -458,7 +458,7 @@ export default function App() {
   const flamescapesJob = useCallback((payload, transfers, onProgress) => {
     flamescapesRef.current ||= workerClient(
       () => new Worker(new URL("./workers/flamescapes.worker.js", import.meta.url), { type: "module" }),
-      { failure: "The Flamescapes fire solver stopped, usually because the browser ran out of memory. Try the CPU or a shorter run." },
+      { failure: "The PlumeGraph fire solver stopped, usually because the browser ran out of memory. Try the CPU or a shorter run." },
     );
     return flamescapesRef.current.run({ payload }, transfers, { onProgress });
   }, []);
@@ -2598,11 +2598,11 @@ export default function App() {
       try {
         combustion = runCombustion({ preview, graphOverride: activeGraph, firePointOverride: activePoints.fire });
       } catch (error) {
-        reportError(error, "The Flamescapes fire model");
+        reportError(error, "The PlumeGraph fire model");
         return;
       }
       combustion.promise.catch((error) => {
-        if (!isCancelled(error)) reportError(error, "The Flamescapes fire model");
+        if (!isCancelled(error)) reportError(error, "The PlumeGraph fire model");
       });
       playingRunRef.current = combustion;
       markUsed("flamescapes");
@@ -3327,7 +3327,7 @@ export default function App() {
         if (run && !run.done) why = "The fire run is still computing: wait for it to finish.";
         else if (run?.failed || run?.result?.health?.ok === false) why = "The last fire run failed its health check, so it cannot steer the paths: run it again.";
         else if (run?.done && run.graph?.nodes !== graph.nodes) why = "The walkable graph was rebuilt after the fire ran: run the fire again on this graph.";
-      } else if (fire.model === "zone") why = "The two-zone model gives no node-by-node forecast: choose Flamescapes or a graph fire model.";
+      } else if (fire.model === "zone") why = "The two-zone model gives no node-by-node forecast: choose PlumeGraph or a graph fire model.";
       else if (fire.step > 0 && !points.fire) why = "Place the fire point again: the graph fire needs it.";
       toast(why, { variant: "warning" });
       return;
@@ -3560,7 +3560,7 @@ export default function App() {
     // Time in seconds where the run knows its frame length; the step otherwise.
     const frameSeconds = onGraph ? run0.result?.frameSeconds ?? runHorizon(settings) / Math.max(1, run0.frames.length) : null;
     const when = fire.step > 0 ? (frameSeconds ? `${Math.round(fire.step * frameSeconds)} s after ignition` : `step ${fire.step}`) : null;
-    const solver = isFlamescapes(fire.model) ? "Flamescapes" : fire.model === "zone" ? "two-zone model" : fire.model === "temperature" ? "graph temperature model" : fire.model;
+    const solver = isFlamescapes(fire.model) ? "PlumeGraph" : fire.model === "zone" ? "two-zone model" : fire.model === "temperature" ? "graph temperature model" : fire.model;
     const caption = [file?.name, solver, when, new Date().toISOString().slice(0, 10)].filter(Boolean).join(" | ");
     const measureLabel =
       fire.model === "temperature"
@@ -3775,7 +3775,7 @@ export default function App() {
     const frames = run && run.graph === graph && isFlamescapes(fireModel) ? run.frames : null;
     let hrrAt, source, horizon = Infinity;
     if (frames?.length) {
-      source = "the Flamescapes run";
+      source = "the PlumeGraph run";
       horizon = frames[frames.length - 1].time;
       hrrAt = (t) => {
         let prev = { time: 0, hrr: 0 };
@@ -3835,7 +3835,7 @@ export default function App() {
     (node, how) => {
       const storey = node >= 0 ? storeysOf(graph, levels)[node] : -1;
       const model =
-        { flamescapes: "Flamescapes", "flamescapes-embers": "Flamescapes with embers", zone: "two-zone rooms", temperature: "heat diffusion", flood: "spread along links", radial: "distance bands" }[
+        { flamescapes: "PlumeGraph", "flamescapes-embers": "PlumeGraph with embers", zone: "two-zone rooms", temperature: "heat diffusion", flood: "spread along links", radial: "distance bands" }[
           fireModel
         ] || fireModel;
       return { label: `Fire on ${storey >= 0 ? `storey ${storey + 1}` : "the model"}${how ? `, ${how}` : ""}`, model: `Fire model: ${model}` };
@@ -3994,7 +3994,7 @@ export default function App() {
       const sensitivity = presets.criterionOf("sensitivity");
       const measured = presets.measuredOf(settings.perfMeasured);
       const detection = settings.perfDetectionFromRun
-        ? "From a Flamescapes run: virtual smoke detectors under the ceiling, 7.0 m from the fire or as far as its room allows, at an optical density of 0.097 per metre (runs kept from before read it at head height); with other fire models the time set"
+        ? "From a PlumeGraph run: virtual smoke detectors under the ceiling, 7.0 m from the fire or as far as its room allows, at an optical density of 0.097 per metre (runs kept from before read it at head height); with other fire models the time set"
         : `${settings.perfDetection} s after ignition, as set`;
       const meta = {
         title: "Performance-based egress report",
@@ -4017,7 +4017,7 @@ export default function App() {
           ],
           ["Criterion", criterion.label, criterion.source],
           ["Sensitivity cases", sensitivity.label, sensitivity.source],
-          ["Tenability", `ISO 13571 fractional effective dose up to ${settings.doseLimit}${settings.doseForm === "purser" ? " (with a Flamescapes fire, the asphyxiant dose in the form FDS uses, after Purser)" : ""}; walking at ${settings.walkSpeed} m/s`, "The forecast's settings (Simulate step)"],
+          ["Tenability", `ISO 13571 fractional effective dose up to ${settings.doseLimit}${settings.doseForm === "purser" ? " (with a PlumeGraph fire, the asphyxiant dose in the form FDS uses, after Purser)" : ""}; walking at ${settings.walkSpeed} m/s`, "The forecast's settings (Simulate step)"],
         ],
         limits: [
           "The fire models are not validated for engineering use: the results rank places and times under the model, not a compliance demonstration.",
@@ -5342,7 +5342,7 @@ export default function App() {
                       note:
                         settings.flamescapesHeatScale === "run"
                           ? "Fitted to this run's hottest gas at head height so far: the colours only, not the fire; a colour means another temperature in another run."
-                          : "Flamescapes: the solver's gas temperature 1.8 m above each node's floor.",
+                          : "PlumeGraph: the solver's gas temperature 1.8 m above each node's floor.",
                       fit: {
                         on: settings.flamescapesHeatScale === "run",
                         onToggle: () => setSettings({ flamescapesHeatScale: settings.flamescapesHeatScale === "run" ? "fixed" : "run" }),

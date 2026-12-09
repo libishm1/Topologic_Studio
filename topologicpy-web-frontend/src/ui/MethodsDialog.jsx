@@ -156,7 +156,7 @@ export function MethodsDialog({ open, onClose, studio }) {
                     deadline from the forecast (ASET, under the ISO 13571 dose limit) with detection, alarm and pre-movement
                     time (RSET; pre-movement a log-normal through its 1st and 99th percentiles, as PD 7974-6 tabulates,
                     with presets from PD 7974-6, ISO/TR 16738, the ABCB data sheets and C/VM2), plus any queue at the doors.
-                    With a Flamescapes fire, detection is when the smoke reaches 0.097 optical density per metre (C/VM2) at
+                    With a PlumeGraph fire, detection is when the smoke reaches 0.097 optical density per metre (C/VM2) at
                     virtual detectors under the ceiling, 7 m from the fire or as far as its room allows. Occupants at the area per
                     occupant walk to the nearest exit and pass each door at 1.32 persons a second per metre of effective
                     width (C/VM2 3.5.3), first come first served (Lindley&apos;s recursion on time bins); the wait counts in
@@ -176,7 +176,7 @@ export function MethodsDialog({ open, onClose, studio }) {
                     Off by default. The heads come from the IFC where it has them, else are placed per room by NFPA 13
                     (at most 20.9 m² and 4.6 m apart for light hazard, 12.1 m² for ordinary, half the spacing from a wall,
                     1.8 m apart), with a rule report and the codes&apos; requirement for sprinklers (SBC 801-CR-2018 903,
-                    IBC 2021 where stricter). In a Flamescapes run each link follows the RTI equation with conduction to its
+                    IBC 2021 where stricter). In a PlumeGraph run each link follows the RTI equation with conduction to its
                     mount, stepped exactly over each frame on the gas at the top cell of its column (a late bound: a coarse
                     cell reads the ceiling jet low) and, under the fire&apos;s own ceiling, on Alpert&apos;s jet for the
                     run&apos;s heat release (CFAST&apos;s hybrid, the estimate), at each head&apos;s own height over the fire and
@@ -251,9 +251,9 @@ export function MethodsDialog({ open, onClose, studio }) {
                   </dd>
                 </div>
                 <div className="methods__card">
-                  <dt>Flamescapes fire and smoke (optional)</dt>
+                  <dt>PlumeGraph fire and smoke</dt>
                   <dd>
-                    A browser version of the Flamescapes solver (Wrede, Wagner et al. 2026), on a grid of 0.2 to
+                    PlumeGraph is based on Flamescapes (Wrede, Wagner, Pałubicki, Michels and Pirk 2026, ACM Transactions on Graphics 45(6), Article 246, doi:10.1145/3842518). It runs in the browser on a grid of 0.2 to
                     0.45 m cells built from the IFC&apos;s walls, slabs, roofs and stairs: buoyant gas flow with
                     pressure projection, solid fuel that dries, pyrolyses and oxidises with the paper&apos;s Arrhenius
                     rates, gas combustion with the heat of Fire-X&apos;s 417 kJ per mol of oxygen, radiation by rays
@@ -341,7 +341,7 @@ export function MethodsDialog({ open, onClose, studio }) {
                     Schadschneider 2002). An agent that steps through an exit starts again at a random free place, so the trail,
                     averaged over the run&apos;s second half, measures the escape traffic each place carries. Held back by the
                     fire, the run keeps the fire&apos;s clock and a place&apos;s smoke repels the agents, fades their trail and
-                    charges the way out, from 30 s before it becomes untenable or as a Flamescapes run&apos;s visibility falls
+                    charges the way out, from 30 s before it becomes untenable or as a PlumeGraph run&apos;s visibility falls
                     from 30 m to 10 m; walled off, an untenable place is a wall, as a maze&apos;s walls are in Jones and Saeed
                     (2007). Readings, each when asked: desire lines, the ways out from each 2 m square along the tubes; the
                     floor&apos;s lambda-medial axis (Chazal and Lieutier 2005, lambda 1 m); bottlenecks, the people the desire
@@ -451,7 +451,7 @@ export function MethodsDialog({ open, onClose, studio }) {
                   wait for the car, and a lift is taken to stop at every floor beside it.
                 </li>
                 <li>
-                  <strong>Flamescapes in the browser is coarse.</strong> The paper resolves centimetres on a desktop
+                  <strong>PlumeGraph in the browser is coarse.</strong> The paper resolves centimetres on a desktop
                   GPU; here a cell is 0.2 to 0.45 m and a step 0.1 s. So the fuel&apos;s surface layer, a sub-grid
                   rule for where an ember lands, the first item as a prescribed t-squared design fire (its
                   class&apos;s growth by default; water over it decays it as Evans measured, clean agent puts it
@@ -481,7 +481,7 @@ export function MethodsDialog({ open, onClose, studio }) {
                   grid is sized to the GPU&apos;s speed unless the finest is asked for; compare runs on one grid.
                 </li>
                 <li>
-                  <strong>Natural ventilation only; no smoke control.</strong> Flamescapes models buoyancy-driven
+                  <strong>Natural ventilation only; no smoke control.</strong> PlumeGraph models buoyancy-driven
                   flow through open doors, windows and vents, and its calibration covers natural ventilation only.
                   The optional running-ventilation setting exchanges gas across air terminals through one well-mixed
                   volume to represent ordinary HVAC ductwork, not a mechanical smoke-exhaust or pressurisation system.
@@ -512,9 +512,12 @@ export function MethodsDialog({ open, onClose, studio }) {
               <h3 id="h-sources">Sources and credits</h3>
               <ul style={{ fontSize: 14 }}>
                 <li>
-                  Wrede, Wagner, Pałubicki, Michels and Pirk (2026). Flamescapes: simulating the wildlandfire urban
-                  interface. ACM Transactions on Graphics 45(6), 246 (CC BY 4.0); DOI 10.1145/3842518 printed
-                  on the paper, not yet registered.{" "}
+                  PlumeGraph is based on Flamescapes (Wrede, Wagner, Pałubicki, Michels and Pirk 2026, ACM
+                  Transactions on Graphics 45(6), Article 246, doi:10.1145/3842518) (CC BY 4.0).{" "}
+                  <a href="https://doi.org/10.1145/3842518" target="_blank" rel="noreferrer">
+                    doi:10.1145/3842518
+                  </a>{" "}
+                  ·{" "}
                   <a href="https://helgewrede.github.io/flamescapes/" target="_blank" rel="noreferrer">
                     Project page
                   </a>

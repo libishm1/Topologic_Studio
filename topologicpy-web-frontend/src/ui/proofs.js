@@ -288,7 +288,7 @@ export const PROOFS = [
     status: "Proved",
   },
   {
-    property: "The Flamescapes port's reactions and heat exchange are exact over a step",
+    property: "PlumeGraph's reactions and heat exchange are exact over a step",
     meaning:
       "On a coarse grid the browser cannot take the paper's millisecond steps, so each reaction is integrated exactly over a step: the fuel left is the exact solution of first-order decay, never negative and never more than before, and the paper's explicit update is its first-order expansion. Each solid-gas exchange is the exact relaxation of two bodies: energy is conserved and neither temperature passes the other.",
     tex: [

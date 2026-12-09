@@ -164,7 +164,7 @@ async function compileKernels(device) {
   if (errors.length) {
     await device.popErrorScope();
     const text = errors.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join("\n");
-    throw new Error(`Flamescapes WGSL: ${text}`);
+    throw new Error(`PlumeGraph WGSL: ${text}`);
   }
   const kernels = {};
   await Promise.all(Object.entries(KERNELS).map(async ([name, spec]) => {
@@ -184,7 +184,7 @@ async function compileKernels(device) {
     kernels[name] = { ...spec, layout, pipeline, wg: spec.wg || WG };
   }));
   const error = await device.popErrorScope();
-  if (error) throw new Error(`Flamescapes pipelines: ${error.message}`);
+  if (error) throw new Error(`PlumeGraph pipelines: ${error.message}`);
   return kernels;
 }
 
@@ -363,7 +363,7 @@ class GpuSim {
       // One-dimensional walls; nothing without them.
       wall: this.wall ? this.wallWords * 4 : 16,
     };
-    for (const [name, bytes] of Object.entries(sizes)) if (bytes > limit) throw new RangeError(`Flamescapes GPU: ${name} needs ${bytes} bytes, the device binds ${limit}`);
+    for (const [name, bytes] of Object.entries(sizes)) if (bytes > limit) throw new RangeError(`PlumeGraph GPU: ${name} needs ${bytes} bytes, the device binds ${limit}`);
     this.buf = {
       U: device.createBuffer({ label: "params", size: PARAM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       cf: make("cf", sizes.cf),

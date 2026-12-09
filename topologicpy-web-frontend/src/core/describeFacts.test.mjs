@@ -135,7 +135,7 @@ test("people leaving: how they chose their exits, and the range over seeds", () 
 
 test("the slime mould: what it grew, held back by the fire, and its readings, said to be a reading for design", () => {
   const text = describeFacts({ slime: slimeResult }).text;
-  assert.match(text, /Slime mould \(Jones's Physarum agents [^)]*not an evacuation model\): 1553 agents for 400 steps, 1680 reaching an exit through 3 exits; held back by the fire and the Flamescapes run's smoke/);
+  assert.match(text, /Slime mould \(Jones's Physarum agents [^)]*not an evacuation model\): 1553 agents for 400 steps, 1680 reaching an exit through 3 exits; held back by the fire and the PlumeGraph run's smoke/);
   assert.match(text, /412 places untenable by then and 8% of its trail laid in smoke or fire; from the chosen start along its tubes 18\.9 m against the shortest walk 18\.9 m, keeping to the floor's medial axis 20\.4 m; 71% of its desire lines/);
   assert.match(text, /Slime mould readings: bottlenecks [^:]*: 202 people through 0\.92 m of door, 250 s; 140 people through 1\.6 m of corridor, 176 s; the walk before a second, separate way out opens is longer than 6\.1 m \(IBC 2021 1020\.5's dead-end limit for corridors, applied to every place, rooms included, as a reference\) over 3494 m² of floor, the longest 41\.4 m; it explored and then gave up 163 m²/);
   const none = describeFacts({ slime: { ...slimeResult, fire: "none", route: null, medialRoute: null, bottlenecks: [], deadEnds: null, abandonedArea: 0 } }).text;
@@ -154,7 +154,7 @@ test("the performance check, the building's fire protection, the spaces left out
     route: { found: true, length: 54.9 },
     nearerExit: { walk: 5.7, route: 54.9 },
   }).text;
-  assert.match(text, /Performance check \(run by the user, ASET against RSET from the forecast; ratio 2 and 30 s \(SFEG, Italian\)\): fail; occupants must be able to set off up to 540 s after ignition beside an exit, later farther away; detection at 60 s as set \(no Flamescapes run to detect\), the alarm at 90 s; storeys: 1 pass, 2 fail; the busiest door passes 120 people and holds them up to 95 s\./);
+  assert.match(text, /Performance check \(run by the user, ASET against RSET from the forecast; ratio 2 and 30 s \(SFEG, Italian\)\): fail; occupants must be able to set off up to 540 s after ignition beside an exit, later farther away; detection at 60 s as set \(no PlumeGraph run to detect\), the alarm at 90 s; storeys: 1 pass, 2 fail; the busiest door passes 120 people and holds them up to 95 s\./);
   assert.match(text, /Sprinklers \(laid out by the user\): 38 heads, placed by NFPA 13 in 3 rooms; 2 rooms meet every placement rule, 1 fail one, 0 cannot be told; beams and ducts not checked/);
   assert.match(text, /Suppression systems by room use: water in 18 rooms; clean agent in 2 rooms\./);
   assert.match(text, /Extinguishers: 3, placed on the walk by the travel rule; travel check pass \(every place within 22\.9 m of walking to one\)\./);

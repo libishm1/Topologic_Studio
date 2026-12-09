@@ -45,7 +45,7 @@ export const GUIDED_RUNS = [
     id: "smoke-doors",
     title: "Smoke behind closed doors",
     description:
-      "Flamescapes from the most likely ignition point, with every door closed, on the 0.27 m grid, a cell size the held-out tests ran on: the smoke over 60 s, and what those tests support.",
+      "PlumeGraph from the most likely ignition point, with every door closed, on the 0.27 m grid, a cell size the held-out tests ran on: the smoke over 60 s, and what those tests support.",
     time: "About 45 s on a laptop GPU",
     example: "duplex-apartment",
     // The graph shows the smoke, which the closed doors hold back, not the heat.
@@ -69,7 +69,7 @@ export const GUIDED_RUNS = [
     id: "vienna-gpu",
     title: "Vienna on the GPU",
     description:
-      "The TU Wien building end to end: its graph and way out, a Flamescapes fire from the likeliest origin near the route, on the GPU it names, everyone leaving with the fire, the forecast's escape, then a tour as it all plays again.",
+      "The TU Wien building end to end: its graph and way out, a PlumeGraph fire from the likeliest origin near the route, on the GPU it names, everyone leaving with the fire, the forecast's escape, then a tour as it all plays again.",
     time: "About 50 s on a laptop GPU",
     example: "vienna-escape-route-model",
     fire: { model: "flamescapes", doors: "open", horizon: 120, phoneHorizon: 60 },
@@ -204,7 +204,7 @@ export const CROWD_CHECK = "The crowd model passes 16 of 18 RiMEA and NIST TN 18
 export function guidedResultPlace(run) {
   if (run.egress) return { tab: "route", sections: ["egress-map", "accessibility"], scroll: "#egress-map" };
   if (run.plan) return { tab: "simulate", sections: ["forecast"], scroll: '[aria-label="Plan with the forecast"]' };
-  if (run.fire?.model === "flamescapes") return { tab: "simulate", sections: [], scroll: '[aria-label="Flamescapes run"]' };
+  if (run.fire?.model === "flamescapes") return { tab: "simulate", sections: [], scroll: '[aria-label="PlumeGraph run"]' };
   if (run.fire) return { tab: "simulate", sections: [], scroll: '[aria-label="Route during the fire"]' };
   return { tab: "route", sections: [], scroll: '[aria-label="Route result"]' };
 }

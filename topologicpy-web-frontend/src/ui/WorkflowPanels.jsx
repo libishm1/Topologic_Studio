@@ -459,7 +459,7 @@ export function RunPanel({
               <Notice tone="warning">
                 Smoke exhaust is enabled, but {smokeMissingFlowCount} of {smokeExhaustDevices.length} IFC fan
                 {smokeExhaustDevices.length === 1 ? "" : "s"} carry no nominal air flow. Enter an assumed flow rate (m3/s) under Advanced
-                Flamescapes fire settings, or switch Smoke exhaust off.
+                PlumeGraph fire settings, or switch Smoke exhaust off.
               </Notice>
             )}
             {settings.flamescapesSmokeExhaust && smokeExhaustPlan?.summary?.active && (
@@ -638,7 +638,7 @@ export function RunPanel({
                 onChange={(value) => setSettings(fireModelPatch(value))}
                 options={allowedModels.map(({ value, label }) => ({ value, label }))}
                 disabled={fireBusy}
-                hint={fireBusy ? "Stop the fire to change the fire model." : "Flamescapes is the default engine. Fast room-scale screening (Two-zone) is available because this IFC defines IfcSpace rooms."}
+                hint={fireBusy ? "Stop the fire to change the fire model." : "PlumeGraph is the default engine. Fast room-scale screening (Two-zone) is available because this IFC defines IfcSpace rooms."}
               />
               {fireModel === "zone" && (
                 <>
@@ -762,7 +762,7 @@ export function RunPanel({
           </Section>
 
           {flamescapes && (
-            <Section title="Flamescapes fire settings" defaultOpen={false}>
+            <Section title="PlumeGraph fire settings" defaultOpen={false}>
               {fdsReady && (
                 <Segmented
                   label="Results from"
@@ -1224,7 +1224,7 @@ export function RunPanel({
               onChange={(value) => setSettings(fireModelPatch(value))}
               options={allowedModels.map(({ value, label }) => ({ value, label }))}
               disabled={fireBusy}
-              hint={fireBusy ? "Stop the fire to change the fire model." : "Research mode exposes Flamescapes with embers and the three simplified graph fire models."}
+              hint={fireBusy ? "Stop the fire to change the fire model." : "Research mode exposes PlumeGraph with embers and the three simplified graph fire models."}
             />
 
             {graphFire && (

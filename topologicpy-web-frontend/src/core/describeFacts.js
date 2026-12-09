@@ -31,8 +31,8 @@ const FIRE_MODELS = {
   flood: "spread along links of the walkable graph",
   radial: "distance bands from the origin",
   zone: "the two-zone room model",
-  flamescapes: "the Flamescapes combustion solver (fire and smoke)",
-  "flamescapes-embers": "the Flamescapes combustion solver (fire, smoke and embers)",
+  flamescapes: "the PlumeGraph combustion solver (fire and smoke)",
+  "flamescapes-embers": "the PlumeGraph combustion solver (fire, smoke and embers)",
 };
 
 /** How each person's next step is drawn (core/crowd.js STEP_RANDOMNESS). */
@@ -42,7 +42,7 @@ const DETECTED_BY = {
   ceiling: "by the run's ceiling detectors",
   run: "from the run's smoke at head height",
   "not in the run": "as set (the run's smoke reached no detector)",
-  "no run": "as set (no Flamescapes run to detect)",
+  "no run": "as set (no PlumeGraph run to detect)",
   set: "as set",
 };
 const VERDICT = { pass: "pass", fail: "fail", "cannot tell": "cannot tell" };
@@ -224,7 +224,7 @@ function factLines(s, { roomNames, storeyLines }) {
   const c = s.combustion;
   if (c && c.time > 0) {
     lines.push(
-      `Flamescapes run: ${Math.round(c.time)} of ${Math.round(c.horizon ?? c.time)} s simulated; heat release peaked at ${Math.round(c.peak ?? 0)} kW` +
+      `PlumeGraph run: ${Math.round(c.time)} of ${Math.round(c.horizon ?? c.time)} s simulated; heat release peaked at ${Math.round(c.peak ?? 0)} kW` +
         (c.grid ? ` on a ${c.grid.join(" x ")} grid of ${round(c.cell, 2)} m cells` : "") +
         (c.backend?.name ? `, on ${c.backend.kind === "gpu" ? "the GPU" : "one CPU core"}` : "") +
         // What held-out measured fires support on its cells (core/calibrationStatus.js).
@@ -284,7 +284,7 @@ function factLines(s, { roomNames, storeyLines }) {
     const reached = (sl.exits || []).reduce((n, e) => n + e.flux, 0);
     const fire =
       sl.fire === "soft"
-        ? `held back by the fire${sl.smokeSource === "visibility" ? " and the Flamescapes run's smoke (its visibility, and the agents' sight shortened in it)" : ""} over ${Math.round(sl.seconds)} s of it, ${sl.closed} places untenable by then and ${Math.round(sl.fireShare * 100)}% of its trail laid in smoke or fire`
+        ? `held back by the fire${sl.smokeSource === "visibility" ? " and the PlumeGraph run's smoke (its visibility, and the agents' sight shortened in it)" : ""} over ${Math.round(sl.seconds)} s of it, ${sl.closed} places untenable by then and ${Math.round(sl.fireShare * 100)}% of its trail laid in smoke or fire`
         : sl.fire === "hard"
           ? `walled off from ${sl.closed} places the fire made untenable`
           : "grown as if there were no fire";

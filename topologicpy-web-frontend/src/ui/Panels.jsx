@@ -1230,7 +1230,7 @@ function detectedBy(from, detectors) {
     ceiling: `from the run's ${detectors ? `${detectors} ` : ""}ceiling detectors`,
     run: "from the run's smoke at head height (a run kept from before the ceiling detectors)",
     "not in the run": "as set: the run's smoke never reached a detector's threshold",
-    "no run": "as set: only a Flamescapes run gives smoke to detect",
+    "no run": "as set: only a PlumeGraph run gives smoke to detect",
     "no plan": "as set: the run's smoke is read when you plan with the forecast",
     set: "as set",
   };
@@ -1266,7 +1266,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
         label="Detection from the fire run's smoke"
         checked={settings.perfDetectionFromRun}
         onChange={(perfDetectionFromRun) => setSettings({ perfDetectionFromRun })}
-        hint="With a Flamescapes fire: when the smoke reaches a smoke detector's optical density, 0.097 per metre, at virtual detectors under the ceiling 7.0 m from the fire, or as far as its room allows (NZ C/VM2 Table 3.2.2.2). Otherwise the time below."
+        hint="With a PlumeGraph fire: when the smoke reaches a smoke detector's optical density, 0.097 per metre, at virtual detectors under the ceiling 7.0 m from the fire, or as far as its room allows (NZ C/VM2 Table 3.2.2.2). Otherwise the time below."
       />
       <div className="grid-2">
         <NumberField label="Detection (s)" value={settings.perfDetection} min={0} max={1800} step={5} onChange={(v) => setSettings({ perfDetection: Math.max(0, v ?? DEFAULT_SETTINGS.perfDetection) })} />
@@ -1417,7 +1417,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
           <p className="field__hint">
             {canAddFires
               ? "Two fires a storey, one next to an exit and one farthest from the exits (at most eight), each planned with its own deadline map and checked with the settings above."
-              : "With a Flamescapes fire a run takes minutes: move the fire, plan again and check; each fire joins the report."}
+              : "With a PlumeGraph fire a run takes minutes: move the fire, plan again and check; each fire joins the report."}
           </p>
           {report.length > 0 && (
             <div className="grid-2">
@@ -1505,7 +1505,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               label="Slower in smoke"
               checked={settings.crowdSmokeSpeed}
               onChange={(crowdSmokeSpeed) => setSettings({ crowdSmokeSpeed })}
-              hint="With a Flamescapes run: each walks at a share of their speed set by the smoke where they stand, falling in a straight line with its extinction coefficient to a tenth (Frantzich and Nilsson's fit as FDS+Evac applies it; measured in irritant artificial smoke at extinction coefficients of about 2 to 8 per metre, so thinner smoke is its extrapolation). Exits are still chosen as if no one were slowed."
+              hint="With a PlumeGraph run: each walks at a share of their speed set by the smoke where they stand, falling in a straight line with its extinction coefficient to a tenth (Frantzich and Nilsson's fit as FDS+Evac applies it; measured in irritant artificial smoke at extinction coefficients of about 2 to 8 per metre, so thinner smoke is its extrapolation). Exits are still chosen as if no one were slowed."
             />
           )}
           <SelectField
@@ -1743,7 +1743,7 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
           settings.slimeFire === "none"
             ? null
             : !fireReady
-              ? "Start a fire in Simulate first; a Flamescapes run must have finished."
+              ? "Start a fire in Simulate first; a PlumeGraph run must have finished."
               : settings.slimeFire === "soft"
                 ? "On the fire's clock: a place's smoke holds the slime back from 30 s before the fire makes it untenable, its trail fading faster there and the way out going round it at a cost, but never walled off."
                 : "Every place the fire makes untenable during its run is a wall: with a large fire little may be left to grow in."
@@ -2374,15 +2374,15 @@ const FLAMESCAPES_HEAVIER = " Heavier: on your GPU where the browser offers WebG
 const FLAMESCAPES_MODELS = [
   {
     value: "flamescapes",
-    label: "Flamescapes: fire and smoke",
+    label: "PlumeGraph: fire and smoke",
     description:
-      "The Flamescapes combustion solver on a grid built from the IFC: gas flow, burning of the room contents, radiation and smoke, read at head height." +
+      "The PlumeGraph combustion solver on a grid built from the IFC: gas flow, burning of the room contents, radiation and smoke, read at head height." +
       FLAMESCAPES_HEAVIER,
   },
   {
     value: "flamescapes-embers",
-    label: "Flamescapes: fire, smoke and embers",
-    description: "The Flamescapes combustion solver, with embers carried by the hot gas that can start spot fires away from the flame." + FLAMESCAPES_HEAVIER,
+    label: "PlumeGraph: fire, smoke and embers",
+    description: "The PlumeGraph combustion solver, with embers carried by the hot gas that can start spot fires away from the flame." + FLAMESCAPES_HEAVIER,
   },
 ];
 
@@ -2568,7 +2568,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
       </h3>
       {coverage?.clipped && (
         <Notice tone="warning">
-          The Flamescapes grid covered only the area round the fire ({Math.round(coverage.inGrid * 100)}% of the graph&apos;s
+          The PlumeGraph grid covered only the area round the fire ({Math.round(coverage.inGrid * 100)}% of the graph&apos;s
           nodes). Outside it this plan reads clear air, so routes and deadlines there are optimistic.
         </Notice>
       )}
@@ -2673,7 +2673,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
           <ZoneNotes zone={zone} roomName={roomName} />
         ) : isFlamescapes(result.model) ? (
           <span className="field__hint">
-            Times are counted from ignition, on the Flamescapes run&apos;s own clock. The dose is ISO 13571&apos;s, from the run&apos;s
+            Times are counted from ignition, on the PlumeGraph run&apos;s own clock. The dose is ISO 13571&apos;s, from the run&apos;s
             gas temperature and gases at head height.
           </span>
         ) : (
@@ -2713,7 +2713,7 @@ export function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
         Runs the fire to its last step first, then routes with the state each point will be in when you would reach it,
         and works out how long you can wait before leaving.
         {zone && " The fire is the two-zone room model chosen above: gas temperatures in degrees C, on a clock in seconds."}
-        {flamescapes && " The fire is the Flamescapes run, on its own clock and with the limits under Flamescapes settings."}
+        {flamescapes && " The fire is the PlumeGraph run, on its own clock and with the limits under PlumeGraph settings."}
       </p>
       {exits?.final.length > 0 && (
         <Choices
@@ -3499,7 +3499,7 @@ export function SimulatePanel({
                 value={settings.flamescapesGasMeasure}
                 onChange={(flamescapesGasMeasure) => setSettings({ flamescapesGasMeasure })}
                 options={Object.entries(GAS_MEASURES).map(([value, m]) => ({ value, label: m.label, disabled: m.extras && !settings.flamescapesMeasures }))}
-                hint={settings.flamescapesMeasures ? undefined : "CO₂ and O₂ need the extra measures (Flamescapes settings)."}
+                hint={settings.flamescapesMeasures ? undefined : "CO₂ and O₂ need the extra measures (PlumeGraph settings)."}
               />
             )}
             {settings.flamescapesShow === "tenability" && (
@@ -3552,7 +3552,7 @@ export function SimulatePanel({
         {dynamicPath && <RerouteResult dynamicPath={dynamicPath} step={fire.step} />}
         {ready && fire.step > 0 && !fire.running && <ExportTopologic onExport={onExportTopologic} withRun={flamescapes} onExportTable={onExportTable} />}
         {flamescapes && (
-          <Disclosure summary="Flamescapes settings">
+          <Disclosure summary="PlumeGraph settings">
             <Toggle
               label="Run until the fire service arrives"
               checked={settings.flamescapesUntilService}
@@ -3791,7 +3791,7 @@ export function SimulatePanel({
               label="Sprinklers"
               checked={settings.sprinklers}
               onChange={(sprinklers) => setSettings({ sprinklers })}
-              hint="Off by default. Off, nothing is laid out and a run is exactly as before, at the same speed. On, the heads are read from the IFC or placed per room by NFPA 13, and a Flamescapes run opens them as the fire heats their links."
+              hint="Off by default. Off, nothing is laid out and a run is exactly as before, at the same speed. On, the heads are read from the IFC or placed per room by NFPA 13, and a PlumeGraph run opens them as the fire heats their links."
             />
             {settings.sprinklers && waterResponse(FIRE_CLASSES[settings.flamescapesClass]?.fuel).note && (
               <Notice tone="warning">
@@ -3873,7 +3873,7 @@ export function SimulatePanel({
               label="Systems by room use"
               checked={settings.suppressionSystems}
               onChange={(suppressionSystems) => setSettings({ suppressionSystems })}
-              hint="Off by default. Off, nothing is assigned and a run is exactly as before. On, each room gets its system from its name and the building's occupancy: clean agent (HFC-227ea, FM-200) in server, telecom, electrical and battery rooms; foam-water sprinklers in generator, fuel and flammable-liquid rooms; water everywhere else. Apartments and hotels (Group R) get water in every room. A Flamescapes run floods or foams those rooms once their own detectors see smoke."
+              hint="Off by default. Off, nothing is assigned and a run is exactly as before. On, each room gets its system from its name and the building's occupancy: clean agent (HFC-227ea, FM-200) in server, telecom, electrical and battery rooms; foam-water sprinklers in generator, fuel and flammable-liquid rooms; water everywhere else. Apartments and hotels (Group R) get water in every room. A PlumeGraph run floods or foams those rooms once their own detectors see smoke."
             />
             {settings.suppressionSystems && (
               <>
@@ -3964,7 +3964,7 @@ export function SimulatePanel({
                 ]}
                 hint={
                   settings.extinguisherStart === "alarm"
-                    ? "Detection as the performance check takes it: from the Flamescapes run's smoke when Detection from the fire run's smoke is on and the plan with the forecast found it, else Detection (s). The result says which."
+                    ? "Detection as the performance check takes it: from the PlumeGraph run's smoke when Detection from the fire run's smoke is on and the plan with the forecast found it, else Detection (s). The result says which."
                     : undefined
                 }
               />
@@ -4019,8 +4019,8 @@ export function SimulatePanel({
             disabled={!settings.reroute || !heat}
             hint={
               heat
-                ? "Link cost is length x (1 + weight x degrees above 20 °C / 100), from heat diffusion's index or the gas temperature of two-zone rooms and Flamescapes; zero ignores the fire."
-                : "Only with a model that gives temperatures: heat diffusion, two-zone rooms or Flamescapes. Spread along links and distance bands close burning nodes instead."
+                ? "Link cost is length x (1 + weight x degrees above 20 °C / 100), from heat diffusion's index or the gas temperature of two-zone rooms and PlumeGraph; zero ignores the fire."
+                : "Only with a model that gives temperatures: heat diffusion, two-zone rooms or PlumeGraph. Spread along links and distance bands close burning nodes instead."
             }
           />
           <Slider
@@ -4045,13 +4045,13 @@ export function SimulatePanel({
             onChange={(lethalityThreshold) => setSettings({ lethalityThreshold })}
             hint={
               !heat
-                ? "Only with a model that gives temperatures: heat diffusion, two-zone rooms or Flamescapes. Spread along links and distance bands close burning nodes instead."
+                ? "Only with a model that gives temperatures: heat diffusion, two-zone rooms or PlumeGraph. Spread along links and distance bands close burning nodes instead."
                 : `Links hotter than this are closed; left blank, heat only adds cost. ${
                     fireModel === "temperature"
                       ? "With heat diffusion it is compared with the model's index, 20 to 120, not a measured temperature (see Methods)."
                       : fireModel === "zone"
                         ? "With two-zone rooms it is compared with each room's gas temperature at head height."
-                        : "With Flamescapes it is compared with the run's gas temperature at head height."
+                        : "With PlumeGraph it is compared with the run's gas temperature at head height."
                   }`
             }
           />

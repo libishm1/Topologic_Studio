@@ -92,7 +92,7 @@ self.onmessage = (event) => {
       // What the result card says; the per-room histories stay here.
       zoneSummary = { ...forecast.zone, roomStats: rooms.stats };
     } else if (model === "flamescapes" || model === "flamescapes-embers") {
-      if (!frames) throw new Error("Run the Flamescapes fire first.");
+      if (!frames) throw new Error("Run the PlumeGraph fire first.");
       // The asphyxiant dose's form (core/tenability.js): ISO 13571's unless the page asks for Purser's.
       forecast = forecastFromFrames(frames, { threshold, smoke: frames.smoke, visibilityLimit: frames.visibilityLimit, fedCrit: limit, doseForm });
       coverage = { clipped: Boolean(frames.clipped), inGrid: frames.inGrid ?? 1 };

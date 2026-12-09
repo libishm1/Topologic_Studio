@@ -75,7 +75,7 @@ export function measureView(settings, hasExtras) {
         title: m.title,
         ramp: "smoke",
         scale: m.scale,
-        note: "Flamescapes: soot at head height (1.8 m above each node's floor), read through Bouguer's law with 8.7 m²/g (Mulholland and Croarkin 2000); clear air keeps the graph's colour.",
+        note: "PlumeGraph: soot at head height (1.8 m above each node's floor), read through Bouguer's law with 8.7 m²/g (Mulholland and Croarkin 2000); clear air keeps the graph's colour.",
       },
     };
   }
