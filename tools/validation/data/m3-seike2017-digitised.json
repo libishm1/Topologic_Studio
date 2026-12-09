@@ -1,0 +1,126 @@
+{
+  "citation": "Seike, M., Kawabata, N., and Hasegawa, M. (2017). Evacuation speed in full-scale darkened tunnel filled with smoke. Fire Safety Journal, 91, 901 to 907. https://doi.org/10.1016/j.firesaf.2017.04.034",
+  "basis": "compared with digitised figures",
+  "sourceCopyNote": "Article-in-press PDF pp. 1 to 7 mapped to final published pages 901 to 907; numeric values only (no text or figures redistributed).",
+  "experimentSummary": {
+    "facility": "700 m full-scale road tunnel, darkened (ceiling lights off), handheld flashlight, non-irritant water/glycol white smoke",
+    "participantsTotal": 120,
+    "participantsPerStage": 40,
+    "demographics": "all male, ages 23 to 45, mean age 30.7 y (p. 902, 903)",
+    "sourcePages": "902, 903"
+  },
+  "preStatedOpenChoices": {
+    "primaryRegime": "Normal walking (Fig. 5, p. 904; Fig. 7, p. 906) because crowd.js models unimpeded adult walking at FREE_SPEED = 1.19 m/s with no running or semi-jogging mode.",
+    "secondaryRegime": "Emergency evacuation (Fig. 6 and Section 4 text, p. 905; Fig. 8, p. 907) reported alongside in full for transparency.",
+    "visibilityBins": "Seike et al. (2017) Experiments I, II, and III (n = 40 participants each, all >= 10), evaluated at each stage's mean extinction coefficient Cs.",
+    "signConstant": "Primary comparison uses SIGN_CONSTANT = 3 (V = 3 / Cs) matching topologicpy-web-frontend/src/core/tenability.js; C = 2 (V = 2 / Cs, Fridolf et al. 2019 light-reflecting surroundings) is tabulated as sensitivity."
+  },
+  "digitisationCheck": {
+    "fig5AxisCalibration": "Plot border calibrated on 1350x746 embedded Fig. 5 image; text-reported Exp. II min (Cs = 0.49 /m, v = 0.90 m/s, p. 903) digitised at (0.487 /m, 0.902 m/s), delta +0.002 m/s.",
+    "fig7HistogramCrossCheck": "Integer participant counts read from Fig. 7 (dv = 0.2 m/s, 12.5 density units per person, sum = 40 in all three stages) reproduce Fig. 5 mean speeds within 0.002 to 0.014 m/s."
+  },
+  "normalWalkingBins": [
+    {
+      "stage": "Experiment I",
+      "n": 40,
+      "csMin_per_m": 0.18,
+      "csMax_per_m": 0.43,
+      "meanCs_per_m": 0.313,
+      "meanSpeed_mps": 1.334,
+      "minSpeed_mps": 0.98,
+      "maxSpeed_mps": 1.69,
+      "histogramBinWidth_mps": 0.2,
+      "histogramCounts": [
+        { "center_mps": 0.9, "count": 1 },
+        { "center_mps": 1.1, "count": 11 },
+        { "center_mps": 1.3, "count": 15 },
+        { "center_mps": 1.5, "count": 9 },
+        { "center_mps": 1.7, "count": 4 }
+      ],
+      "histogramMean_mps": 1.32,
+      "sourcePage": "903, 904, 906",
+      "basis": "compared with digitised figures"
+    },
+    {
+      "stage": "Experiment II",
+      "n": 40,
+      "csMin_per_m": 0.47,
+      "csMax_per_m": 0.67,
+      "meanCs_per_m": 0.569,
+      "meanSpeed_mps": 1.328,
+      "minSpeed_mps": 0.9,
+      "maxSpeed_mps": 1.76,
+      "histogramBinWidth_mps": 0.2,
+      "histogramCounts": [
+        { "center_mps": 0.9, "count": 2 },
+        { "center_mps": 1.1, "count": 10 },
+        { "center_mps": 1.3, "count": 12 },
+        { "center_mps": 1.5, "count": 12 },
+        { "center_mps": 1.7, "count": 4 }
+      ],
+      "histogramMean_mps": 1.33,
+      "sourcePage": "903, 904, 906",
+      "basis": "compared with digitised figures"
+    },
+    {
+      "stage": "Experiment III",
+      "n": 40,
+      "csMin_per_m": 0.54,
+      "csMax_per_m": 1.6,
+      "meanCs_per_m": 0.97,
+      "meanSpeed_mps": 1.228,
+      "minSpeed_mps": 0.681,
+      "maxSpeed_mps": 1.71,
+      "histogramBinWidth_mps": 0.2,
+      "histogramCounts": [
+        { "center_mps": 0.7, "count": 3 },
+        { "center_mps": 0.9, "count": 5 },
+        { "center_mps": 1.1, "count": 7 },
+        { "center_mps": 1.3, "count": 16 },
+        { "center_mps": 1.5, "count": 6 },
+        { "center_mps": 1.7, "count": 3 }
+      ],
+      "histogramMean_mps": 1.23,
+      "sourcePage": "903, 904, 906",
+      "basis": "compared with digitised figures"
+    }
+  ],
+  "emergencyEvacuationBins": [
+    {
+      "stage": "Experiment I",
+      "n": 40,
+      "csMin_per_m": 0.18,
+      "csMax_per_m": 0.43,
+      "meanCs_per_m": 0.3,
+      "meanSpeed_mps": 1.83,
+      "minSpeed_mps": 1.32,
+      "maxSpeed_mps": 2.59,
+      "sourcePage": "903, 905",
+      "basis": "compared with digitised figures"
+    },
+    {
+      "stage": "Experiment II",
+      "n": 40,
+      "csMin_per_m": 0.47,
+      "csMax_per_m": 0.67,
+      "meanCs_per_m": 0.56,
+      "meanSpeed_mps": 1.69,
+      "minSpeed_mps": 1.22,
+      "maxSpeed_mps": 2.77,
+      "sourcePage": "903, 905",
+      "basis": "compared with digitised figures"
+    },
+    {
+      "stage": "Experiment III",
+      "n": 40,
+      "csMin_per_m": 0.54,
+      "csMax_per_m": 1.6,
+      "meanCs_per_m": 0.98,
+      "meanSpeed_mps": 1.46,
+      "minSpeed_mps": 0.69,
+      "maxSpeed_mps": 2.39,
+      "sourcePage": "903, 905",
+      "basis": "compared with digitised figures"
+    }
+  ]
+}
