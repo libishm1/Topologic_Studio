@@ -194,6 +194,7 @@ self.onmessage = async (event) => {
       snapDoors: Boolean(payload.snapDoors),
       burnerVapour: Boolean(payload.solverOptions?.burnerVapour > 0),
       ...(payload.layeredWalls?.summary ? { layeredWalls: payload.layeredWalls.summary } : {}),
+      ...(payload.smokeControl ? { smokeControl: payload.smokeControl } : {}),
     };
     let scene = sceneFor(payload, backend);
     let info = describe(scene, backend, t0, false, false, payload.openings, policy, backend.cells, configMeta);

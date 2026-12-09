@@ -26,6 +26,7 @@ import {
   SERVICE_RESPONSE_MIN,
 } from "../core/fireService.js";
 import { SOLVERS } from "../core/solverVersions.js";
+import { smokeControlLine } from "../core/smokeControl.js";
 import {
   EXTINGUISHER_UNITS,
   ZONE_GROWTH,
@@ -324,6 +325,7 @@ export function LoadPanel({
 export function RunPanel({
   fdsReady = false,
   studio,
+  smokeControl = null,
   exits,
   doors,
   onGoTo,
@@ -443,6 +445,9 @@ export function RunPanel({
             )}
 
             <ConfigBadge config={runConfig} />
+            {smokeControlLine(smokeControl) && (
+              <Notice tone="info">{smokeControlLine(smokeControl)}</Notice>
+            )}
 
             {flamescapes && (
               <>
@@ -1303,6 +1308,7 @@ export function ResultsPanel({
   onDescribeEngine,
   onDescribeOpen,
   studio,
+  smokeControl = null,
   exits,
   nearerExit,
   fireFrames,
@@ -1393,6 +1399,9 @@ export function ResultsPanel({
           <>
             <section className="results-summary" aria-label="Results summary">
               <ConfigBadge config={summary.config} />
+              {smokeControlLine(fire.combustion?.smokeControl || smokeControl) && (
+                <Notice tone="info">{smokeControlLine(fire.combustion?.smokeControl || smokeControl)}</Notice>
+              )}
 
               <div className="stats">
                 <Stat label="Modelled exit time" value={summary.exitTimeLabel} />
@@ -1555,7 +1564,7 @@ export function ResultsPanel({
           />
           {flamescapes && fire.combustion && (
             <Section title="Fire run details" defaultOpen={false}>
-              <CombustionStatus combustion={fire.combustion} running={fire.running} />
+              <CombustionStatus combustion={fire.combustion} running={fire.running} smokeControl={smokeControl} />
             </Section>
           )}
 
