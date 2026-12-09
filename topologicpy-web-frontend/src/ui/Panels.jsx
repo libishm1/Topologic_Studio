@@ -1123,7 +1123,7 @@ const SPRINKLER_MODES = {
   activation: "they only open",
   evans: "they cap the fuel (Evans 1993)",
   spray: "they cap the fuel and spray (Fire-X's evaporation)",
-  wetting: "they spray and wet the fuel (calibrated to Evans at 0.07 mm/s)",
+  wetting: "they spray and wet the fuel (fitted to Evans 1993 at 0.07 mm/s)",
 };
 const SPRINKLER_SOURCES = { ifc: "from the IFC", rooms: "placed per room (NFPA 13)", storeys: "on a lattice over the floor (no rooms)" };
 
@@ -1494,7 +1494,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               !settings.crowdWithFire
                 ? "Everyone walks out as if there were no fire."
                 : !crowd?.fireActive
-                  ? "They wait for the fire: start it in Simulate and they set off with it."
+                  ? "They wait for the fire: start it in Run and they set off with it."
                   : crowd?.avoiding
                     ? "They keep the fire's time and keep out of places it has made untenable (as the plan reads them): they turn back for another exit, and anyone with no way out but through the fire stays where they are."
                     : "They keep the fire's time; they keep out of it once its run has finished computing, so play it again to see them turn back."
@@ -1514,16 +1514,16 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
             onChange={(crowdExits) => setSettings({ crowdExits })}
             options={[
               { value: "all", label: exitCount ? `Every exit out of the building (${exitCount})` : "Every exit out of the building" },
-              { value: "picked", label: "Only the exit picked in Route" },
+              { value: "picked", label: "Only the exit picked in Run" },
             ]}
             hint={
               settings.crowdExits === "picked"
                 ? hasExit
                   ? "Everyone leaves by the one exit picked: what happens if the others are lost."
-                  : "Pick an exit in Route; until then everyone uses every exit."
+                  : "Pick an exit in Run; until then everyone uses every exit."
                 : exitCount
                   ? null
-                  : "The model marks no exit out of the building, so they use the exit picked in Route."
+                  : "The model marks no exit out of the building, so they use the exit picked in Run."
             }
           />
           <p className="field__hint">One person per {settings.perfOccupantArea} m² of floor (the floor area per occupant, set in Performance check).</p>
@@ -1597,7 +1597,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 settings.crowdRunner === "forecast"
                   ? crowd?.planned
                     ? "The forecast's evacuee on its earliest safe route, reaching each place when the plan says: with the fire on, at the fire's time."
-                    : "Plan with the forecast in Simulate first; until then the runner takes a stair."
+                    : "Plan with the forecast in Run first; until then the runner takes a stair."
                   : crowd?.result && !crowd.runner
                     ? "No walk here goes down a stair."
                     : "One of the walks down a stair, looped in real time at that walk's own speeds."
@@ -1743,7 +1743,7 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
           settings.slimeFire === "none"
             ? null
             : !fireReady
-              ? "Start a fire in Simulate first; a PlumeGraph run must have finished."
+              ? "Start a fire in Run first; a PlumeGraph run must have finished."
               : settings.slimeFire === "soft"
                 ? "On the fire's clock: a place's smoke holds the slime back from 30 s before the fire makes it untenable, its trail fading faster there and the way out going round it at a cost, but never walled off."
                 : "Every place the fire makes untenable during its run is a wall: with a large fire little may be left to grow in."
@@ -3029,7 +3029,7 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
               {sprinklerLine(combustion.sprinklers, combustion.sprinklerSummary)}
               <span className="field__hint">
                 {" "}
-                Against measured tests the estimate opens the first head at a median 0.96 to 1.10 of the measured time, about a tenth late in a small
+                Cross-validated against 29 measured tests (71 heads, walls at 10 W/(m² K)), the estimate opens the first head at a median 0.96 to 1.10 of the measured time, about a tenth late in a small
                 closed room. With the first item as a design fire, heads in rooms of ordinary height open at tens to a few hundred kW. The
                 late bound is not a time to quote.
               </span>
@@ -3717,7 +3717,7 @@ export function SimulatePanel({
               value={settings.flamescapesSolver}
               onChange={(flamescapesSolver) => setSettings({ flamescapesSolver })}
               options={Object.entries(SOLVERS).map(([value, s]) => ({ value, label: s.label }))}
-              hint="The current solver conserves the gas's mass and heat; held-out measured room fires support its smoke layer's depth, and each run's card says what holds on its own cells. The previous one, as the site ran it until 2026-11-12, is kept to compare with: its transport made heat as gases mixed, and its runs say so."
+              hint="The current solver uses the validation configuration (non-conserving baseline; mass conservation stays off by default); held-out measured room fires support selected thermal quantities, and each run's card says what holds on its own cells. The previous one, as the site ran it until 2026-11-12, is kept to compare with: its transport made heat as gases mixed, and its runs say so."
             />
             {/* The 0.27 m grid has its own setting, so a version without it reads "standard" (rollback safety). */}
             <SelectField

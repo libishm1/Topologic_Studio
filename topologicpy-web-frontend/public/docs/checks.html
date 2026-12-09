@@ -48,7 +48,7 @@
 
   <main id="main">
     <h1>Code and performance checks</h1>
-    <p class="lead">Both checks are in the Route step. The code check applies prescriptive egress limits; the performance check asks whether people can get out before the fire makes their way untenable.</p>
+    <p class="lead">The code travel summary runs automatically in Results, and both checks can be configured under Run (Advanced). The code check applies prescriptive egress limits; the performance check asks whether people can get out before the fire makes their way untenable.</p>
 
     <h2 id="code">The code check</h2>
     <p>The <span class="label">Code check</span> tests each storey's egress for offices (occupancy group B):</p>
@@ -90,7 +90,7 @@
       <dt class="label">Presets</dt>
       <dd><p>Chosen under <span class="label">Occupants</span>: office (the default), classroom, apartments, the flat of origin, hotel, assembly, or custom. Each gives the alarm and pre-movement times, the share of occupants who never respond and the floor area per occupant, from PD 7974-6, ISO/TR 16738, the Australian FSVM data sheets, New Zealand's C/VM2 and IBC 2021 Table 1004.5. The design pre-movement time is a log-normal through PD 7974-6's two percentiles. Typing a different alarm, pre-movement, no-response or floor-area value below makes the occupants custom.</p></dd>
       <dt class="label">Detection from the fire run's smoke</dt>
-      <dd><p>On by default. With a Flamescapes fire, detection is when the smoke reaches a smoke detector's optical density (0.097 per metre, C/VM2) at virtual detectors under the ceiling. Up to 16 are placed round the fire, 7 m from it (C/VM2) or as far as its room allows: a wall or a lintel ends the search. They are read every frame on the CPU and the GPU and shown on the run card. In the GPU check's test room, 9 detectors gave a visibility correlation of 0.994 between CPU and GPU and the first alarm at 40 s on both. Without a Flamescapes fire, when the run's smoke never reaches a detector's threshold, or with the switch off, the check uses <span class="label">Detection (s)</span>, and its result says which it used.</p></dd>
+      <dd><p>On by default. With a PlumeGraph fire, detection is when the smoke reaches a smoke detector's optical density (0.097 per metre, C/VM2) at virtual detectors under the ceiling. Up to 16 are placed round the fire, 7 m from it (C/VM2) or as far as its room allows: a wall or a lintel ends the search. They are read every frame on the CPU and the GPU and shown on the run card. In the GPU check's test room, 9 detectors gave a visibility correlation of 0.994 between CPU and GPU and the first alarm at 40 s on both. Without a PlumeGraph fire, when the run's smoke never reaches a detector's threshold, or with the switch off, the check uses <span class="label">Detection (s)</span>, and its result says which it used.</p></dd>
       <dt class="label">Detection (s) and Alarm after it (s)</dt>
       <dd><p>Seconds, 0 to 1,800. Detection is counted from ignition, 60 s by default; the alarm from detection, 30 s for an immediate general alarm (the office preset) or 120 s for a staged one (the hotel preset).</p></dd>
       <dt class="label">Pre-movement, 1st percentile (s) and Pre-movement, 99th percentile (s)</dt>
@@ -108,7 +108,7 @@
     </dl>
 
     <h3 id="report">Several fires and the report</h3>
-    <p>Every check joins a report of fires. <span class="label">Add fires on every storey</span> plans two more fires a storey, one next to an exit and one farthest from the exits, for graph and two-zone fires; a Flamescapes run takes minutes, so for those you move the fire and plan again. Each check adds the sensitivity cases its plan allows: the exit nearest the fire blocked (from a second deadline map; off by default, since it about doubles the map's time) and the first detector failing. <span class="label">Download the report</span> saves every fire, case, input and source as one page. The report passes only when every case of every fire does.</p>
+    <p>Every check joins a report of fires. <span class="label">Add fires on every storey</span> plans two more fires a storey, one next to an exit and one farthest from the exits, for graph and two-zone fires; a PlumeGraph run takes minutes, so for those you move the fire and plan again. Each check adds the sensitivity cases its plan allows: the exit nearest the fire blocked (from a second deadline map; off by default, since it about doubles the map's time) and the first detector failing. <span class="label">Download the report</span> saves every fire, case, input and source as one page. The report passes only when every case of every fire does.</p>
 
     <h2 id="proved">What is proved</h2>
     <p>The check's claims are proved in Lean 4 (<code>Performance.lean</code>, <code>DoorQueue.lean</code>, <code>PreMovement.lean</code>), on Lean's standard axioms only:</p>
@@ -127,7 +127,7 @@
       <li>C/VM2's cap of 50 persons a minute through a self-closing leaf.</li>
       <li>Stair flow, speed classes and the Australian disability increments.</li>
       <li>A faster or smouldering fire as an automatic case.</li>
-      <li>Flamescapes fires added automatically to the report.</li>
+      <li>PlumeGraph fires added automatically to the report.</li>
       <li>The residential single-exit rule in the code check, and occupancies other than group B.</li>
     </ul>
     <p>The values and their sources are in the <a href="https://github.com/libishm1/Topologic_Studio/blob/main/wiki/research/rset-components-2026-11-07.md">RSET components note</a>.</p>
@@ -141,7 +141,7 @@
 
 <footer class="site-footer">
   <div>
-    <p>Topologic Studio is a research tool; its results do not replace a fire engineer's egress assessment. This guide describes the version of 2026-11-12.</p>
+    <p>Topologic Studio is a research tool; its results do not replace a fire engineer's egress assessment. This guide describes the version of 2026-12-09.</p>
     <p><a href="../">Open the app</a> · <a href="https://github.com/libishm1/Topologic_Studio">README on GitHub</a> · <a href="methods-and-proofs.html#credits">Credits and licences</a></p>
   </div>
 </footer>

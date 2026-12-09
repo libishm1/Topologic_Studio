@@ -913,7 +913,7 @@ export function RunPanel({
                 label="Layered walls (from the IFC)"
                 checked={settings.flamescapesLayeredWalls}
                 onChange={(flamescapesLayeredWalls) => setSettings({ flamescapesLayeredWalls })}
-                hint="Reads each wall's IFC layers and runs on CPU (slower). Layered walls pass the validation suite, but IFC material name mapping is not validated."
+                hint="Reads each wall's IFC layers and runs on CPU (slower). Layered walls pass the 218-run validation suite for thermal layer quantities, but IFC material name mapping is not validated."
                 hintAbout={false}
               />
               <Toggle
@@ -925,8 +925,8 @@ export function RunPanel({
                   !hasSmokeExhaustDevices
                     ? "No IFC fans or smoke-extract air terminals found in this model."
                     : smokeMissingFlowCount === 0
-                      ? `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} with nominal air flow; runs on CPU. Calibration covers natural ventilation only.`
-                      : `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} (${smokeIfcFlowCount} with IFC flow, ${smokeMissingFlowCount} missing flow); runs on CPU. Calibration covers natural ventilation only.`
+                      ? `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} with nominal air flow; runs on CPU. Failed NFPA 92 (2021) verification; calibration covers natural ventilation only.`
+                      : `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} (${smokeIfcFlowCount} with IFC flow, ${smokeMissingFlowCount} missing flow); runs on CPU. Failed NFPA 92 (2021) verification; calibration covers natural ventilation only.`
                 }
                 hintAbout={false}
               />
@@ -1302,13 +1302,13 @@ export function RunPanel({
                   label="Door widths snapped as FDS (snapHoles)"
                   checked={Boolean(settings.flamescapesSnapDoors)}
                   onChange={(flamescapesSnapDoors) => setSettings({ flamescapesSnapDoors })}
-                  hint="Part of the validated baseline. Turning this off marks the run as a modified configuration."
+                  hint="Part of the validation configuration. Turning this off marks the run as a modified configuration."
                 />
                 <Toggle
                   label="Vapour burner formulation (burnerVapour)"
                   checked={settings.flamescapesVapourBurner !== false}
                   onChange={(flamescapesVapourBurner) => setSettings({ flamescapesVapourBurner })}
-                  hint="Part of the validated baseline. Mass conservation stays off."
+                  hint="Part of the validation configuration. Mass conservation stays off."
                 />
                 <SelectField
                   label="Repeat runs on GPU"

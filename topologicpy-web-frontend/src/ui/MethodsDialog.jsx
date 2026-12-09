@@ -180,18 +180,20 @@ export function MethodsDialog({ open, onClose, studio }) {
                     mount, stepped exactly over each frame on the gas at the top cell of its column (a late bound: a coarse
                     cell reads the ceiling jet low) and, under the fire&apos;s own ceiling, on Alpert&apos;s jet for the
                     run&apos;s heat release (CFAST&apos;s hybrid, the estimate), at each head&apos;s own height over the fire and
-                    distance from it. Checked against measured tests (Vettori 1998 and 2003, Bittern 2004, UL/NFPRF 1998):
+                    distance from it. Cross-validated against 29 measured tests (71 measured heads across four data sets:
+                    Vettori 1998 and 2003, Bittern 2004 via the NIST FDS Validation Guide, UL/NFPRF 1998):
                     the link itself reproduces Vettori&apos;s activations when given the measured gas (median 1.00, 0.81 to
                     1.18), and on the grid the estimate opens all 71 measured heads within twice the measured time, the first
-                    head at medians of 0.78 to 1.26 of it by data set (FDS on finer grids: 0.73 to 1.13); it stays about a
-                    quarter late in a small closed room, where the coarse grid spreads the hot layer. Walls, slabs and
-                    suspended ceilings take the gas&apos;s heat at 10 W/(m² K) (FDS&apos;s default convection in such rooms,
-                    Cooper&apos;s ceiling correlation), the fuel at 200; until 2026-11-08 the walls took 200 too, ceilings were
-                    not in the fire grid, and heads opened late, in large rooms far late. An open head caps every fuel cell under it at
+                    head at medians of 0.96 to 1.10 of it by data set in the 2026-11-24 check (0.78 to 1.26 in the 2026-11-08
+                    check; FDS on finer grids: 0.73 to 1.13); it stays about a tenth late in a small closed room, where the
+                    coarse grid spreads the hot layer. Those 2026-11-08 and 2026-11-24 sprinkler checks used walls, slabs and
+                    suspended ceilings at 10 W/(m² K) (with fuel at 200); since 2026-12-06 PlumeGraph uses FDS natural wall
+                    convection by default (1.52 |dT|^(1/3) horizontal, 1.31 |dT|^(1/3) vertical, with optional CPU multi-layer
+                    wall conduction in Advanced). An open head caps every fuel cell under it at
                     its rate when the head opened times exp(-(t - t_act)/tau), tau = 3.0 w&apos;&apos;^-1.85 s for the spray
                     density (Evans 1993, conservative), and with the spray evaporates part of its water on the way down
                     (Fire-X&apos;s energy-limited evaporation on the grid, 1 mm drops), the steam diluting the oxygen. In the
-                    wetting mode there is no cap: the water reaching the fuel&apos;s top surface soaks in (52 %, calibrated so
+                    wetting mode there is no cap: the water reaching the fuel&apos;s top surface soaks in (52 %, fitted so
                     the test room burns as much as under Evans&apos;s cap at 0.068 mm/s), holding the surface near 100 C while it
                     lasts. With a structural or MEP model (step 1), beams and ducts are checked by NFPA 13&apos;s beam, three times
                     and wide-obstruction rules, heads are moved clear of them or added beneath ones wider than 1.2 m, and, when
@@ -312,14 +314,18 @@ export function MethodsDialog({ open, onClose, studio }) {
                   </dd>
                 </div>
                 <div className="methods__card">
-                  <dt>People leaving (optional)</dt>
+                  <dt>People leaving</dt>
                   <dd>
-                    Off by default. Everyone on the floors, one person per occupant area (9 m² by default, the performance
+                    Runs in sync with the fire by default in the three-step workflow (and can be switched off or run without
+                    the fire). Everyone on the floors, one person per occupant area (9 m² by default, the performance
                     check&apos;s), walks out on the walkable graph, one person a node as a cell of a floor-field model holds one
                     (Burstedde et al. 2001), at the SFPE hydraulic model&apos;s speeds: 1.19 m/s unimpeded, k (1 - a D) with
-                    a = 0.266 in a crowd, at most 0.92 m/s on a stair, and a door passing 1.3 persons a second per metre of
-                    effective width (each door at its own width from the IFC, 0.9 m where it gives none; 16 of 18 RiMEA and
-                    NIST TN 1822 test cases pass). By default each person takes the quickest exit: the walk there,
+                    a = 0.266 in a crowd, at most 0.92 m/s on a stair, and a door passing 1.32 persons a second per metre of
+                    effective width (each door at its own width from the IFC, 0.9 m where it gives none; 28 of 29 RiMEA and
+                    NIST TN 1822 verification cases pass as of 2026-11-24). Held-out calibration checks fail for bottlenecks
+                    and corridors (Stage M1) and pre-movement (Stage M2), pass in light smoke for normal walking only
+                    (Stage M3, compared with digitised figures from Seike et al. 2017; emergency evacuation fails and dense
+                    smoke is untested), and coupled fire-and-people runs remain model-to-model comparisons only. By default each person takes the quickest exit: the walk there,
                     or the people ahead of them at the flow seen through its door, whichever is longer, looked at again every 2 s,
                     turning only where the ways part and when it saves 5 s and a fifth of their time, as Pathfinder&apos;s
                     locally quickest door choice weighs a door; the nearest exit is an option. With the fire, no one steps on to a
@@ -455,24 +461,33 @@ export function MethodsDialog({ open, onClose, studio }) {
                   GPU; here a cell is 0.2 to 0.45 m and a step 0.1 s. So the fuel&apos;s surface layer, a sub-grid
                   rule for where an ember lands, the first item as a prescribed t-squared design fire (its
                   class&apos;s growth by default; water over it decays it as Evans measured, clean agent puts it
-                  out; its flame drawn to Heskestad&apos;s height at McCaffrey&apos;s temperatures), a raised solid-gas heat transfer coefficient for the fuel (the paper&apos;s own 200; walls
-                  and ceilings 10) and exact integration of each reaction over a step stand in for what the paper
+                  out; its flame drawn to Heskestad&apos;s height using cell gas temperature), a raised solid-gas heat transfer coefficient for the fuel (the paper&apos;s own 200; walls
+                  and ceilings use FDS natural convection by default) and exact integration of each reaction over a step stand in for what the paper
                   resolves. Walls and slabs do not burn; doors are open and windows
                   closed unless the run closes the doors (each leaf fills its opening, without leaks) or opens the
                   windows (their wall openings vent the smoke); running ventilation joins every air terminal through
                   one duct volume at an assumed 100 L/s a terminal, without reading which system a terminal belongs to
                   or the ducts themselves; and contents are a statistical fire load. It shows how heat and smoke may move through
-                  the building. Its transport keeps the gas&apos;s mass and heat, and heated gas expands (the low-Mach
-                  form). {validationSummary()} The series are Steckler, NBS multi-room, NIST/NRC, WTC, the ATF corridors, UL
-                  FSRI&apos;s compartments, UL/NIST&apos;s vents and NIST FSE. Each word is the strictest of the ways the
-                  comparison was read. The smoke layer&apos;s depth is calibrated on all three cell sizes, within 0 to 11 % of
-                  measured, pooled, with a scatter of 0.11 to 0.14; on 0.27 m that holds once each measuring tree ends below a
-                  one-cell pocket at its top, as the plan&apos;s tree rule has it. The temperatures read warm: the layer&apos;s pooled bias is 1.35 to 1.48, in band in NIST&apos;s two
-                  series and 1.4 to 2.2 times the measured rise in UL&apos;s small lined rooms. {validationBefore()}{" "}
-                  &ldquo;Calibrated&rdquo; is this
-                  project&apos;s name for passing its pre-registered bands; the standards (ASTM E1355, NUREG-1824) would
-                  call it validated for that quantity on those cells. Those tests had their own
-                  walls, conducted in layers; the app&apos;s walls are stone. Its fire class values marked provisional are still being
+                  the building. Heated gas expands (the low-Mach form); the default validation configuration runs with
+                  non-conserving transport (conserveMass off, where equation-of-state density resets can drift species
+                  mass and heat), while mass-conserving transport is available off by default. On the 2026-12-06
+                  218-run validation suite (Steckler, NBS multi-room, NIST/NRC, WTC, ATF corridors), default lumped
+                  walls reach multi-lab calibrated status for hot gas layer temperature (0.27 m), layer depth (0.27 m)
+                  and ceiling jet (0.34 m), while optional CPU layered walls (thickWalls, off by default) reach
+                  multi-lab calibrated status for all three at both 0.27 m and 0.34 m (IFC material name mapping is not
+                  validated). Calibration is not grid independent (174 refinement runs at 0.34, 0.17 and 0.085 m) and
+                  is sensitive to grid placement (406 horizontal shift runs at 0.34 m showed 20.2 to 38.7 % median
+                  temperature drift on clean shifts and wall-clipping failure at dy = +0.1 m). Pooled smoke density
+                  (NIST/NRC and FAA Cargo), doorway flow, and item-to-item flame-front spread (316-run study) are not
+                  calibrated, and embers remain off by default and not calibrated. On the in-app run card, Studio keeps
+                  the earlier conservative 2026-11-13 eight-series summary: {validationSummary()} The eight series are
+                  Steckler, NBS multi-room, NIST/NRC, WTC, the ATF corridors, UL FSRI&apos;s compartments, UL/NIST&apos;s
+                  vents and NIST FSE. {validationBefore()}{" "}
+                  &ldquo;Calibrated&rdquo; is this project&apos;s name for passing its pre-registered multi-laboratory
+                  bands; the standards (ASTM E1355, NUREG-1824) call it validated for that quantity on those cells.
+                  Those tests had their own walls, conducted in layers; the app&apos;s walls are lumped stone by default
+                  (with optional CPU layered walls from the IFC in Advanced, whose IFC material-name mapping is not
+                  validated). Its fire class values marked provisional are still being
                   checked. Indoors at these cells embers seldom land hot enough to light anything: in a 120 s fire in
                   the Duplex they lit no spot fire. A liquid pool (a spill or a pan of oil) is a design fire too, grown
                   to its steady large-pool burning rate (Babrauskas): on this grid its own flame cannot keep its surface boiling.
@@ -481,17 +496,25 @@ export function MethodsDialog({ open, onClose, studio }) {
                   grid is sized to the GPU&apos;s speed unless the finest is asked for; compare runs on one grid.
                 </li>
                 <li>
-                  <strong>Natural ventilation only; no smoke control.</strong> PlumeGraph models buoyancy-driven
-                  flow through open doors, windows and vents, and its calibration covers natural ventilation only.
-                  The optional running-ventilation setting exchanges gas across air terminals through one well-mixed
-                  volume to represent ordinary HVAC ductwork, not a mechanical smoke-exhaust or pressurisation system.
-                  Where a model includes fans, smoke dampers or smoke-extract terminals, the run card notes them and
+                  <strong>Natural ventilation calibration; optional IFC smoke exhaust is unverified.</strong> PlumeGraph
+                  models buoyancy-driven flow through open doors, windows and vents, and its calibration covers natural
+                  ventilation only. The optional running-ventilation setting exchanges gas across air terminals through
+                  one well-mixed volume to represent ordinary HVAC ductwork, not a mechanical smoke-exhaust or
+                  pressurisation system. Advanced also offers an off-by-default CPU smoke exhaust switch using IFC fans
+                  or smoke-extract air terminals; it failed the 40-run NFPA 92 (2021) analytical verification matrix
+                  (steady-layer MAE 1.68 m at 0.34 m and 1.93 m at 0.27 m, Q-monotonicity, centered-vent plugholing
+                  dilution and energy ledger closure) and remains off by default and unverified. Where a model includes
+                  fans, smoke dampers or smoke-extract terminals and smoke exhaust is off, the run card notes them and
                   smoke spreads as if they were off.
                 </li>
                 <li>
-                  <strong>People leaving is an illustration.</strong> Everyone sets off within 10 s of the plan&apos;s
-                  departure; pre-movement, smoke and heat slow no one, every door is taken as 0.9 m wide, and no one helps or
-                  follows another. The performance check, not the animation, gives escape times.
+                  <strong>People leaving is an illustration, not a calibrated evacuation model.</strong> Everyone sets off
+                  within a 10 s stagger rather than a full pre-movement distribution, and no one helps or follows another.
+                  Doors use their IFC widths (0.9 m where the IFC gives none), and with a PlumeGraph fire smoke slows
+                  walkers by the Frantzich and Nilsson extinction relation. Held-out calibration checks fail for
+                  bottlenecks and corridors (Stage M1) and pre-movement (Stage M2), and pass only light-smoke normal
+                  walking (Stage M3, compared with digitised figures; dense smoke is untested). Coupled fire-and-people
+                  runs are model-to-model comparisons only, not experimental validation.
                 </li>
                 <li>
                   <strong>The slime mould is a reading, not a crowd.</strong> Agents, one seed a run, no time to quote. Its
@@ -552,8 +575,8 @@ export function MethodsDialog({ open, onClose, studio }) {
                 </li>
                 <li>
                   McCaffrey (1979). Purely buoyant diffusion flames: some experimental results. NBSIR 79-1910,
-                  National Bureau of Standards (Table 1, the mean flame and plume temperatures that colour the
-                  design-fire item&apos;s drawn flame).{" "}
+                  National Bureau of Standards (Table 1, plume temperature reference; current builds colour the
+                  design-fire item&apos;s drawn flame by cell gas temperature).{" "}
                   <a href="https://doi.org/10.6028/NBS.IR.79-1910" target="_blank" rel="noreferrer">
                     doi:10.6028/NBS.IR.79-1910
                   </a>
@@ -695,12 +718,14 @@ export function MethodsDialog({ open, onClose, studio }) {
                   </a>
                 </li>
                 <li>
-                  TopologicPy (Jabi) for the TGraph route engine and the Navigation cross-check; That Open Engine
-                  and web-ifc for the viewer; onnxruntime-web (MIT) for the shape classifier.
+                  TopologicPy (Wassim Jabi) for the TGraph route engine and the Navigation cross-check; Wassim Jabi first
+                  proposed checking the fire solver against FDS and Dr Abdulrahman reinforced it; That Open Engine and
+                  web-ifc for the viewer; onnxruntime-web (MIT) for the shape classifier.
                 </li>
                 <li>
-                  Example models: Duplex Apartment, NIBS buildingSMART alliance and U.S. Army ERDC (2011);
-                  buildingSMART International sample scene; two CC0 models made for Studio.
+                  Nine bundled example models (Duplex apartment, Vienna apartment building, NIBS Office, NIBS Medical
+                  clinic, KIT Institute building, KIT Smiley West terraced houses, buildingSMART sample scene, and two
+                  CC0 models made for Studio); full credits and licences are listed in <code>public/examples/index.json</code>.
                 </li>
               </ul>
             </section>
