@@ -160,8 +160,7 @@ test(
 });
 
 test(
-  "F-02: WebGPU supported(sim) rejects CPU-only options (les, vapourMixing, confinementStable, fluxLimiter, ducts>8, radiating design burner)",
-  { todo: "REPORT-044 F-02: six CPU-only configurations falsely pass supported(sim)" },
+  "F-02: WebGPU supported(sim) rejects CPU-only options (les, confinementStable, fluxLimiter, ducts>8, radiating design burner)",
   () => {
   const at = cellAt(3, 3);
   const { scene: plain } = makeGridScene({ nx: 3, ny: 3, nz: 3, h: 0.4 });
@@ -190,9 +189,9 @@ test(
     },
   });
 
+  // Note: vapourMixing=1 was ported to WebGPU in PR #47 (TASK-054) and is covered by flamescapesGpu.burnerVapour.test.mjs.
   const cases = [
     ["les=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, les: 1 })],
-    ["vapourMixing=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, vapourMixing: 1 })],
     ["confinementStable=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, confinementStable: 1 })],
     ["fluxLimiter=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, fluxLimiter: 1 })],
     ["ducts.systems=9", createSolver(ductScene, { contentsFuel: WOOD, ignitionFuel: WOOD })],
@@ -208,7 +207,6 @@ test(
 
 test(
   "F-03: les=1 with twoStepCO=0 and vapourRadiant=0 keeps burner.lateRadiant finite and radiates burner heat",
-  { todo: "REPORT-044 F-03: les=1 without twoStepCO sets burner.lateRadiant=NaN" },
   () => {
   const at = cellAt(4, 4);
   const { scene } = makeGridScene({
@@ -247,14 +245,13 @@ test(
     `burner.lateRadiated became ${sim.burner.lateRadiated}`,
   );
   assert.ok(
-    sim.stats.radiated > 0,
-    `expected positive burner radiation under les=1, got stats.radiated=${sim.stats.radiated} (released=${sim.stats.released})`,
+    sim.burner.lateRadiated > 0,
+    `expected positive burner radiation under les=1, got burner.lateRadiated=${sim.burner.lateRadiated} (released=${sim.stats.released})`,
   );
 });
 
 test(
   "F-04: LES extinction reads fuel Tc rather than missing criticalFlameTemperature property",
-  { todo: "REPORT-044 F-04: lesLimits lookup reads missing criticalFlameTemperature instead of Tc" },
   () => {
   const highTcFuel = {
     ...WOOD,
@@ -287,7 +284,6 @@ test(
 
 test(
   "F-05: spray() wetting does not wrap past j=0 onto ceiling fuel of adjacent Z-slice (i, ny-1, k-1)",
-  { todo: "REPORT-044 F-05: spray() column loop wraps past j=0 onto adjacent Z-slice ceiling" },
   () => {
   const at = cellAt(3, 3);
   const target = at(1, 2, 0);
@@ -414,7 +410,6 @@ test(
 
 test(
   "F-08: balanced mechanical fans in a sealed zone update Z.mass and conserve net supplied mass",
-  { todo: "REPORT-044 F-08: balanced fans in sealed zones do not update Z.mass" },
   () => {
   const at = cellAt(4, 3);
   for (const conserveMass of [0, 1]) {
@@ -529,9 +524,8 @@ test(
 
 test(
   "F-10: Class D magnesium yields zero carbon soot and conserves mass during combustion",
-  { todo: "REPORT-044 F-10: Class D magnesium enters wood pyrolysis into 10% carbon soot and loses gas mass" },
   () => {
-  const { contentsFuel, ignitionFuel } = fuelsFor("D");
+  const { ignitionFuel } = fuelsFor("D");
   const at = cellAt(3, 3);
   const c = at(1, 1, 1);
   const { scene } = makeGridScene({
@@ -542,7 +536,7 @@ test(
     contents: { cells: [c], masses: [2.0] },
   });
   const sim = createSolver(scene, {
-    contentsFuel,
+    contentsFuel: ignitionFuel,
     ignitionFuel,
     leakage: [],
   });
@@ -550,7 +544,9 @@ test(
   sim.T[c] = 1000;
   sim.rho[c] = gasDensity(sim.T[c], sim.Y, c * NS);
 
+  const massBefore = sim.rho[c] * sim.V + sim.fuelMass[c] + sim.inertC[c] / 900;
   chemistryStage(sim, 0.05);
+  const massAfter = sim.rho[c] * sim.V + sim.fuelMass[c] + sim.inertC[c] / 900;
 
   const ySoot = sim.Y[c * NS + SPECIES.SOOT];
   assert.equal(
@@ -558,11 +554,19 @@ test(
     0,
     `Class D magnesium produced carbon soot Y_soot=${ySoot.toExponential(3)} via wood pyrolysis branch`,
   );
+  assert.equal(
+    sim.Y[c * NS + SPECIES.FUEL],
+    0,
+    `Class D magnesium produced wood fuel vapour Y_fuel=${sim.Y[c * NS + SPECIES.FUEL].toExponential(3)}`,
+  );
+  assert.ok(
+    Math.abs(massAfter - massBefore) < 1e-5,
+    `Class D magnesium did not conserve total mass: ${massBefore.toFixed(6)} -> ${massAfter.toFixed(6)} kg`,
+  );
 });
 
 test(
   "F-11: landing ember energy and spot-ignition jump are accounted for in solver energy ledgers",
-  { todo: "REPORT-044 F-11: ember own heat and spot-ignition jump omitted from solver ledgers" },
   () => {
   const at = cellAt(3, 3);
   const c = at(1, 1, 1);
@@ -611,7 +615,6 @@ test(
 
 test(
   "F-12: sim.stats.hrr includes active burner heat release rate",
-  { todo: "REPORT-044 F-12: chemistry() overwrites stats.hrr and drops burner HRR" },
   () => {
   const at = cellAt(4, 4);
   const { scene } = makeGridScene({
@@ -647,7 +650,6 @@ test(
 
 test(
   "F-13: multi-substep outer-shell outflow under conserveMass=1 is tallied in stats.sootLeft",
-  { todo: "REPORT-044 F-13: multi-substep outer-shell outflow bypasses shellHeat and sootLeft" },
   () => {
   const at = cellAt(3, 3);
   const { scene } = makeGridScene({ nx: 3, ny: 3, nz: 3, h: 0.4 });
@@ -747,7 +749,6 @@ test(
 
 test(
   "F-15: GPU radiation deposit clamp DEP_CLAMP accommodates hot-surface single-ray energy without clipping or i32 overflow",
-  { todo: "REPORT-044 F-15: GPU DEP_CLAMP=4096 J clips hot-surface rays under surfaceRayStart=1" },
   () => {
   const hHot = 1250;
   const Ta = 300;
@@ -816,7 +817,6 @@ test(
 
 test(
   "F-17: diffuse() conserves thermal energy across a density gradient when les=1 and conserveMass=0",
-  { todo: "REPORT-044 F-17: diffuse() breaks thermal energy conservation under les=1, conserveMass=0" },
   () => {
   const at = cellAt(4, 3);
   const { scene } = makeGridScene({
@@ -861,7 +861,6 @@ test(
 
 test(
   "F-18: GPU conductGas horizontal-face check must not collide with x or z strides when nx=1 or ny=1",
-  { todo: "REPORT-044 F-18: GPU conductGas |s-g|==U.nx misclassifies vertical faces when nx=1 or ny=1" },
   () => {
   const wgsl = buildShader();
   const start = wgsl.indexOf("fn conductGas(");
@@ -878,7 +877,6 @@ test(
 
 test(
   "F-19: MethodsDialog.jsx reflects current solver defaults (wallConvectionFds=1, cell gas flame T, conserveMass=0)",
-  { todo: "REPORT-044 F-19: MethodsDialog.jsx contradicts current defaults (fixed in REPORT-046)" },
   () => {
   const src = readFileSync(METHODS_DIALOG_PATH, "utf8");
   assert.equal(DEFAULTS.wallConvectionFds, 1);
