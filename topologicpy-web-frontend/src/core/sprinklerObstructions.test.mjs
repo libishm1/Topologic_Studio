@@ -316,8 +316,8 @@ test("without obstructions the room layout is unchanged", () => {
 
 // ------------------------------------------------------------------ speed
 
-test("200 heads and 1000 obstructions: the check and the layout's share stay well under 100 ms", (t) => {
-  // 22 rooms of 10 × 10 m, 9 heads each, and 1000 obstructions of every kind
+test("200 heads and 1000 obstructions: spatial indexing and pruning stay bounded relative to plain layout", (t) => {
+  // 22 rooms of 10 x 10 m, 9 heads each, and 1000 obstructions of every kind
   // strewn over them (a fixed pseudo-random sequence), far denser than a real model.
   const meshes = [];
   for (let k = 0; k < 22; k += 1) {
@@ -340,22 +340,61 @@ test("200 heads and 1000 obstructions: the check and the layout's share stay wel
     const [dx, dz] = along ? [length, width] : [width, length];
     obstructions.push(box(1000 + n, kind, [x, z, x + dx, z + dz], top - depth, top));
   }
-  const best = (f) => {
-    let ms = Infinity, out = null;
-    for (let k = 0; k < 3; k += 1) {
-      const t0 = performance.now();
-      out = f();
-      ms = Math.min(ms, performance.now() - t0);
-    }
-    return [ms, out];
-  };
-  const [plainMs, plain] = best(() => layoutRooms(rooms));
-  const [layoutMs, laid] = best(() => layoutRooms(rooms, { obstructions }));
-  const [checkMs, checked] = best(() => checkObstructions(plain.heads, obstructions, { rooms }));
-  t.diagnostic(`${plain.heads.length} heads, 1000 obstructions: layout ${plainMs.toFixed(1)} ms without, ${layoutMs.toFixed(1)} ms with; checkObstructions ${checkMs.toFixed(1)} ms`);
+  // 4000 additional obstructions far outside all rooms (5000 total) to exercise
+  // boxIndex spatial culling without rooms (198 per-head queries).
+  const withFar = obstructions.slice();
+  for (let n = 0; n < 4000; n += 1) {
+    const o = obstructions[n % 1000];
+    withFar.push({ ...o, itemId: 5000 + n, footprint: o.footprint.map(([x, z]) => [x + 80, z]) });
+  }
+
+  // Warm up JIT once before interleaved paired timing so CPU speed and parallel-load
+  // contention scale the obstruction paths and the plain-layout baseline together.
+  let plain = layoutRooms(rooms);
+  let laid = layoutRooms(rooms, { obstructions });
+  let checked = checkObstructions(plain.heads, obstructions, { rooms });
+  const checkedNoRooms = checkObstructions(plain.heads, obstructions);
+  let checkedFar = checkObstructions(plain.heads, withFar);
+
+  const plainSamples = [], laidSamples = [], checkSamples = [], farSamples = [];
+  for (let k = 0; k < 5; k += 1) {
+    const t0 = performance.now();
+    plain = layoutRooms(rooms);
+    const t1 = performance.now();
+    laid = layoutRooms(rooms, { obstructions });
+    const t2 = performance.now();
+    checked = checkObstructions(plain.heads, obstructions, { rooms });
+    const t3 = performance.now();
+    checkedFar = checkObstructions(plain.heads, withFar);
+    const t4 = performance.now();
+    plainSamples.push(t1 - t0);
+    laidSamples.push(t2 - t1);
+    checkSamples.push(t3 - t2);
+    farSamples.push(t4 - t3);
+  }
+  const median = (arr) => arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)];
+  const plainMs = Math.max(median(plainSamples), 1e-3);
+  const layoutMs = median(laidSamples);
+  const checkMs = median(checkSamples);
+  const farMs = median(farSamples);
+  const checkRatio = checkMs / plainMs;
+  const layoutRatio = Math.max(0, layoutMs - plainMs) / plainMs;
+  const farRatio = farMs / plainMs;
+
+  t.diagnostic(
+    `${plain.heads.length} heads, 1000 obstructions (median of 5): plain ${plainMs.toFixed(1)} ms, with ${layoutMs.toFixed(1)} ms (+${layoutRatio.toFixed(2)}x), check ${checkMs.toFixed(1)} ms (${checkRatio.toFixed(2)}x), 5000-obs spatial check ${farMs.toFixed(1)} ms (${farRatio.toFixed(2)}x)`,
+  );
   assert.equal(plain.heads.length, 198);
   assert.equal(checked.heads.length, 198);
   assert.ok(laid.heads.length >= plain.heads.length);
-  assert.ok(checkMs < 100, `checkObstructions took ${checkMs.toFixed(1)} ms`);
-  assert.ok(layoutMs - plainMs < 100, `the obstructions added ${(layoutMs - plainMs).toFixed(1)} ms to the layout`);
+  assert.deepEqual(checkedFar.heads, checkedNoRooms.heads, "far obstructions outside reach do not change head verdicts");
+  assert.ok(checkRatio < 1.5, `checkObstructions took ${checkMs.toFixed(1)} ms (${checkRatio.toFixed(2)}x plain layout ${plainMs.toFixed(1)} ms; expected < 1.5x)`);
+  assert.ok(
+    layoutRatio < 4.0,
+    `obstructions added ${(layoutMs - plainMs).toFixed(1)} ms (${layoutRatio.toFixed(2)}x plain layout ${plainMs.toFixed(1)} ms; expected < 4.0x)`,
+  );
+  assert.ok(
+    farRatio < 1.1,
+    `5000-obstruction spatial check took ${farMs.toFixed(1)} ms (${farRatio.toFixed(2)}x plain layout ${plainMs.toFixed(1)} ms; expected < 1.1x)`,
+  );
 });

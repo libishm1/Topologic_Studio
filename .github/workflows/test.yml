@@ -1,14 +1,11 @@
 name: Tests
 
 # The pull-request level of the release gate (unit test plan, 26 November):
-# unit tests, lint and a build on every pull request into main. A red run
-# should block the merge.
+# unit tests, lint and a build on every pull request. No branch or path filter
+# is applied so required PR status checks never stay pending and every PR runs
+# the full core unit-test gate; any failing test fails the PR.
 on:
   pull_request:
-    branches: [main]
-    paths:
-      - 'topologicpy-web-frontend/**'
-      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
