@@ -2,7 +2,7 @@
 
 Technical reference for Topologic Studio's three-step pipeline, fire and egress solvers, calibration and verification status, dataset attributions, Lean 4 proofs, server API, repository layout, and deployment. For a quick tour of the app, see [README.md](../README.md). For dated milestones, see [Changelog](changelog.md).
 
-> **Experimental research tool.** Topologic Studio is not validated for life-safety design or regulatory compliance. Use it for research, screening, and comparison only.
+> **Research tool.** Topologic Studio is not for code compliance or life-safety design. Results apply only within the stated calibration scope below and in Methods.
 
 ---
 
@@ -14,7 +14,7 @@ Studio organizes the browser workspace into three steps:
 2. **Run.** Pick the fire origin, start point, and exit (or let Studio place defaults), choose what burns first, growth rate, doors, sprinklers, and occupant count, and click **Run analysis** or **Quick preview (coarse, 60 s)**.
 3. **Results.** Inspect exit time, people cut off, hazard arrival, code travel checks, live smoke and temperature overlays, people walking with the fire, and figure or CSV exports.
 
-Each step presents **Basic** controls by default, an **Advanced** toggle for engineering options (fire model selection, FDS replays, layered walls, smoke exhaust, walkable graph parameters, sprinkler options, performance-based ASET/RSET checks, and people settings), and a **Research** toggle under Settings for experimental switches, Q-learning, and solver comparison.
+Each step presents **Basic** controls by default, an **Advanced** toggle for engineering options (fire model selection, FDS replays, layered walls, smoke exhaust, walkable graph parameters, sprinkler options, performance-based ASET/RSET checks, and people settings), and a **Research** toggle under Settings for experimental switches, Q-learning, and solver comparison. Concise UI copy (`-63.2%` words across `139` interface text blocks in PR #50) pairs with a standing research-tool scope disclaimer directly beneath the Step 2 Run buttons, in the viewport status bar, and in both READMEs.
 
 ### Pipeline
 
@@ -79,7 +79,7 @@ A 174-run grid refinement study across `0.34 m`, `0.17 m`, and `0.085 m` cells a
 
 - On Steckler refinement (`0.34 m -> 0.17 m -> 0.085 m`), hot gas layer temperature bias shifts upward (`delta = 1.029 -> 1.292 -> 1.353`) and layer depth downward (`1.145 -> 0.776 -> 0.747`).
 - On NBS multi-room refinement, the solver is not yet in an asymptotic grid-independent range between `0.34 m` and `0.085 m`, though higher plume resolution (`D*/dx` crossing `4.7` at `0.085 m`) brings NBS temperatures into band.
-- Across 406 horizontal grid-translation runs (`0.1 m` and `0.2 m` shifts at `0.34 m`), non-clipping shifts produce `20.2%` median hot-layer temperature movement on Steckler (`20.6%` head-height temperature; `3.9%` layer depth) and `32.2%` to `38.7%` on NBS (`9.5%` layer depth), while `dy = +0.1 m` triggers wall-clipping failure on `3/3` NBS and `15/55` Steckler corner-burner runs.
+- Across 406 horizontal grid-translation runs (`0.1 m` and `0.2 m` shifts at `0.34 m`), non-clipping shifts produce `20.2%` median hot-layer temperature movement on Steckler (`20.6%` head-height temperature; `3.9%` layer depth) and `32.2%` to `38.7%` on NBS (`9.5%` layer depth), while `dy = +0.1 m` triggers wall-clipping failure on `3/3` NBS and `15/55` Steckler corner-burner runs. An off-by-default `strictSeal` voxeliser switch (PR #45, bit-identical when off) removes those `dy = +0.1 m` wall-clipping failures (`0` broken runs) and lowers Steckler hot-layer shift movement from `20%` to `10%`, while remaining off by default pending multi-laboratory decision.
 
 ### Smoke density and visibility (not calibrated)
 
@@ -96,6 +96,23 @@ A 316-run study of item-to-item flame-front spread (Stage 3a, testing both defau
 ### FDS replays (code-to-code comparison)
 
 All nine example buildings include pre-computed FDS 6.11.2 replay files: one whole-model replay (`buildingSMART sample scene`, `112/112` walkable nodes, `100.0%`) and eight clipped 30k-cell boxes (plain `.fds-replay.json` for `Duplex apartment` at `66.6%` and `Office, two storeys` at `45.2%`; gzipped `.fds-replay.json.gz` decoded with `DecompressionStream("gzip")` for the remaining examples, including two selectable boxes on `Medical clinic` covering `2.1%` centre and `5.1%` stair route). Switching **Results from** to **FDS (imported)** under Advanced PlumeGraph fire settings maps PLOT3D gas and soot fields onto graph nodes by 3D position (refusing matches below 90%) and labels clipped domains with `FDS covers this box only`. Wassim Jabi first proposed checking the fire solver against FDS; Dr Abdulrahman reinforced it. Comparing PlumeGraph against FDS is code-to-code verification, not experimental validation.
+
+#### Five single office rooms vs FDS 6.11.2 (default configuration)
+
+A pre-registered single-room code-to-code cross-check (ASTM E1355 and ISO 16730-1, not experimental validation) compared default PlumeGraph (`burnerVapour = 0`, `snapDoors = false`) against single-process FDS 6.11.2 across five single office rooms extracted from three sample IFCs (`kit-ac20-institute.ifc`, `nibs-office.ifc`, `office-two-storey.ifc`; floor areas `12.3` to `37.8 m^2`, cell sizes `0.20` to `0.25 m`, matched wall and slab linings, shared voxelised solid masks, burner-only `300 s`):
+
+- **Passed (4 of 4 physical comparison gates, `527/527` walkable nodes paired, `0` stops):**
+  - Head-height `60 C` arrival (`1.8 m`): pooled median `PlumeGraph - FDS = -15.0 s` (`IQR 10.0 s`, `5/5` rooms within `<= 45 s`, range `-15.0` to `-10.0 s`).
+  - Head-height `10 m` visibility arrival (`1.8 m`, governing first tenability failure on every paired node): pooled median `0.0 s` (`IQR 10.0 s`, `5/5` rooms within `<= 35 s`, range `-5.0` to `+5.0 s`). Smoke visibility itself remains not calibrated against physical measurements.
+  - Off-plume smoke-layer height at `120 s` (four corner trees per room, identical Janssens-Tran reduction): pooled MAE `0.195 m` (`bias +0.195 m`, `5/5` rooms within `<= 0.45 m`, range `+0.040` to `+0.343 m`).
+  - Peak upper-layer temperature rise ratio (`0` to `300 s`): pooled geometric mean `1.226` (`4/5` rooms inside `[0.70, 1.35]`, `1.129` across the `3` well-ventilated rooms; outlier `office2s_bay` `1.501`).
+- **Failed (Gate 0 frame-peak HRR parity within `+-10%`, overall frozen verdict: FAIL):**
+  - All `5/5` FDS runs (`STOP: FDS completed successfully`) and `5/5` PlumeGraph runs completed `300 s`, and FDS injected the exact prescribed propane fuel mass. Past `240 s`, however, FDS oxygen-limited extinction throttled burning in the two windowless rooms (`office2s_bay`: `-35.0%` frame-peak HRR at `85.2%` combustion efficiency, `min O2 = 9.75%`; `nibs_150_2door`: `-17.7%` at `92.7%` efficiency, `min O2 = 9.40%`), where un-snapped doorways (`snapDoors = false`) also voxelised narrower than nominal width. Default `burnerVapour = 0` released `100%` of the prescribed ramp unconditionally (`+0.2%`), exposing an under-ventilated capability gap on shipped defaults. Evaluating the validation configuration (`burnerVapour = 1`, `snapDoors = true`) on these rooms is queued as a separate follow-up check.
+
+### Solver audit fixes and WebGPU coverage
+
+- **WebGPU `burnerVapour` port (PR #47, `f64bb1f`):** Ported the validation configuration's vapour burner (`burnerVapour = 1`) and `vapourMixing` to WebGPU (closing audit finding `F-01`). Off-state (`burnerVapour = 0`) stays bit-identical; with `burnerVapour = 1`, single-step CPU/GPU parity passes `6/6`, Duplex and Clinic run parity stays within pre-stated bands, and Vienna completes `180 s` on WebGPU. Disclosed open issue: the Office example fails the pre-stated CPU/GPU run-parity check (`1.062` peak HRR ratio, `1.118` untenable nodes), reproducing an existing discrepancy present with `burnerVapour = 0` that is queued for separate diagnosis.
+- **13 direct solver and GPU audit fixes (PR #48, `7a10bfb`):** Landed `13` fixes (`F-02` to `F-05`, `F-08`, `F-10` to `F-13`, `F-15`, `F-17` to `F-19`) with active regression tests in `src/core/auditFindings.test.mjs`, covering WebGPU `supported(sim)` CPU-fallback guards for CPU-only switches, LES initialization and extinction temperature lookup, sprinkler vertical spray-column wrap, sealed-zone fan mass tracking, Class D metal-ash pyrolysis skip, ember ledger accounting, burner term in `stats.hrr`, conservative outer-shell outflow tallies, GPU `surfaceRayStart` fixed-point clamp, LES diffusive heat flux, and thin-grid GPU gas conduction. Default and validation-configuration outputs remain bit-identical (`6` remaining physics switches `F-06`, `F-07`, `F-09`, `F-14`, `F-16`, `F-20` remain `todo` behind off-by-default flags pending full suite evaluation).
 
 ### Sprinkler activation cross-validation
 
@@ -197,7 +214,8 @@ Topologic_Studio/
 └── render.yaml                 Render deployment blueprint for the optional backend
 ```
 
-## Deployment
+## Deployment and CI
 
+- **Pull-request CI gate (PR #49, `8126dcc`):** `.github/workflows/test.yml` runs `npm test`, `npm run lint`, and `npm run build` unconditionally on every pull request (no branch or path filters, preventing stuck required checks). Sprinkler obstruction performance tests (`src/core/sprinklerObstructions.test.mjs`) use baseline-calibrated ratios relative to plain layout plus a `5,000`-obstruction `boxIndex` culling check rather than fixed wall-clock thresholds.
 - **Website (GitHub Pages):** Every push to `main` runs `.github/workflows/deploy-frontend.yml` (gated by unit tests and ESLint), builds with `BASE_PATH=/Topologic_Studio/` and `VITE_API_BASE`, and publishes both the app and `public/docs/`.
 - **Optional backend (Render):** `topologicstudio-backend` runs the Docker image in `topologicpy-web-backend/` defined by `render.yaml`. `.github/workflows/backend-image.yml` builds and tests the image on pushes. The pre-overhaul release is tagged `classic-2026-10-27`.
