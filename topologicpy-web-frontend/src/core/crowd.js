@@ -141,6 +141,7 @@ import { Heap, csr, edgeLengths } from "./route.js";
 import { KIND_DOOR, KIND_FLOOR, KIND_LIFT, KIND_STAIR } from "./lattice.js";
 import { doorCapacity, lognormalFromPercentiles, walkTree } from "./performanceCheck.js";
 import { MAX_VISIBILITY, SIGN_CONSTANT } from "./tenability.js";
+import { simulateGraphCrowd } from "./graphCrowd.js";
 
 /** The SFPE Handbook's hydraulic model (5th ed., 2016, ch. 59, Gwynne and Rosenbaum; doi:10.1007/978-1-4939-2565-0_59). */
 export const SFPE = {
@@ -688,6 +689,8 @@ export function passageSections(
  *   from first[i], count[i] of them, in time order (a gap between two is a wait).
  */
 export function simulateCrowd(graph, opts = {}) {
+  // Pure navigation-graph egress prototype (REPORT-066 / TASK-086), off by default.
+  if (opts.graphMovement) return simulateGraphCrowd(graph, opts);
   const {
     exits = [],
     occupantArea = 9,
