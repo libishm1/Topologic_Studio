@@ -40,8 +40,7 @@ export function TopologyPanel({
       <Section title="Topology">
         {!topology ? (
           <Empty>
-            Load a TopologicPy JSON export, or an IFC file processed server-side,
-            to inspect cells, shells, faces and their graphs.
+            Load a TopologicPy JSON or server-processed IFC to inspect cells, shells, faces, and graphs.
           </Empty>
         ) : (
           <div className="stats">
@@ -79,8 +78,7 @@ export function TopologyPanel({
 
       <Section title="Server-side floor extraction" defaultOpen={false}>
         <p className="field__hint field__hint--about">
-          Applies when an IFC file is processed by the backend rather than loaded
-          into the 3D viewer. Changing these re-runs the extraction.
+          Applies to server-processed IFCs. Changing values re-runs extraction.
         </p>
         <Slider
           label="Minimum tilt"
@@ -123,8 +121,7 @@ export function TopologyPanel({
       <Section title="Selection">
         {!selection ? (
           <Empty>
-            Click a face, edge or vertex to inspect it. Clicking the same spot again
-            walks up the hierarchy: CellComplex, Cell, Shell, Face, Edge, Vertex.
+            Click a face, edge, or vertex to inspect it. Repeat clicks walk up the topology hierarchy.
           </Empty>
         ) : (
           <>

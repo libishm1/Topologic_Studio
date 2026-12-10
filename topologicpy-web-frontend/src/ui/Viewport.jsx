@@ -330,7 +330,7 @@ export function Viewport({
                   Open a building model to find its way out
                 </h1>
                 <p className="welcome__lead">
-                  Load an IFC model or pick an example, run egress and fire spread in one click, and inspect results.
+                  Load an IFC or example to run fire and egress checks in your browser.
                 </p>
               </div>
 
@@ -396,8 +396,8 @@ export function Viewport({
               <div className="dropzone dropzone--compact" data-over={dragOver}>
                 <Icon name="upload" size={24} />
                 <div className="dropzone__copy">
-                  <p style={{ fontWeight: 650, color: "var(--text-primary)" }}>Or drop an .ifc file here</p>
-                  <p style={{ fontSize: 12.5 }}>IFC 2x3, IFC4, or a rooms model (LOD1 / GeoJSON). Stays in your browser.</p>
+                  <p style={{ fontWeight: 650, color: "var(--text-primary)" }}>Drop an .ifc file here</p>
+                  <p style={{ fontSize: 12.5 }}>IFC 2x3/IFC4 or LOD1/GeoJSON. Processed locally.</p>
                 </div>
                 <FileButton accept=".ifc" onFile={onFile} onIntent={onIntent}>
                   Choose a file
@@ -411,7 +411,7 @@ export function Viewport({
                   </summary>
                   <div className="disclosure__body">
                     <p className="welcome__note" style={{ margin: 0 }}>
-                      Studio opens an example and takes each step for you, then stops at the result.
+                      Runs an example step by step and pauses at the result.
                     </p>
                     <ul className="example-grid">
                       {guidedRuns.map((run) => (
@@ -434,18 +434,18 @@ export function Viewport({
 
               {examples?.some((entry) => entry.source) && (
                 <p className="examples__credit">
+                  Credits:{" "}
                   {examples
                     .filter((entry) => entry.source)
                     .map((entry, i) => (
                       <React.Fragment key={entry.id}>
-                        {i > 0 && " "}
-                        {entry.name}:{" "}
-                        <a href={entry.source} target="_blank" rel="noreferrer">
-                          {entry.credit}
+                        {i > 0 && " · "}
+                        <a href={entry.source} target="_blank" rel="noreferrer" title={entry.credit}>
+                          {entry.name}
                         </a>
                       </React.Fragment>
-                    ))}{" "}
-                  The other examples are generated for Studio and are CC0.
+                    ))}
+                  . Others CC0; full citations in Methods.
                 </p>
               )}
             </section>
@@ -472,8 +472,7 @@ export function Viewport({
             <h2>The 3D viewer could not start</h2>
             <p>{initError}</p>
             <p style={{ fontSize: 12 }}>
-              This usually means WebGL is unavailable or the web-ifc WASM files are
-              missing from <code>public/wasm/</code>. Run <code>npm run sync-assets</code>.
+              Check WebGL support and verify <code>public/wasm/</code> via <code>npm run sync-assets</code>.
             </p>
           </div>
         </div>
@@ -553,7 +552,7 @@ export function Viewport({
                       ))}
                     </span>
                     <span className="legend__note">
-                      {heatLegend.note ?? "An index scaled to read in °C, not a measured temperature."}
+                      {heatLegend.note ?? "Model index scaled in °C, not measured temperature."}
                     </span>
                     {/* Flamescapes heat: the fixed ramp or one fitted to the run, the colours only. */}
                     {heatLegend.fit && (
@@ -576,10 +575,10 @@ export function Viewport({
                         {Math.round(deadlineLegend.max)} {deadlineLegend.unit ?? "s"}
                       </span>
                     </span>
-                    <span className="legend__note">{deadlineLegend.note ?? "Latest time to leave and still get out within the dose limit."}</span>
+                    <span className="legend__note">{deadlineLegend.note ?? "Latest safe departure within the dose limit."}</span>
                     <span className="legend__note">
                       <span className="legend__swatch legend__swatch--inline legend__none" aria-hidden="true" />
-                      {deadlineLegend.noneNote ?? "Grey: no departure on the grid gets out within the dose limit."}
+                      {deadlineLegend.noneNote ?? "Grey: no departure meets the dose limit."}
                     </span>
                   </div>
                 )}
@@ -648,7 +647,7 @@ export function Viewport({
 
       {/* Dr Jabi, 2026-11-25: a standing disclaimer in the lower right. */}
       <p className="disclaimer" role="note">
-        Experimental research tool, not tested for life-safety decisions. Use at your own risk.
+        Experimental research tool; not for code compliance or life-safety. Stated scope only.
       </p>
     </main>
   );

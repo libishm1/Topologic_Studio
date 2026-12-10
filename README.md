@@ -7,7 +7,7 @@ Topologic Studio is a browser-based research tool for fire and egress analysis o
 
 ![Results step on Duplex apartment showing a PlumeGraph 3D fire run, egress and hazard-aware routes, and people walking to the exits in sync with the fire](docs/images/results-walk-with-fire.gif)
 
-> **Experimental research tool.** Topologic Studio is not validated for life-safety decisions or regulatory compliance. Use it for research, screening, and comparison only.
+> **Research tool.** Not for code compliance or life-safety design. Results apply only within the stated calibration scope (see "What is calibrated and what is not" below and Methods in the app).
 
 ---
 
@@ -109,7 +109,7 @@ Every number below is traceable to the repository's calibration reports and vali
 
 ### Disclaimer
 
-Topologic Studio is an **experimental research tool** and is **not validated for life-safety decisions**, building code sign-off, or emergency planning.
+Topologic Studio is a **research tool**, **not for code compliance or life-safety design**. Results apply only within the stated calibration scope above and in Methods.
 
 ---
 

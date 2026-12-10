@@ -41,8 +41,7 @@ export function AppCrash({ error, reset }) {
         <div className="placeholder__card">
           <h2>Studio stopped</h2>
           <p>
-            Something went wrong and the page could not go on. Your settings are kept; an open model has to be
-            opened again.
+            An error interrupted Studio. Settings are kept; reopen your model.
           </p>
           <p className="mono">{error?.message || String(error)}</p>
           <div className="row">
