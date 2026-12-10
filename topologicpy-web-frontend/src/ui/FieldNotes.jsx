@@ -132,8 +132,7 @@ export function FieldNotesDialog({ open, onClose, found, hints, onHints, onReset
           </Button>
         </div>
         <p className="field__hint">
-          Things to find out about a building as you work through the steps. Each is a question until you find the answer in the app; then it is
-          written down here, with what you found.
+          Questions to answer as you inspect a building. Each fills in once discovered.
         </p>
         <ol className="field-notes__list">
           {FIELD_NOTES.map((note) => {

@@ -146,12 +146,11 @@ export function CoresNotice({ cores, stats, storeys, useLifts }) {
       {rows.length > 0 && <KeyValue entries={rows} />}
       {assumed.length > 0 && (
         <p className="field__hint field__hint--about">
-          A stair whose treads are not in the model is walked along an assumed dog-leg line inside its footprint, with 175 mm risers and 280 mm goings, so a
-          route through it is about as long as the stair. Its width and landings are not known.
+          Stairs without treads use an assumed dog-leg line (175 mm risers, 280 mm goings); width and landings are unknown.
         </p>
       )}
       {lifts.length > 0 && !useLifts && (
-        <p className="field__hint field__hint--about">Lifts are not used in a fire unless they are evacuation lifts. Turn them on in the graph settings to route through them.</p>
+        <p className="field__hint field__hint--about">Lifts are excluded in a fire by default; enable in graph settings to route through them.</p>
       )}
       {storeys > 1 && !joined && (
         <Notice tone="warning">
@@ -191,13 +190,12 @@ export function EgressCheck({ semantics }) {
       />
       {doors.length > 0 && !exits.length && (
         <Notice tone="warning">
-          <strong>No exit doors in the file.</strong> No door is flagged as an exit (Pset_DoorCommon FireExit or IsExternal) or has an external space boundary, so
-          exits fall back to doors with floor on one side. Check them, or pick the exit yourself.
+          <strong>No exit doors flagged.</strong> No door has FireExit/IsExternal flags or external space boundaries; falling back to single-sided doors. Verify or pick an exit.
         </Notice>
       )}
       {!doors.length && (
         <Notice tone="warning">
-          <strong>No doors in the file.</strong> Rooms connect only through gaps the walls leave; a route may not find a way out.
+          <strong>No doors in file.</strong> Rooms connect only through wall gaps; routes may fail.
         </Notice>
       )}
     </>
@@ -240,8 +238,7 @@ export function ElementIdentification({ identification, onIdentify, onIdentifyBy
   return (
     <Disclosure summary="What the elements are">
       <p className="field__hint field__hint--about">
-        Each element by its IFC class where the exporter typed it. Generic ones (IfcBuildingElementProxy and the like), as furniture and appliances often
-        arrive, by their name, else by their size.
+        Typed by IFC class; generic proxies use name, then bounding-box size.
       </p>
       <Button block busy={identification?.busy} onClick={onIdentify}>
         Identify elements
@@ -264,10 +261,8 @@ export function ElementIdentification({ identification, onIdentify, onIdentifyBy
                     : `Identify ${fmt(open)} by shape (IFCNet)`}
               </Button>
               <Notes summary="About the classifier">
-                IFCNet&apos;s point-cloud network (Emunds et al. 2021) looks at the shape of each element the name could not place, and its answer replaces
-                the size&apos;s when it is at least 90% sure. The first use downloads 4.5 MB (the model from this site, onnxruntime-web from jsDelivr) and
-                takes about 0.2 s an element.
-                {identification.shapeRun && ` It identified ${fmt(identification.byShape)}; the rest keep the rules' answer.`}
+                IFCNet (Emunds et al. 2021) classifies unnamed proxies by shape when confidence is at least 90%. First run downloads 4.5 MB (~0.2 s/element).
+                {identification.shapeRun && ` Identified ${fmt(identification.byShape)}; others kept rule labels.`}
               </Notes>
             </>
           )}
@@ -316,8 +311,7 @@ export function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, 
   return (
     <Disclosure summary="Describe this model" onToggle={onOpen}>
       <p className="field__hint field__hint--about">
-        A short description of the building, its ways out and its fire, written by a language model from the facts Studio has worked out from the IFC and
-        its own simulations, and from nothing else. It grows as you go: describe again after building the graph, finding a route or running a fire.
+        Summarises this building and run from Studio&apos;s computed facts only. Re-run after graph, route, or fire updates.
       </p>
       <div className="field">
         <div className="field__label">
@@ -337,10 +331,10 @@ export function DescribeModel({ describe, onDescribe, onStop, onEngine, onOpen, 
           {engine === "device"
             ? deviceNote
             : describe.cloud
-              ? `The facts below are sent to the site's describer on Cloudflare Workers AI, which says it neither keeps nor trains on them; the IFC itself is not sent.${
-                  TURNSTILE_SITE_KEY ? " Cloudflare's check that you are human comes first; it rarely needs a click." : ""
+              ? `Sends only the facts below (not the IFC) to Cloudflare Workers AI; not stored or used for training.${
+                  TURNSTILE_SITE_KEY ? " Includes a quick Turnstile check." : ""
                 }`
-              : "This site has no Cloudflare describer set up yet (cloudflare/describe-worker in the repository)."}
+              : "Cloudflare describer not configured (see cloudflare/describe-worker)."}
         </p>
       </div>
       <Disclosure summary="The facts it is given">
@@ -400,8 +394,7 @@ export function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
         ]}
       />
       <p className="field__hint field__hint--about">
-        Drawn as rooms: walls 0.2 m thick on the rooms&apos; outlines, slabs under each floor, stairs as treads along their walking lines. Shafts, voids
-        and tanks are not walked in.
+        Drawn from room outlines (0.2 m walls), floor slabs, and stair lines. Shafts, voids, and tanks are excluded.
       </p>
       {warnings.length > 0 && (
         <Notice tone="warning">
@@ -417,7 +410,7 @@ export function RoomsModel({ model, file, modelInfo, semantics, onExport }) {
         <Button block onClick={onExport}>
           Export as a GeoJSON plan
         </Button>
-        <p className="field__hint field__hint--about">Rooms, doors, stairs and storeys in plan metres, the format Studio reads back and other tools can edit.</p>
+        <p className="field__hint field__hint--about">Plan-metre GeoJSON of rooms, doors, stairs, and storeys for Studio or external editors.</p>
       </div>
     </>
   );
@@ -478,10 +471,10 @@ export function ModelPanel({
             />
             <p className="field__hint">
               {modelInfo.prepared
-                ? "This example was converted when the site was built, so it opened without reading the IFC. Its exit flags and storeys were read then too."
+                ? "Pre-converted at build time (geometry, exit flags, and storeys included)."
                 : modelInfo.cached
-                  ? "The geometry, exit flags and storeys came from the local cache, without reading the IFC again."
-                  : "Converted and cached: opening this file again skips the conversion, and keeps the exit flags and storeys read from it."}
+                  ? "Loaded from local browser cache."
+                  : "Converted and cached locally for faster reloads."}
             </p>
             <EgressCheck semantics={studio.semantics} />
             <ElementIdentification identification={identification} onIdentify={onIdentify} onIdentifyByShape={onIdentifyByShape} />
@@ -539,8 +532,7 @@ export function ModelPanel({
 
       <Section title="Rooms models (LOD1)" defaultOpen={false}>
         <Notes summary="About rooms models">
-          A building as rooms, storeys, doors and stairs, with no IFC: a TopologicPy LOD1 export (the CellComplex JSON, with its circulation and
-          adjacency graphs chosen together with it) or a GeoJSON plan. The graph, routes, code check and both fire models run on it as on an IFC.
+          Room-level models without IFC: TopologicPy LOD1 JSON or GeoJSON plan. Supports routing, code checks, and fire models.
         </Notes>
         <FileButton accept=".json,.geojson" multiple onFile={onOpenRooms}>
           Open a rooms model
@@ -570,11 +562,11 @@ export function ExportTopologic({ onExport, disabled, withRun, onExportTable }) 
         Export for TopologicPy (JSON)
       </Button>
       <p className="field__hint">
-        The walkable graph in the IFC&apos;s own coordinates, with the route
+        Walkable graph and route in IFC coordinates
         {withRun
-          ? " and, per node, the fire's readings over time (gas temperature, visibility, CO, and soot, CO₂ and O₂ when recorded), the tenability index, its doses and when it reached 1"
+          ? ", plus per-node fire series (temperature, visibility, CO, optional soot/CO₂/O₂, tenability, and doses)"
           : ""}
-        , as the JSON TopologicPy reads with <code>Graph.ByJSONFile</code>.
+        , readable via TopologicPy <code>Graph.ByJSONFile</code>.
       </p>
       {withRun && onExportTable && (
         <>
@@ -582,8 +574,7 @@ export function ExportTopologic({ onExport, disabled, withRun, onExportTable }) 
             Export the run as a table (CSV)
           </Button>
           <p className="field__hint field__hint--about">
-            One row per node per frame: place, kind, time, every reading and measure, the doses and the tenability index. Gzipped; ready for
-            pandas or a machine-learning pipeline.
+            Gzipped CSV: one row per node and frame with readings, doses, and tenability.
           </p>
         </>
       )}
@@ -718,10 +709,7 @@ export function NavigationCheckSection({ studio, onRun }) {
   return (
     <Section title="Cross-check with TopologicPy" defaultOpen={false} badge={navCheck ? pct(navCheck.studio_covered) : null}>
       <Notes summary="How it works">
-        TopologicPy&apos;s <code>Navigation</code> class builds its own walkable graph from the IFC, an
-        independent estimate of the same space: where the two disagree, one of them is wrong about the
-        building. The IFC is uploaded and parsed on the server, which takes seconds here and up to a
-        minute on a small host.
+        Uploads the IFC to the server to build an independent TopologicPy <code>Navigation</code> graph for comparison.
       </Notes>
       <NumberField
         label="Grid spacing (m)"
@@ -817,8 +805,7 @@ export function LinkedModels({ linked, onAdd, onAlign, onRemove }) {
   return (
     <Section title="Second model (MEP, structure)" defaultOpen={false} badge={list.length ? `${list.length} added` : null}>
       <Notes summary="How it works">
-        An MEP or structural IFC of the same building. It is drawn in this model&apos;s frame and checked against it; its sprinklers, ducts and beams are
-        used by the sprinklers in step 4. The graph and the fire&apos;s walls stay this model&apos;s.
+        Loads an MEP or structural IFC in this model&apos;s frame for sprinklers, ducts, and beams. Graph and fire walls stay from this model.
       </Notes>
       <FileButton accept=".ifc" onFile={onAdd} disabled={Boolean(busy)}>
         {busy ? `Adding ${busy}...` : "Add a model"}
@@ -1051,16 +1038,13 @@ export function CodeCheck({ code, settings, setSettings, onRun, onShow, ready })
   return (
     <Section title="Code check" guide="checks.html#code" defaultOpen={false}>
       <Notes summary="The codes and their values">
-        Offices (occupancy group B). Each limit is the stricter of the Saudi Fire Code SBC 801-CR-2018 (Chapter 10, means of egress) and the
-        International Building Code 2021, so a pass meets both; SBC 2024 replaces the 2018 values when its text is available, and the high-rise
-        provisions are the IBC&apos;s until SBC 201 is read. Distances are walked on the graph to the nearest exit out of the building, or, above and
-        below it, to the nearest stair; the occupant load uses the walkable area, a lower bound.
+        Office (Group B) egress limits: stricter of SBC 801-CR-2018 (Ch. 10) and IBC 2021. Travel is measured on the graph to nearest exit or stair; occupant load uses walkable area (lower bound).
       </Notes>
       <Toggle
         label="Automatic sprinklers (synced with Run)"
         checked={settings.codeSprinklered}
         onChange={(codeSprinklered) => setSettings({ codeSprinklered })}
-        hint="Sprinklers allow longer walks (90 m against 60 m) and exits closer together (1/3 of the diagonal against 1/2). Synced with the Sprinklers switch in Run."
+        hint="Extends travel limit (90 m vs 60 m) and allows closer exits (1/3 vs 1/2 diagonal). Synced with Run."
       />
       <Button block disabled={!ready} onClick={onRun}>
         Check the egress
@@ -1103,10 +1087,10 @@ export function CodeCheck({ code, settings, setSettings, onRun, onShow, ready })
             label="Show the distance to spare on the graph"
             checked={Boolean(code.shown)}
             onChange={onShow}
-            hint="Red where a place is at or over the walking-distance limit, yellow where it is well within; grey where no exit can be reached on its storey."
+            hint="Red: at/over limit; yellow: well within; grey: no exit reachable."
           />
           <p className="field__hint">
-            Not checked yet: the common path of travel, dead ends, stair widths and capacity, and whether each stair is enclosed. {result.limits.source}.
+            Not checked: common path, dead ends, stair widths/capacity, stair enclosure. {result.limits.source}.
           </p>
         </>
       )}
@@ -1256,17 +1240,14 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
   return (
     <Section title="Performance check (with the fire)" guide="checks.html#performance" defaultOpen={false}>
       <Notes summary="How it works">
-        Performance-based: each place passes when someone there can wait for detection, the alarm, the 99th percentile of pre-movement
-        time and any queue at the doors, and still get out with a dose under the limit, with the margin the criterion asks. It reads the
-        escape-deadline map of the forecast (Simulate step, Plan with the forecast); every check joins a report of fires. Evidence for an
-        alternative method (SBC 801-CR-2018 104.9) beside the code check, not a replacement for it.
+        Checks whether each node&apos;s forecast deadline (ASET) exceeds detection, alarm, 99th-percentile pre-movement, and door queues (RSET) by the selected margin. Screening check only, not code sign-off.
       </Notes>
       <SelectField label="Occupants" value={settings.perfOccupancy} onChange={choose} options={RSET_PRESETS.map((p) => ({ value: p.id, label: p.label }))} hint={preset.source} />
       <Toggle
         label="Detection from the fire run's smoke"
         checked={settings.perfDetectionFromRun}
         onChange={(perfDetectionFromRun) => setSettings({ perfDetectionFromRun })}
-        hint="With a PlumeGraph fire: when the smoke reaches a smoke detector's optical density, 0.097 per metre, at virtual detectors under the ceiling 7.0 m from the fire, or as far as its room allows (NZ C/VM2 Table 3.2.2.2). Otherwise the time below."
+        hint="PlumeGraph: virtual ceiling detectors (7 m from fire) at 0.097/m optical density (NZ C/VM2). Otherwise uses the value below."
       />
       <div className="grid-2">
         <NumberField label="Detection (s)" value={settings.perfDetection} min={0} max={1800} step={5} onChange={(v) => setSettings({ perfDetection: Math.max(0, v ?? DEFAULT_SETTINGS.perfDetection) })} />
@@ -1288,7 +1269,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
         label="Queues at doors"
         checked={settings.perfQueues}
         onChange={(perfQueues) => setSettings({ perfQueues })}
-        hint="Occupants on every place walk to the nearest exit and queue at each door on the way: 1.32 persons a second per metre of the door's width less 0.15 m a side (NZ C/VM2 3.5.3). Widths from the IFC; 0.813 m, the code's least clear width, where it gives none (people leaving and the slime mould take the width of the door's geometry instead)."
+        hint="Queues at 1.32 p/(s m) of effective door width (IFC width or 0.813 m default, minus 0.15 m per side; NZ C/VM2)."
       />
       {settings.perfQueues && (
         <NumberField label="Floor area per occupant (m²)" value={settings.perfOccupantArea} min={0.3} max={100} step={0.5} onChange={set("perfOccupantArea")} hint={preset.load} />
@@ -1297,7 +1278,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
         label="Also with the exit nearest the fire blocked"
         checked={settings.perfBlockedExit}
         onChange={(perfBlockedExit) => setSettings({ perfBlockedExit })}
-        hint="Planning makes a second deadline map without that exit, about doubling the map's time; judged as a sensitivity case (SFEG 2025 test 5). Plan again after switching it on."
+        hint="Adds a second deadline map without that exit (~2x planning time; SFEG 2025 sensitivity case). Re-plan after enabling."
       />
       <SelectField
         label="Criterion"
@@ -1370,10 +1351,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
             <p className="field__hint">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
           )}
           <Notes summary="How the times are worked out">
-            ASET from the forecast (ISO 13571 dose against the limit set under Clock, speed and limits), RSET as detection, alarm,
-            pre-movement (a log-normal through the two percentiles, PD 7974-6), the walk with no fire and any queue. The margin is ASET less
-            RSET at the 99th percentile. One walking speed; time in a queue is added to RSET as in a hand calculation, without its own dose;
-            the room of fire origin is judged like any other place.
+            ASET comes from the forecast (ISO 13571 dose limit); RSET sums detection, alarm, 99th-percentile pre-movement (PD 7974-6), walk time, and door queues. Single walk speed; fire room judged like other spaces.
           </Notes>
         </>
       )}
@@ -1416,8 +1394,8 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
           )}
           <p className="field__hint">
             {canAddFires
-              ? "Two fires a storey, one next to an exit and one farthest from the exits (at most eight), each planned with its own deadline map and checked with the settings above."
-              : "With a PlumeGraph fire a run takes minutes: move the fire, plan again and check; each fire joins the report."}
+              ? "Tests up to 8 fires (2 per storey: near and far from exits) using current settings."
+              : "PlumeGraph runs take minutes: move the fire, re-plan, and check to add each fire to the report."}
           </p>
           {report.length > 0 && (
             <div className="grid-2">
@@ -1538,21 +1516,21 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
             ]}
             hint={
               settings.crowdChoice === "quickest"
-                ? "Each weighs every exit out of the building, the walk there against the queue ahead of them at that door, and turns to a free door where the ways part when it is clearly quicker."
-                : "Each walks to the nearest exit and waits in its queue, even while another door stands free."
+                ? "Weighs walk time plus door queue at each exit; switches where routes fork."
+                : "Walks to the nearest exit and queues there."
             }
           />
           <Toggle
             label="Corridors and stairs limit the flow"
             checked={settings.crowdPassageFlow}
             onChange={(crowdPassageFlow) => setSettings({ crowdPassageFlow })}
-            hint="A corridor up to 3 m wide and a stair pass at most the SFPE flow for their width: 0.79 persons a second for a 1 m corridor, 0.71 for a 1 m stair. A stair takes its real width from the model; a corridor's is counted in graph nodes, so to about half a metre. Off, only doors limit the flow."
+            hint="Caps corridors (0.79 p/(s m)) and stairs (0.71 p/(s m)) by width (SFPE). Off: doors only."
           />
           <Toggle
             label="Walking speed varies over time"
             checked={settings.crowdFluctuate}
             onChange={(crowdFluctuate) => setSettings({ crowdFluctuate })}
-            hint="Each person's speed drifts about their own and recovers within a few seconds, as Corbetta et al. (2017) measured 72,376 walkers' does: a spread of about 16 %."
+            hint="Individual speed drifts (~16% spread, Corbetta et al. 2017)."
           />
           <SelectField
             label="Step randomness"
@@ -1567,7 +1545,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
             hint={
               settings.crowdSteps === "exact"
                 ? null
-                : "Each step is drawn as the floor-field model draws it (Kirchner and Schadschneider 2002): a step nearer the exit is likelier, but people sometimes step aside or hesitate, the more so the smaller kS."
+                : "Floor-field step choice (Kirchner & Schadschneider 2002); smaller kS adds more hesitation."
             }
           />
           {(settings.crowdFluctuate || settings.crowdSteps !== "exact") && (
@@ -1576,7 +1554,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               value={String(settings.crowdRuns)}
               onChange={(value) => setSettings({ crowdRuns: Number(value) })}
               options={[1, 3, 5, 10].map((r) => ({ value: String(r), label: r === 1 ? "One" : `${r} seeds` }))}
-              hint="With randomness one run is one sample: the view plays the first, and the notice gives the range over the rest (3 at most on a phone)."
+              hint="Plays the first seed and reports the range across the rest (max 3 on phones)."
             />
           )}
           <Toggle
@@ -1608,7 +1586,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
             label="Agents leave at exits"
             checked={settings.crowdLeaveAtExit !== false}
             onChange={(crowdLeaveAtExit) => setSettings({ crowdLeaveAtExit })}
-            hint="People fade out once they pass an exit door instead of standing in a gathering circle outside. Turn off to show gathering places outside each exit."
+            hint="Fade out at exit doors. Turn off to show outside gathering areas."
           />
           {settings.crowdLeaveAtExit === false && (
             <>
@@ -1616,7 +1594,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 label="Full gathering places clear"
                 checked={settings.crowdShelterOn}
                 onChange={(crowdShelterOn) => setSettings({ crowdShelterOn })}
-                hint="A gathering place holds only what its area takes, about 0.64 m² a person standing; once it is full, the earliest there fade away as newcomers arrive."
+                hint="Capacity is ~0.64 m²/person; oldest arrivals fade out once full."
               />
               {settings.crowdShelterOn && (
                 <SelectField
@@ -1675,16 +1653,9 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               {crowd.gpu && <p className="field__hint">Moved and drawn on the GPU: {crowd.gpu}.</p>}
               <Notes summary="How people move">
                 {result.choice === "quickest"
-                  ? "Each person takes the exit that gets them out soonest: the walk there, or the people ahead of them through it at the flow seen at its door, whichever is longer, looked at again every 2 s, as Pathfinder's “locally quickest” door choice weighs a door. "
-                  : "Each person heads for the nearest exit by the shortest walk (the “nearest exit” choice that gave the shortest times in Carrera et al. 2019). "}
-                Each holds one place of the graph at a time, as a cell of a floor-field model does
-                (Burstedde et al. 2001), stepping round whoever is ahead. Speeds spread about 1.19 m/s and slow as the crowd
-                thickens, at most 0.92 m/s down stairs and 0.69 m/s up them, and each door passes people at its own width&apos;s
-                capacity (SFPE Handbook): the IFC&apos;s width, else the width of the door&apos;s geometry, else 0.9 m (the performance
-                check&apos;s queues take 0.813 m where the IFC gives none). Everyone sets off within 10 s of the plan&apos;s departure time: the performance check,
-                not this animation, models how long people take to start. Checked against the RiMEA and NIST TN 1822 test cases
-                (16 of 18 pass; dense corridors and single file still run fast): an illustration of the walk out, not an
-                evacuation model to quote.
+                  ? "Chooses the locally quickest exit (re-checked every 2 s, Pathfinder style). "
+                  : "Walks to the nearest exit (Carrera et al. 2019). "}
+                One agent per graph node (Burstedde et al. 2001) at SFPE hydraulic speeds (1.19 m/s flat, 0.92 m/s down stairs, 0.69 m/s up) and IFC door widths (0.9 m default), with a 10 s departure stagger. Illustrative crowd model, not a calibrated evacuation tool.
               </Notes>
             </>
           )}
@@ -1726,8 +1697,7 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
   return (
     <Section title="Slime mould" guide="people-and-slime.html#slime" badge={result ? "grown" : "research"} defaultOpen={false}>
       <p className="field__hint field__hint--about">
-        Slime mould agents (Jones&apos;s <em>Physarum</em> model) grow over the walkable graph towards the exits. Their trail, drawn yellow,
-        shows which corridors and stairs the building&apos;s escape leans on; the route from the start keeps to it.
+        <em>Physarum</em> agents (Jones 2010) grow yellow escape trails toward exits, highlighting main circulation paths.
       </p>
       <p className="field__hint">Floor area per occupant: {settings.perfOccupantArea} m² (set in Performance check), for the bottlenecks&apos; people.</p>
       <SelectField
@@ -1745,8 +1715,8 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
             : !fireReady
               ? "Start a fire in Run first; a PlumeGraph run must have finished."
               : settings.slimeFire === "soft"
-                ? "On the fire's clock: a place's smoke holds the slime back from 30 s before the fire makes it untenable, its trail fading faster there and the way out going round it at a cost, but never walled off."
-                : "Every place the fire makes untenable during its run is a wall: with a large fire little may be left to grow in."
+                ? "Smoke repels agents starting 30 s before untenability, raising cost without fully walling nodes off."
+                : "Untenable nodes become solid walls during growth."
         }
       />
       <div className="grid-2">
@@ -1762,31 +1732,31 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
           label="Desire lines"
           checked={settings.slimeDesire}
           onChange={(slimeDesire) => setSettings({ slimeDesire })}
-          hint="The slime's ways out from every part of the floor, along its tubes: dark over the yellow, thicker where more of them bundle, with arrows towards the exits."
+          hint="Dark bundled paths along the trail showing main flow toward exits."
         />
         <Toggle
           label="Bottlenecks"
           checked={settings.slimeBottlenecks}
           onChange={(slimeBottlenecks) => setSettings({ slimeBottlenecks })}
-          hint="Crimson, larger the worse: where the people the desire lines carry (one per occupant area) would take longest to pass at 1.3 persons a second a metre: a door's width from the IFC, else from its geometry; elsewhere twice the clearance from the walls."
+          hint="Crimson markers sized by estimated queue time (1.3 p/(s m) across door or passage width)."
         />
         <Toggle
           label="Dead ends"
           checked={settings.slimeDeadEnds}
           onChange={(slimeDeadEnds) => setSettings({ slimeDeadEnds })}
-          hint="Dark red: places with one way out for longer than the IBC 2021 dead-end limit (6.1 m; 15.2 m sprinklered, as the code check's setting says) before a second, separate way out opens. The code's limit is for corridors; for rooms it is a reference."
+          hint="Dark red: single-exit runs over the IBC 2021 corridor limit (6.1 m, or 15.2 m sprinklered)."
         />
         <Toggle
           label="Corridors it abandoned"
           checked={settings.slimeAbandoned}
           onChange={(slimeAbandoned) => setSettings({ slimeAbandoned })}
-          hint="Grey: where the slime went early and left no trail late, the branches it explored and gave up: corridors that look like ways out and are not."
+          hint="Grey: branches explored early then abandoned."
         />
         <Toggle
           label="Centre lines of rooms and corridors"
           checked={settings.slimeMedial}
           onChange={(slimeMedial) => setSettings({ slimeMedial })}
-          hint="In cyan, the floor's medial axis: the line through each room and corridor furthest from its walls (the robot planner's roadmap of most clearance). Where the desire lines leave it, the slime takes another line than the geometry centres."
+          hint="Cyan: floor medial axis (furthest from walls) for comparison with desire lines."
         />
       </Disclosure>
       {slime?.error && <Notice tone="warning">{slime.error}</Notice>}
@@ -1838,27 +1808,16 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
           </p>
           <Notes summary="Why they differ">
             <ul className="notes__list">
-              <li>
-                The slime is a traffic map, not a route for each room: most of its trail runs on shortest walks, but it draws only the busy
-                ones, and the walks from rooms few people leave from stay faint.
-              </li>
-              <li>
-                Exits: each agent senses 3 links ahead, so near a junction or a door it can turn towards another exit than the nearest. The
-                split runs from 0, as the floor&apos;s nearest exits share it, to 1, wholly apart.
-              </li>
-              <li>
-                Walls: one agent fits on a node, so the lane along a wall and round a corner, where the shortest walks run, fills up and the
-                others pass beside it.
-              </li>
-              <li>The trail itself, the desire, barely matters at its default weight: the walk to the exits leads.</li>
+              <li>Traffic map, not per-room routing: only busy paths stay bright.</li>
+              <li>3-link lookahead can steer agents toward an alternate exit near junctions (0 = same split, 1 = disjoint).</li>
+              <li>One agent per node pushes dense traffic slightly off wall corners.</li>
+              <li>Exit distance dominates over trail weight at default settings.</li>
             </ul>
           </Notes>
         </>
       )}
       <Notes summary="How it works">
-        After Jones (2010) and Jones and Saeed (2007): the agents sense ahead and to either side, turn towards the strongest, step and
-        lay trail, which spreads and fades; walls absorb it. Here the exits also draw by the walking distance to them, so far rooms keep a
-        way out. An illustration of where the escape concentrates, not an evacuation model to quote.
+        Jones (2010) Physarum agents sense and deposit decaying trails while exits pull by walk distance. Illustrative traffic map, not a calibrated evacuation model.
       </Notes>
     </Section>
   );
@@ -2388,14 +2347,10 @@ const FLAMESCAPES_MODELS = [
 
 /** What the Flamescapes solver leaves out, shown with its controls (Methods has more). */
 export const FLAMESCAPES_LIMITS =
-  "A browser version of a graphics fire solver: grid cells of 0.2 to 0.45 m, not centimetres, so flames and " +
-  "thin walls are coarse; room contents are a statistical fire load, not the model's furniture; walls and slabs " +
-  "do not burn; doors and windows as set above. Heated gas expands and the transport keeps its mass and heat; " +
-  "a room sealed by closed doors pressurises and leaks; an opening narrower than about a cell closes; the " +
-  "grid's sides are open to outside air, so a large model clipped round the fire is never fully closed. It " +
-  "shows how heat and smoke may move through this building; it is not a fire engineering model. " +
+  "Coarse 0.2 to 0.45 m grid (not engineering CFD): statistical room fire load, non-burning walls/slabs, " +
+  "open domain sides on clipped models. " +
   validationSummary() +
-  " The tests had their own walls, conducted in layers; the app's walls are stone.";
+  " Default walls are lumped stone (validation tests used layered walls).";
 
 /** What grid a run was built on, for its card's note (flamescapes.worker.js describe). */
 function gridNote(c) {
@@ -2435,10 +2390,8 @@ function itemLine(design, summary, horizon) {
 
 /** What the two-zone model leaves out (specification section 8), shown with every result. */
 const ZONE_LIMITS =
-  "Pre-flashover correlations (MQH) for rooms of ordinary size; one fire; doors open; no ceiling jet, radiant heat, " +
-  "toxic gases or visibility beyond the smoke layer's height; smoke spreads one way, outward from the fire room; " +
-  "lower layers at ambient. It ranks routes and deadlines under these assumptions, and is not a substitute for CFAST, " +
-  "FDS or an engineer's assessment.";
+  "Pre-flashover MQH room correlations (doors open, one fire, ambient lower layer; no ceiling jet, radiation, or gases). " +
+  "Screening tool only, not a substitute for CFAST, FDS, or engineering analysis.";
 
 export function RerouteResult({ dynamicPath, step }) {
   const unsafe = dynamicPath.found === false;
@@ -2710,10 +2663,9 @@ export function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
   return (
     <Section title="Escape deadlines and forecast routes" id="forecast" guide="fire-and-smoke.html#forecast" badge={forecastPlan.result?.earliest ? "planned" : null}>
       <p className="field__hint">
-        Runs the fire to its last step first, then routes with the state each point will be in when you would reach it,
-        and works out how long you can wait before leaving.
-        {zone && " The fire is the two-zone room model chosen above: gas temperatures in degrees C, on a clock in seconds."}
-        {flamescapes && " The fire is the PlumeGraph run, on its own clock and with the limits under PlumeGraph settings."}
+        Pre-computes the fire to route against arrival-time conditions and map escape deadlines.
+        {zone && " Uses the two-zone room model (gas °C, clock in s)."}
+        {flamescapes && " Uses the PlumeGraph run clock and limits."}
       </p>
       {exits?.final.length > 0 && (
         <Choices
@@ -3029,9 +2981,7 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
               {sprinklerLine(combustion.sprinklers, combustion.sprinklerSummary)}
               <span className="field__hint">
                 {" "}
-                Cross-validated against 29 measured tests (71 heads, walls at 10 W/(m² K)), the estimate opens the first head at a median 0.96 to 1.10 of the measured time, about a tenth late in a small
-                closed room. With the first item as a design fire, heads in rooms of ordinary height open at tens to a few hundred kW. The
-                late bound is not a time to quote.
+                Cross-validated on 29 tests (71 heads, 10 W/(m² K) walls): median first-head time 0.96 to 1.10x measured (~10% late in small rooms). Late bound is indicative only.
               </span>
             </dd>
           </div>
@@ -3159,7 +3109,7 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
             : ""}
         {gridNote(combustion)}
         {combustion.clipped
-          ? " The model is larger than the grid allows, so the grid covers the area round the fire; its sides are open to outside air, so smoke that reaches them leaves the run even where they cut through the building, and nodes outside it read as clear air."
+          ? " Model exceeds grid budget: domain is clipped around the fire with open sides; outside nodes read clear air."
           : ""}
       </Notes>
     </section>
@@ -3174,9 +3124,7 @@ export function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
   return (
     <Disclosure summary="Likely ignition points">
       <p className="field__hint field__hint--about">
-        Where a fire most often starts, matched in this model by class, type, name or room, and ranked by each
-        cause&apos;s share of fire deaths (residential: US homes 2019-2023). Sources in the Methods page and{" "}
-        <code>wiki/research/ignition-sources-2026-11-05.md</code>.
+        Matched by IFC class, name, or room and ranked by fire-death share (US homes 2019-2023). Sources in Methods.
       </p>
       <SelectField
         label="Occupancy"
@@ -3706,18 +3654,14 @@ export function SimulatePanel({
               />
             )}
             <Notes summary="Openings and the smoke">
-              For the smoke only: a route still goes through every door. A closed door or window is airtight and never breaks or burns through, so
-              smoke leaves the building only through open doorways and open windows. Real ones leak at their gaps and glass can fail in a hot layer,
-              so a run with everything closed keeps the most smoke in its rooms. Running ventilation joins
-              every air terminal in the model (IfcAirTerminal) through one well-mixed duct volume, the case that spreads smoke furthest: which
-              system a terminal belongs to is not read, and 100 L/s a terminal is an assumption, not a measured value.
+              Affects smoke only; routes still use all doors. Closed doors and windows are airtight and never break. Running ventilation mixes all IFC air terminals in one duct volume at an assumed 100 L/s each.
             </Notes>
             <SelectField
               label="Fire solver"
               value={settings.flamescapesSolver}
               onChange={(flamescapesSolver) => setSettings({ flamescapesSolver })}
               options={Object.entries(SOLVERS).map(([value, s]) => ({ value, label: s.label }))}
-              hint="The current solver uses the validation configuration (non-conserving baseline; mass conservation stays off by default); held-out measured room fires support selected thermal quantities, and each run's card says what holds on its own cells. The previous one, as the site ran it until 2026-11-12, is kept to compare with: its transport made heat as gases mixed, and its runs say so."
+              hint="Current solver uses the validation baseline (mass conservation off); run cards state per-cell scope. Previous solver (pre-2026-11-12) is for comparison only."
             />
             {/* The 0.27 m grid has its own setting, so a version without it reads "standard" (rollback safety). */}
             <SelectField
@@ -3734,13 +3678,7 @@ export function SimulatePanel({
               ]}
             />
             <Notes summary="Why the grid matters">
-              The fire depends on the grid. The standard grid (at most {STANDARD_CELLS.toLocaleString()} cells) is the same on every GPU and
-              desktop CPU, and their fires agree within the scatter from run to run; a phone&apos;s or small machine&apos;s CPU builds a lighter one to keep up, and its card
-              says so. The held-out measured room fires were run on cells of 0.20, 0.27 and 0.34 m, and a verdict holds only on the cells it
-              was found on. The 0.27 m grid builds the middle size, clipped round the fire to what the device can hold (a GPU holds a
-              much larger area than a CPU); the smoke layer&apos;s depth is calibrated on all three cell sizes. The
-              finer grids give a different fire that no measurement has checked. Keep one grid when comparing runs; the run card gives
-              it and says what holds on it.
+              Results depend on cell size. Standard (up to {STANDARD_CELLS.toLocaleString()} cells) matches across GPUs and desktop CPUs; mobile CPUs use a lighter grid. Held-out validation covers 0.20, 0.27, and 0.34 m cells only; finer GPU grids are unvalidated. Compare runs on the same grid.
             </Notes>
             <SelectField
               label="Repeat runs on the GPU"
@@ -3753,11 +3691,7 @@ export function SimulatePanel({
               ]}
             />
             <Notes summary="Why two runs differ">
-              A fire that catches the room&apos;s contents is partly chance: the same run with the room a thousandth of a degree warmer can
-              hold or die back. After the run you watch, the GPU makes the rest on the same grid, each a thousandth of a degree warmer,
-              while the view plays on, and the card gives the median and range of the untenable nodes, the first untenable time, the peak
-              and the energy. On the standard grid each takes a few seconds; none are made on the CPU, where each would take as long as
-              the first.
+              Room-contents ignition is sensitive to tiny perturbations. Extra GPU runs perturb ambient temperature by 0.001 °C to show the median and range of untenable nodes, timing, and peak HRR (GPU only).
             </Notes>
             <Toggle
               label="Record soot, CO₂ and O₂ too"
@@ -3853,14 +3787,7 @@ export function SimulatePanel({
                 />
                 <SprinklerLayout plan={sprinklerPlan} busy={sprinklerBusy} onRedo={onLayOutSprinklers} />
                 <Notes summary="How a head opens">
-                  A head opens when its link reaches its rating: the RTI equation with conduction to the mount, stepped exactly on the gas at
-                  the top cell of its column and, under the fire&apos;s ceiling, on Alpert&apos;s jet for the run&apos;s heat release. The run
-                  card gives both times. What an open head then does is the choice above. Wetting: the water left at the end of each column
-                  soaks into the first fuel it reaches and cools it. The cap: the fuel under the head burns at its rate when the head opened,
-                  decaying as Evans measured for the spray&apos;s density (conservative: the least reduction to expect). With the spray, part of
-                  the water evaporates in the hot gas on the way down (1 mm drops), the steam diluting the oxygen. Liquids, metals and cooking
-                  oil are not wetted (the notice above). The heads read no RTI or C from the IFC (none carries them): quick 50, standard 100,
-                  C 0.4. Portable extinguishers have their own section below; clean agent and foam rooms are in Systems by room use.
+                  Heads open via the RTI link equation using Alpert&apos;s ceiling jet (estimate) and the grid top cell (late bound); both appear on the run card. Wetting cools fuel surfaces; Evans cap decays HRR; spray evaporates 1 mm drops. Liquids, metals, and cooking oil are not wetted. Default RTI: 50 quick, 100 standard (C = 0.4).
                 </Notes>
               </>
             )}
@@ -3893,13 +3820,7 @@ export function SimulatePanel({
                 {!settings.sprinklers && <Notice tone="warning">Sprinklers are off, so the water rooms have no system. Switch them on in Sprinklers above.</Notice>}
                 <SystemsPlan plan={systemsPlan} busy={systemsBusy} onRedo={onLayOutSystems} />
                 <Notes summary="How the systems act">
-                  Clean agent: once a detector in each of two zones sees smoke and 30 s have passed (specification practice; the code sets no
-                  number), the agent rises to 7 % over 10 s and holds for 10 minutes. At 5.2 % or more (6.62 % over a liquid&apos;s vapour)
-                  flames and smouldering stop; hot fuel goes on giving off vapour, which can burn again outside the room or once the agent is
-                  gone. The room is taken as closed and well mixed: the agent stays in it, does not cool or take oxygen, and the release does
-                  not close the model&apos;s doors. Foam: once one detector sees smoke and 30 s have passed (assumed), the blanket cuts a
-                  pool&apos;s evaporation to a tenth in about 10 s and to nothing in about 30 s (Back and Farley 2020), and its water wets the
-                  ordinary fuel it lands on, as sprinklers do.
+                  Clean agent: releases 30 s after dual-zone detection, reaches 7% in 10 s, holds 10 min, stopping flames at 5.2% (6.62% liquids) in a well-mixed closed room (no cooling or door closure). Foam: starts 30 s after detection, suppresses pool evaporation in ~30 s (Back &amp; Farley 2020), and wets ordinary fuel.
                 </Notes>
               </>
             )}
@@ -4105,10 +4026,9 @@ export function RlAgentSection({ studio, onTrainRl }) {
           />
           <p className="field__hint">
             {shielded
-              ? "Learns the escape on (node, time) behind a shield that never lets it step where the fire will seal it in, and stops when it can prove its route is the earliest escape. Both properties are proved in Lean."
-              : "Tabular Q-learning over the same graph, with the spreading fire as a penalty (after Jabi et al. 2019). It is drawn by a walk that never revisits a node, and on the study's corpus it missed 15% of the escapes that existed."}{" "}
-            Studio first checks whether any escape exists, so a failed agent and an impossible escape are told apart. The agent&apos;s fire is
-            its own, not the fire model chosen above: it spreads along the links from the fire origin at the fire speed below.
+              ? "Shielded real-time search on (node, time); never enters doomed states and stops once earliest escape is proved (Lean 4)."
+              : "Tabular Q-learning with fire penalties (Jabi et al. 2019); missed 15% of feasible escapes in study tests."}{" "}
+            Uses its own link-spread fire at the speed below, not the fire model above.
           </p>
         </div>
         {shielded && (
@@ -4217,15 +4137,12 @@ export function RlAgentSection({ studio, onTrainRl }) {
         )}
         {rl.path && rl.result?.method === "shielded" && (
           <p className="field__hint field__hint--about">
-            Certified earliest: the learner proved, from its own bounds, that no route leaves sooner. Moves vs earliest
-            escape: its route against the earliest escape found by search; they match whenever it is certified.
+            Certified earliest: bounds proved no shorter escape exists; moves match exact search when certified.
           </p>
         )}
         {rl.path && rl.result?.method !== "shielded" && (
           <p className="field__hint field__hint--about">
-            Late-training success: share of the last fifth of training episodes, with exploration, that reached the
-            exit. Return vs best within the step limit: the learned policy&apos;s discounted return, and the most any
-            policy can collect within the step limit (backward induction).
+            Late-training success: exit rate in final 20% of episodes. Return vs best: discounted return against exact backward induction.
           </p>
         )}
       </Section>

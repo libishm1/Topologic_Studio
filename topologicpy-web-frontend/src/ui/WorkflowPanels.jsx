@@ -195,7 +195,7 @@ export function LoadPanel({
                   { value: "hidden", label: "Hidden" },
                 ]}
               />
-              <Hint>Ghost keeps walls visible as context while letting routes and fire show through.</Hint>
+              <Hint>Ghost keeps walls translucent so routes and fire show inside.</Hint>
             </div>
 
             <Button variant="primary" size="lg" block onClick={onContinue}>
@@ -295,8 +295,7 @@ export function LoadPanel({
 
           <Section title="Rooms models (LOD1)" defaultOpen={false}>
             <Notes summary="About rooms models">
-              A building as rooms, storeys, doors and stairs, with no IFC: a TopologicPy LOD1 export (the CellComplex JSON, with its circulation and
-              adjacency graphs chosen together with it) or a GeoJSON plan.
+              Room-level models without IFC: TopologicPy LOD1 JSON (CellComplex with graphs) or a GeoJSON plan.
             </Notes>
             <FileButton accept=".json,.geojson" multiple onFile={onOpenRooms}>
               Open a rooms model
@@ -305,8 +304,8 @@ export function LoadPanel({
 
           <Section title="Local cache" defaultOpen={false} badge={formatBytes(cacheInfo.bytes)}>
             <Hint about={false}>
-              Converted models stay in this browser so repeat loads skip IFC conversion.
-              {cacheInfo.count > 0 ? ` Holding ${cacheInfo.count} model(s).` : ""}
+              Converted models stay in this browser for faster reloads.
+              {cacheInfo.count > 0 ? ` ${cacheInfo.count} cached.` : ""}
             </Hint>
             <Button block onClick={onClearCache} disabled={!cacheInfo.count}>
               Clear cached models
@@ -410,7 +409,7 @@ export function RunPanel({
         step={2}
         of={3}
         title="Run"
-        lead="Configure the fire scenario and run egress, code checks, and fire spread."
+        lead="Set the fire scenario and run egress, code, and fire checks."
       />
       <div className="step-body">
         {!modelInfo ? (
@@ -423,7 +422,7 @@ export function RunPanel({
         ) : (
           <>
             {guided ? (
-              <Hint about={false}>A guided run is playing. Use Stop in its card over the model to end it.</Hint>
+              <Hint about={false}>Guided run active. Use Stop on the viewport card to end it.</Hint>
             ) : (
               <div className="run-actions">
                 <Button
@@ -441,7 +440,7 @@ export function RunPanel({
                     block
                     disabled={runBlocked}
                     onClick={onQuickPreview}
-                    title="Coarse grid (~60 s simulated) for rapid inspection; Results marks it as a preview"
+                    title="Coarse 60 s grid for fast checks; marked as preview in Results"
                   >
                     Quick preview (coarse, 60 s)
                   </Button>
@@ -454,12 +453,15 @@ export function RunPanel({
               </div>
             )}
 
+            <p className="field__hint" role="note">
+              Research tool only. Not for code compliance or life-safety design; results have a stated calibration scope (see Methods).
+            </p>
             <ConfigBadge config={runConfig} />
             {smokeExhaustNeedsFlow && (
               <Notice tone="warning">
-                Smoke exhaust is enabled, but {smokeMissingFlowCount} of {smokeExhaustDevices.length} IFC fan
-                {smokeExhaustDevices.length === 1 ? "" : "s"} carry no nominal air flow. Enter an assumed flow rate (m3/s) under Advanced
-                PlumeGraph fire settings, or switch Smoke exhaust off.
+                {smokeMissingFlowCount} of {smokeExhaustDevices.length} IFC fan
+                {smokeExhaustDevices.length === 1 ? "" : "s"} lack nominal air flow. Enter an assumed flow (m3/s) under
+                Advanced PlumeGraph settings, or turn Smoke exhaust off.
               </Notice>
             )}
             {settings.flamescapesSmokeExhaust && smokeExhaustPlan?.summary?.active && (
@@ -527,12 +529,12 @@ export function RunPanel({
                   )}
                   <Hint>
                     {settings.flamescapesDoors === "closed"
-                      ? "Closed door leaves hold back smoke while evacuation routes still use the doors."
+                      ? "Closed doors block smoke; routes still pass through them."
                       : settings.flamescapesDoors === "asbuilt"
-                        ? `Self-closing doors are closed (${selfClosingCount} of ${semantics?.doors?.length ?? 0} doors here).`
+                        ? `Self-closing doors shut (${selfClosingCount} of ${semantics?.doors?.length ?? 0}).`
                         : settings.flamescapesDoors === "random"
-                          ? "A repeatable random subset of doors is closed using the share and seed above."
-                          : "Smoke and heat pass through all open doorways."}
+                          ? "Closes a seeded random share of doors."
+                          : "Smoke and heat pass through open doorways."}
                   </Hint>
                 </div>
               </>
@@ -542,7 +544,7 @@ export function RunPanel({
               label="Sprinklers"
               checked={Boolean(settings.sprinklers)}
               onChange={(sprinklers) => setSettings({ sprinklers })}
-              hint="Applies to both fire suppression and the automatic SBC 801 / IBC 2021 travel-distance code check in Results."
+              hint="Sets fire suppression and SBC 801 / IBC 2021 travel-distance limits."
             />
 
             <SelectField
@@ -638,7 +640,7 @@ export function RunPanel({
                 onChange={(value) => setSettings(fireModelPatch(value))}
                 options={allowedModels.map(({ value, label }) => ({ value, label }))}
                 disabled={fireBusy}
-                hint={fireBusy ? "Stop the fire to change the fire model." : "PlumeGraph is the default engine. Fast room-scale screening (Two-zone) is available because this IFC defines IfcSpace rooms."}
+                hint={fireBusy ? "Stop the fire to switch models." : "PlumeGraph is default. Two-zone screening is available for IfcSpace rooms."}
               />
               {fireModel === "zone" && (
                 <>
@@ -724,7 +726,7 @@ export function RunPanel({
               step={0.05}
               onChange={(maxEdgeRise) => setSettings({ maxEdgeRise })}
               format={(v) => `${v.toFixed(2)} m`}
-              hint="Height one floor link may span. Raise it only for ramps or split levels."
+              hint="Max step height per link. Raise only for ramps or split levels."
             />
             <Slider
               label="Agent height"
@@ -783,13 +785,13 @@ export function RunPanel({
                 />
               )}
               {fdsReady && settings.flamescapesSource === "fds" && (
-                <Hint about={false}>This example&apos;s run in FDS 6.11.2, made beforehand and replayed instead of PlumeGraph: one fire at the box origin, doors open, not the origin placed here.</Hint>
+                <Hint about={false}>Pre-run FDS 6.11.2 replay (box origin, doors open); ignores custom fire origin.</Hint>
               )}
               <Toggle
                 label="Run until the fire service arrives"
                 checked={settings.flamescapesUntilService}
                 onChange={(flamescapesUntilService) => setSettings({ flamescapesUntilService })}
-                hint="Runs until smoke detection plus fire service response, at most one hour."
+                hint="Runs to detection plus fire service arrival (max 1 hour)."
               />
               {settings.flamescapesUntilService && (
                 <>
@@ -913,7 +915,7 @@ export function RunPanel({
                 label="Layered walls (from the IFC)"
                 checked={settings.flamescapesLayeredWalls}
                 onChange={(flamescapesLayeredWalls) => setSettings({ flamescapesLayeredWalls })}
-                hint="Reads each wall's IFC layers and runs on CPU (slower). Layered walls pass the 218-run validation suite for thermal layer quantities, but IFC material name mapping is not validated."
+                hint="Uses IFC wall layers on CPU (slower). Validated on 218 thermal runs; IFC material name mapping is unvalidated."
                 hintAbout={false}
               />
               <Toggle
@@ -923,10 +925,10 @@ export function RunPanel({
                 onChange={(flamescapesSmokeExhaust) => setSettings({ flamescapesSmokeExhaust })}
                 hint={
                   !hasSmokeExhaustDevices
-                    ? "No IFC fans or smoke-extract air terminals found in this model."
+                    ? "No IFC fans or smoke-extract terminals found."
                     : smokeMissingFlowCount === 0
-                      ? `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} with nominal air flow; runs on CPU. Failed NFPA 92 (2021) verification; calibration covers natural ventilation only.`
-                      : `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} (${smokeIfcFlowCount} with IFC flow, ${smokeMissingFlowCount} missing flow); runs on CPU. Failed NFPA 92 (2021) verification; calibration covers natural ventilation only.`
+                      ? `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} with flow (CPU). Failed NFPA 92 (2021) check; calibration is natural ventilation only.`
+                      : `${smokeExhaustDevices.length} IFC fan${smokeExhaustDevices.length === 1 ? "" : "s"} (${smokeIfcFlowCount} with flow, ${smokeMissingFlowCount} missing; CPU). Failed NFPA 92 (2021) check; natural ventilation only.`
                 }
                 hintAbout={false}
               />
@@ -942,7 +944,7 @@ export function RunPanel({
                       optional
                       placeholder="Required (m3/s)"
                       onChange={(flamescapesSmokeExhaustFlow) => setSettings({ flamescapesSmokeExhaustFlow })}
-                      hint="Required for fans without Pset_FanTypeCommon.NominalAirFlowRate; shown on the run card as an assumption. No default is invented."
+                      hint="Needed when IFC NominalAirFlowRate is missing; logged on the run card. No default assumed."
                       hintAbout={false}
                     />
                   )}
@@ -1224,7 +1226,7 @@ export function RunPanel({
               onChange={(value) => setSettings(fireModelPatch(value))}
               options={allowedModels.map(({ value, label }) => ({ value, label }))}
               disabled={fireBusy}
-              hint={fireBusy ? "Stop the fire to change the fire model." : "Research mode exposes PlumeGraph with embers and the three simplified graph fire models."}
+              hint={fireBusy ? "Stop the fire to switch models." : "Adds PlumeGraph with embers and three simplified graph fire models."}
             />
 
             {graphFire && (
@@ -1302,13 +1304,13 @@ export function RunPanel({
                   label="Door widths snapped as FDS (snapHoles)"
                   checked={Boolean(settings.flamescapesSnapDoors)}
                   onChange={(flamescapesSnapDoors) => setSettings({ flamescapesSnapDoors })}
-                  hint="Part of the validation configuration. Turning this off marks the run as a modified configuration."
+                  hint="Validation default. Turning off marks the run as modified."
                 />
                 <Toggle
                   label="Vapour burner formulation (burnerVapour)"
                   checked={settings.flamescapesVapourBurner !== false}
                   onChange={(flamescapesVapourBurner) => setSettings({ flamescapesVapourBurner })}
-                  hint="Part of the validation configuration. Mass conservation stays off."
+                  hint="Validation default. Mass conservation stays off."
                 />
                 <SelectField
                   label="Repeat runs on GPU"
@@ -1346,8 +1348,8 @@ export function RunPanel({
               ]}
               hint={
                 engines.includes("topologicpy")
-                  ? "TopologicPy TGraph runs on the backend server."
-                  : "Backend server did not report topologicpy; only built-in A* is available."
+                  ? "Runs on the backend server."
+                  : "Server has no topologicpy; using built-in A*."
               }
               hintAbout={engines.includes("topologicpy")}
             />
@@ -1649,7 +1651,7 @@ export function ResultsPanel({
             label="Show a runner"
             checked={Boolean(settings.crowdRunnerOn)}
             onChange={(crowdRunnerOn) => setSettings({ crowdRunnerOn })}
-            hint="One person running the way out on a loop, beside the people."
+            hint="Loops one evacuee along the exit route."
           />
           {flamescapes && fire.combustion && (
             <Section title="Fire run details" defaultOpen={false}>

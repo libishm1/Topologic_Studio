@@ -5238,7 +5238,7 @@ export default function App() {
                   label="Research mode"
                   checked={research}
                   onChange={setResearchMode}
-                  hint="Reveals research fire models, solver switches, TopologicPy tools, slime mould, and RL agent. Tagged with research."
+                  hint="Shows research fire models, solver switches, TopologicPy tools, slime mould, and RL agent."
                   hintAbout={false}
                 />
                 <div className="settings-menu__divider" />
@@ -5332,7 +5332,7 @@ export default function App() {
                 ? {
                     title: "Gas temperature (°C)",
                     max: ZONE_COLOUR_PEAK,
-                    note: "Two-zone model: the smoke layer's temperature where it is at or below head height; ambient elsewhere.",
+                    note: "Two-zone smoke layer temperature at or below head height.",
                   }
                 : isFlamescapes(fire.model)
                   ? (measureView(settings, Boolean(fire.combustion?.extras)).legend ?? {
@@ -5341,8 +5341,8 @@ export default function App() {
                       max: settings.flamescapesHeatScale === "run" ? fittedHeatPeak(runHotGas(playingRunRef.current)) : ZONE_COLOUR_PEAK,
                       note:
                         settings.flamescapesHeatScale === "run"
-                          ? "Fitted to this run's hottest gas at head height so far: the colours only, not the fire; a colour means another temperature in another run."
-                          : "PlumeGraph: the solver's gas temperature 1.8 m above each node's floor.",
+                          ? "Scaled to this run's peak head-height gas temperature (display only)."
+                          : "PlumeGraph gas temperature at 1.8 m height.",
                       fit: {
                         on: settings.flamescapesHeatScale === "run",
                         onToggle: () => setSettings({ flamescapesHeatScale: settings.flamescapesHeatScale === "run" ? "fixed" : "run" }),
@@ -5358,7 +5358,7 @@ export default function App() {
                       max: code.result.limit,
                       title: "Walk to an exit: distance to spare",
                       unit: "m",
-                      note: `Red: at or over the ${code.result.limit.toFixed(1)} m travel distance (Table 1017.2, the stricter of SBC 801-CR-2018 and IBC 2021).`,
+                      note: `Red: at or over ${code.result.limit.toFixed(1)} m (SBC 801-CR-2018 / IBC 2021).`,
                       noneNote: "Grey: reaches no exit on its storey.",
                     }
                   : null
@@ -5426,9 +5426,7 @@ export default function App() {
                   <img src={logo} alt="" className="placeholder__logo" />
                   <h2>Topology JSON viewer</h2>
                   <p>
-                    Inspect a TopologicPy JSON export, or have the server extract a
-                    topology from an IFC file. Click any face, edge or vertex to walk
-                    up its hierarchy and read its dictionary.
+                    Inspect a TopologicPy JSON or server-extracted IFC topology. Click elements to walk the hierarchy and read dictionaries.
                   </p>
                 </div>
               </div>
@@ -5446,7 +5444,7 @@ export default function App() {
               </div>
             )}
             <p className="disclaimer" role="note">
-              Experimental research tool, not tested for life-safety decisions. Use at your own risk.
+              Experimental research tool; not for code compliance or life-safety. Stated scope only.
             </p>
           </div>
         )}

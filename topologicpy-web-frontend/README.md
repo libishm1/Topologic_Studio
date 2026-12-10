@@ -4,6 +4,8 @@ The browser app: React and Vite, the That Open engine for the viewer, and
 web-ifc for reading IFC. What it does, with screenshots, is in the
 [main README](../README.md).
 
+> **Research tool.** Not for code compliance or life-safety design. Results apply only within the stated calibration scope (see the [main README](../README.md) and Methods in the app).
+
 Needs Node.js 20.11 or later.
 
 ```bash
