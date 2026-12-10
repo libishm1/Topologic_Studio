@@ -957,12 +957,15 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
   // cell); null with twoStepCO 0 (the one test of the flag here).
   sim.two = P.twoStepCO > 0 ? stoich.map(twoStepOf) : null;
   sim.Yi = sim.two ? new Float32Array(N * NI) : null;
+  if (sim.burner) {
+    // Late radiant energy queued from chemistry (twoStepCO or les) for the next burnerStep rays.
+    sim.burner.lateRadiant = 0;
+    sim.burner.lateRadiated = 0;
+  }
   if (sim.two && sim.burner) {
     sim.burner.two = twoStepOf(sim.burner.stoich);
     // The heat its fuel gave off this step (J), and the radiant part of step 2's heat away from its cells, which its rays carry next step.
     sim.burner.stepHeat = 0;
-    sim.burner.lateRadiant = 0;
-    sim.burner.lateRadiated = 0;
   }
   if (sim.two) Object.assign(sim.stats, { stepTwoHeat: 0, sootOxidised: 0 });
   return sim;
@@ -1250,6 +1253,7 @@ function particleToGrid(sim) {
       const excess = pr.m[q] * P.emberHeatCapacity * Math.max(0, pr.T[q] - sim.Ts[cell]);
       const own = pr.m[q] * sim.stoich[0].heat;
       sim.Ts[cell] += (excess + own) / C;
+      sim.stats.released += own;
       // Sub-grid spot ignition. The paper's centimetre voxel is about the
       // size of the ember's contact patch; a coarse cell's surface layer is
       // a hundred times larger and would dilute the ember's heat. So the
@@ -1266,6 +1270,7 @@ function particleToGrid(sim) {
       if (sim.fuelMass[cell] > 0 && sim.Ts[cell] < ign) {
         const patch = P.skinDensity * P.emberPatch * fuelCp(sim, cell);
         if (sim.Ts[cell] + excess / patch >= ign) {
+          sim.stats.pilotHeat += (ign - sim.Ts[cell]) * C;
           sim.Ts[cell] = ign;
           sim.stats.spotIgnitions += 1;
         }
@@ -2586,6 +2591,7 @@ function transportGas(sim, dt, u, v, w) {
   // active fan faces move gas, species, and enthalpy explicitly by upwind donor
   // flux and tally exact mass/heat/species budgets on sim.stats. Zero work when
   // sim.fans is null.
+  const fanZones = sim.fans ? zoneState(sim) : null;
   const applyFanFlux = (axisFilter, sAxis, track) => {
     const F = sim.fans;
     if (!F) return;
@@ -2639,17 +2645,25 @@ function transportGas(sim, dt, u, v, w) {
             outM[c] += m;
             outN2[c] += m - sumFy;
           }
-          stats.fanMassOut += m * sim.V;
+          const dmZone = m * sim.V;
+          if (fanZones && fanZones.cell[c] >= 0) {
+            fanZones.mass[fanZones.cell[c]] = Math.max(1e-12, fanZones.mass[fanZones.cell[c]] - dmZone);
+          }
+          stats.fanMassOut += dmZone;
           stats.fanVolumeOut += courant * sim.V;
-          stats.fanHeatOut += m * sim.V * cpC * (Tc - sim.P.ambient);
-          stats.fanSootOut += m * Y[c * NS + SPECIES.SOOT] * sim.V;
+          stats.fanHeatOut += dmZone * cpC * (Tc - sim.P.ambient);
+          stats.fanSootOut += dmZone * Y[c * NS + SPECIES.SOOT];
         } else {
           const m = courant * rhoA;
           dm[c] += m;
           const fyO2 = m * Y_O2_AIR;
           dY[c * NS + SPECIES.O2] += fyO2;
           if (H) dH[c] += m * hA;
-          stats.fanMassOut -= m * sim.V;
+          const dmZone = m * sim.V;
+          if (fanZones && fanZones.cell[c] >= 0) {
+            fanZones.mass[fanZones.cell[c]] += dmZone;
+          }
+          stats.fanMassOut -= dmZone;
           stats.fanVolumeOut -= courant * sim.V;
           stats.fanSpeciesOut[SPECIES.O2] -= fyO2 * sim.V;
         }
@@ -2875,10 +2889,12 @@ function transportGas(sim, dt, u, v, w) {
           const fh = th < 1 ? fhLo + th * (fhHi - fhLo) : fhHi;
           if (from >= 0) dH[from] -= fh;
           if (to >= 0) dH[to] += fh;
+          if (from >= 0 && to === -1) sim.stats.shellHeat += (fh - m * hA) * sim.V;
         }
         if (from >= 0) {
           dm[from] -= m;
           for (let q = 0; q < NS; q += 1) dY[from * NS + q] -= fy[q];
+          if (to === -1) sim.stats.sootLeft += fy[SPECIES.SOOT] * sim.V;
           if (outM) {
             outM[from] += m;
             for (let q = 0; q < NS; q += 1) outY[from * NS + q] += fy[q];
@@ -2998,6 +3014,8 @@ function transportGas(sim, dt, u, v, w) {
         if (to >= 0) {
           dY[to * NS + q] += dYq;
           if (inFuel && q === SPECIES.FUEL) inFuel[to * nKinds + tag[from]] += dYq;
+        } else if (q === SPECIES.SOOT) {
+          sim.stats.sootLeft += dYq * sim.V;
         }
       }
       if (X) {
@@ -3028,6 +3046,7 @@ function transportGas(sim, dt, u, v, w) {
       const dHq = wgt * (mLo * hd - mHi * hf);
       dH[from] -= dHq;
       if (to >= 0) dH[to] += dHq;
+      else sim.stats.shellHeat += (dHq - dM * hA) * sim.V;
     };
     const cellRel = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : kind[i + nx * (j + ny * k)] === SOLID ? -2 : i + nx * (j + ny * k));
     const tighten = (cur, Q, outLo, outHi) => {
@@ -3389,13 +3408,13 @@ function diffuse(sim, dt) {
           : Math.min((0.5 * (rhoD[c] + rhoD[n]) * dt) / (sim.rho[c] * h * h), 1 / 7);
         for (let s2 = 0; s2 < NS; s2 += 1) sim.Y[c * NS + s2] += lamD * (Y[n * NS + s2] - Y[c * NS + s2]);
         if (Yi) for (let s2 = 0; s2 < NI; s2 += 1) sim.Yi[c * NI + s2] += lamD * (Yi[n * NI + s2] - Yi[c * NI + s2]);
-        if (P.conserveMass > 0) {
+        if (P.conserveMass > 0 || nuT) {
           const capC = sim.rho[c] * mixtureCp(Y, c * NS), capN = sim.rho[n] * mixtureCp(Y, n * NS);
-          const kFace = P.conductivity + (nuT ? 0.5 * (nuT[c] * capC + nuT[n] * capN) / P.lesPrandtl : 0);
+          const kFace = P.conductivity + (nuT ? (0.5 * (nuT[c] * capC + nuT[n] * capN)) / P.lesPrandtl : 0);
           const qT = Math.min((kFace * dt) / (h * h), Math.min(capC, capN) / 7) * (T[n] - T[c]);
           sim.T[c] += qT / capC;
         } else {
-          sim.T[c] += (nuT ? Math.min(lamT + (0.5 * (nuT[c] + nuT[n]) * dt) / (P.lesPrandtl * h * h), 1 / 7) : lamT) * (T[n] - T[c]);
+          sim.T[c] += lamT * (T[n] - T[c]);
         }
       }
     }
@@ -3535,9 +3554,10 @@ function chemistry(sim, dt) {
         }
       }
       // Pyrolysis, Eq. 14: suppressed as oxygen becomes available.
+      // Metal fuels whose oxide stays as solid ash (Class D, st.ash > 0) oxidize directly and do not pyrolyse into wood vapour/soot.
       const starved = 1 - Math.min(1, sim.Y[gcell * NS + SPECIES.O2] / Y_O2_AIR);
-      const kp = arrhenius(P.pyrolysisA, P.pyrolysisE, sim.Ts[c]) * (0.25 + 0.75 * starved);
-      let dPy = Math.max(0, skin - dOx) * (1 - survives(kp, dt));
+      const kp = st.ash > 0 ? 0 : arrhenius(P.pyrolysisA, P.pyrolysisE, sim.Ts[c]) * (0.25 + 0.75 * starved);
+      let dPy = kp > 0 ? Math.max(0, skin - dOx) * (1 - survives(kp, dt)) : 0;
       // Evans's cap under an open sprinkler: both reactions scaled alike
       // (solids only: fireClasses.js waterResponse).
       if (sup && sup.tau[c] > 0 && fuel.water?.evans !== false) {
@@ -3631,7 +3651,7 @@ function chemistry(sim, dt) {
         let dF = yF * mass * (1 - survives(omega, dt));
         // LES: the eddy dissipation rate where the mixture could burn (FDS's extinction), in place of the rate above.
         if (P.les > 0) {
-          const crit = (sim.lesLimits[kindF]?.criticalFlameTemperature ?? 1427) + KELVIN;
+          const crit = sim.lesLimits[kindF]?.Tc ?? 1427 + KELVIN;
           const Tad = sim.T[c] + st.heat / ((1 + st.o2 / Math.max(yO, 1e-6)) * mixtureCp(sim.Y, c * NS));
           dF = sim.T[c] >= FREE_BURN_TEMPERATURE || Tad >= crit ? mass * Math.min(yF, yO / st.o2) * -Math.expm1(-dt / lesMixingTime(sim, c)) : 0;
         }
@@ -3683,7 +3703,7 @@ function chemistry(sim, dt) {
       }
     }
   }
-  sim.stats.hrr = released / dt;
+  sim.stats.hrr = released / dt + (sim.burner ? sim.burner.flameRate : 0);
   sim.stats.released += released;
   sim.stats.burnt += burnt;
 }
@@ -3722,7 +3742,8 @@ function spray(sim, dt) {
     let m = col.flux * dt;
     emitted += m;
     let c = col.top;
-    for (let n = 0; n < col.count && m > 0; n += 1, c -= nx) {
+    let jCol = Math.floor(c / nx) % ny;
+    for (let n = 0; n < col.count && m > 0 && jCol >= 0; n += 1, c -= nx, jCol -= 1) {
       if (sim.kind[c] === SOLID) break;
       const T = sim.T[c];
       if (T > T_BOIL) {
@@ -3735,14 +3756,14 @@ function spray(sim, dt) {
           evaporated += dv;
         }
       }
-      const i = c % nx, j = Math.floor(c / nx) % ny, k = Math.floor(c / (nx * ny));
-      sim.v[vAt(g, i, j, k)] -= (drag * m) / Math.max(sim.rho[c], 1e-6);
+      const i = c % nx, k = Math.floor(c / (nx * ny));
+      sim.v[vAt(g, i, jCol, k)] -= (drag * m) / Math.max(sim.rho[c], 1e-6);
     }
     // Wetting: the column ends on the fuel's top surface (sprinklerSetup's
     // columns stop at it) or the floor. A share of the water left soaks into
     // that fuel cell's surface layer, mixed in at the water's temperature so
     // the layer keeps its energy; fuel stacked below it stays dry (shielded).
-    if (wet > 0 && m > 0 && c >= 0 && sim.kind[c] !== SOLID && sim.fuelMass[c] > 0 && sim.fuels[sim.fuelKind[c]]?.water?.wets !== false) {
+    if (wet > 0 && m > 0 && jCol >= 0 && c >= 0 && sim.kind[c] !== SOLID && sim.fuelMass[c] > 0 && sim.fuels[sim.fuelKind[c]]?.water?.wets !== false) {
       const dw = wet * m;
       const Cs = solidCapacity(sim, c);
       sim.Ts[c] = (Cs * sim.Ts[c] + dw * WATER_CP * WATER_TEMPERATURE) / (Cs + dw * WATER_CP);

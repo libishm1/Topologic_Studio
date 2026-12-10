@@ -461,6 +461,32 @@ function runCase(caseSpec, h, wallMode) {
     sim.stats.released > 0
       ? Math.abs(finalReading.gasHeat + sim.stats.fanHeatOut + sim.stats.shellHeat + sim.stats.radiated - sim.stats.released) / sim.stats.released
       : 0;
+  let wallHeat = 0;
+  const wallA = sim.grid.h * sim.grid.h;
+  const W = sim.wall;
+  if (W) {
+    for (let w = 0; w < W.cells.length; w += 1) {
+      const s = W.meta[w] >> 2;
+      const oT = w * W.n;
+      const oC = s * W.n;
+      for (let q = 0; q < W.n; q += 1) wallHeat += W.C[oC + q] * wallA * (W.T[oT + q] - sim.P.ambient);
+    }
+  }
+  for (let c = 0; c < sim.N; c += 1) {
+    if (sim.kind[c] === SOLID && (!W || W.index[c] < 0)) wallHeat += sim.inertC[c] * (sim.Ts[c] - sim.P.ambient);
+  }
+  const heatLedgerResidualCorrected =
+    sim.stats.released > 0
+      ? Math.abs(
+          finalReading.gasHeat +
+            wallHeat +
+            sim.stats.fanHeatOut +
+            sim.stats.shellHeat +
+            (sim.stats.radiatedOut ?? 0) +
+            (sim.stats.burnerRadiatedOut ?? 0) -
+            (sim.stats.released + sim.stats.pilotHeat),
+        ) / sim.stats.released
+      : 0;
 
   return {
     id: caseSpec.id,
@@ -487,6 +513,7 @@ function runCase(caseSpec, h, wallMode) {
     fanBlocked: sim.stats.fanBlocked,
     steadyReleasedMJ: +(dRel / 1e6).toFixed(3),
     heatLedgerResidual: +heatLedgerResidual.toFixed(4),
+    heatLedgerResidualCorrected: +heatLedgerResidualCorrected.toFixed(4),
     nfpa92: nfpa92Targets(caseSpec.qKw, caseSpec.vM3s, { inlets: caseSpec.inlets, ksSizing: 1.0 }),
     nfpa92MeasuredKs: measuredKs && measuredKs > 0.1 ? nfpa92Targets(caseSpec.qKw, caseSpec.vM3s, { inlets: caseSpec.inlets, ksSizing: Math.min(1.0, measuredKs) }) : null,
     ukSecondary: ukSecondaryTargets(caseSpec.qKw, caseSpec.vM3s, { inlets: caseSpec.inlets, ks: wallMode === "adiabatic" ? 1.0 : Math.min(1.0, measuredKs || 0.7) }),

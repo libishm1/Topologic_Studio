@@ -70,8 +70,8 @@ test("GPU uniform, field, counter, and fixed-point layout constants are self-con
   assert.deepEqual(SUP, { tau: 0, tAct: 1, rate: 2, fields: 3, column: 4 });
   assert.equal(DEP_SCALE, 16384);
   assert.equal(EMBER_SCALE, 16);
-  assert.equal(DEP_JOULE, 4096);
-  assert.equal(DEP_CLAMP, 4096);
+  assert.equal(DEP_JOULE, 256);
+  assert.equal(DEP_CLAMP, 16384);
   assert.equal(CLAMP_SCALE, 16);
 });
 

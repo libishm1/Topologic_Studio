@@ -789,6 +789,7 @@ class GpuSim {
     this.lastDt = dt;
     this.lastSlot = slot;
     this.time += dt;
+    this.sim.time = this.time;
     this.stepCount += 1;
     this.slot += 1;
   }
@@ -1175,8 +1176,8 @@ class GpuSim {
 export function supported(sim) {
   // A validation burner (radiating along rays) runs on the CPU; a design-fire item's runs here.
   if (sim.burner && !sim.burner.design) return false;
-  // With flameRadiantOnce (calibration plan 16.14, item 14), a burner with a radiant fraction runs on the CPU.
-  if (sim.burner && sim.burner.radiantFraction > 0 && sim.P.flameRadiantOnce > 0) return false;
+  // A burner with a radiant fraction needs ray-casting on the CPU (even for a design-fire burner, REPORT-044 F-02).
+  if (sim.burner && sim.burner.radiantFraction > 0) return false;
   // With timberLinings (calibration plan 16.11 point 13, item 13), a scene with a timber face runs on the CPU:
   // the kernels treat a timber lining as inert. sim.wall.timber is set only with the item on and a timber face present.
   if (sim.wall?.timber) return false;
@@ -1186,6 +1187,9 @@ export function supported(sim) {
   if (sim.P.oxygenLimit > 0) return false;
   // With CO in two steps (calibration plan 16.61, item 5), the scene runs on the CPU: the GPU carries no intermediate products.
   if (sim.P.twoStepCO > 0) return false;
+  // CPU-only options (REPORT-044 F-02; vapourMixing is supported on WebGPU since PR #47).
+  if (sim.P.les > 0 || sim.P.confinementStable > 0 || sim.P.fluxLimiter > 0) return false;
+  if (sim.ducts && sim.ducts.systems > 8) return false;
   // With conserveMass, the scene runs on the CPU until conservative transport is ported to WebGPU.
   if (sim.P.conserveMass > 0) return false;
   // With thickWalls, the scene runs on the CPU until thick-wall layered conduction is ported to WebGPU.
@@ -1338,7 +1342,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
         stats.radClamps += frame.radClamps;
         stats.radClampJ += frame.radClampJ;
       }
-      stats.hrr = frame.lastReleased / gpu.lastDt;
+      stats.hrr = frame.lastReleased / gpu.lastDt + (sim.burner ? sim.burner.flameRate : 0);
       stats.maxT = frame.maxT;
       stats.embersSpawned = frame.embersSpawned;
       stats.spotIgnitions = frame.spotIgnitions;
@@ -1393,5 +1397,6 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   if (sys) out.systems = systemsResult(sys, { cpu: false });
   const item = itemResult(sim);
   if (item) out.designFire = item;
+  if (sim.burner) out.burner = { released: sim.burner.released, convective: sim.burner.convective, radiant: sim.burner.radiant, cells: sim.burner.cells.length };
   return keep ? { ...out, T: cut(T, n), vis: cut(vis, n), co: cut(co, n), soot: cut(soot, n), co2: cut(co2, n), o2: cut(o2, n), detectorVis: cut(detectorVis, D) } : out;
 }

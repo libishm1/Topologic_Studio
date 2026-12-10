@@ -409,8 +409,8 @@ export const EMBER_SCALE = 16;
  * steps per joule of a radiation deposit, the most J one deposit may carry
  * either way, and steps per joule of what the clamp held back.
  */
-export const DEP_JOULE = 4096;
-export const DEP_CLAMP = 4096;
+export const DEP_JOULE = 256;
+export const DEP_CLAMP = 16384;
 export const CLAMP_SCALE = 16;
 
 const fieldConsts = (prefix, table) => Object.entries(table).map(([k, v]) => `const ${prefix}${k[0].toUpperCase()}${k.slice(1)}: u32 = ${v}u;`).join("\n");
@@ -511,20 +511,22 @@ const conductPass = (axis, parity) => {
   const coord = ["x", "y", "z"][axis];
   const dim = ["U.nx", "U.ny", "U.nz"][axis];
   const stride = ["1u", "U.nx", "U.nx * U.ny"][axis];
+  const horizontal = axis === 1 ? "true" : "false";
   return perCell(`conduct_${coord}${parity}`, `
   let p = coords(c);
   if ((p.${coord} & 1u) != ${parity}u || p.${coord} + 1u >= ${dim}) { return; }
-  conductForward(c, c + ${stride});`);
+  conductForward(c, c + ${stride}, ${horizontal});`);
 };
 
 /** Conduction across the -axis faces of the solid cells, where the neighbour is gas. */
 const conductBack = (axis) => {
   const coord = ["x", "y", "z"][axis];
   const stride = ["1u", "U.nx", "U.nx * U.ny"][axis];
+  const horizontal = axis === 1 ? "true" : "false";
   return perCell(`conduct_b${coord}`, `
   let p = coords(c);
   if (p.${coord} == 0u) { return; }
-  conductBackward(c, c - ${stride});`);
+  conductBackward(c, c - ${stride}, ${horizontal});`);
 };
 
 /**
@@ -2127,12 +2129,13 @@ fn evans(c: u32, loss: f32) -> f32 {
 ${perThread("spray", "U.sprayN", `
   let base = U.supCol + 4u * t;
   var c = bitcast<u32>(sup[base]);
+  var jCol: i32 = i32((c / U.nx) % U.ny);
   let count = bitcast<u32>(sup[base + 1u]);
   var m = sup[base + 2u] * U.dt;
   let TB = 373.15;
   let e = 4186.0 * (TB - 293.15) + U.latent;
   let drag = abs(U.gravity) / (5.0 * U.h * U.h);
-  for (var n = 0u; n < count; n++) {
+  for (var n = 0u; n < count && jCol >= 0; n++) {
     if (!(m > 0.0) || kindOf(c) == SOLID) { break; }
     let T = cf[ix(fT, c)];
     if (T > TB) {
@@ -2145,14 +2148,15 @@ ${perThread("spray", "U.sprayN", `
       }
     }
     let i = c % U.nx;
-    let j = (c / U.nx) % U.ny;
+    let j = u32(jCol);
     let k = c / (U.nx * U.ny);
     vel[vAt(i, j, k)] -= (drag * m) / max(cf[ix(fRho, c)], 1e-6);
-    c -= U.nx;
+    jCol -= 1;
+    if (jCol >= 0) { c -= U.nx; }
   }
   // Wetting ("wetting" mode): the column ends on the fuel's top surface; a
   // share of the water left soaks into that cell, mixed in at 20 C.
-  if (U.sprayWet > 0.0 && m > 0.0 && c < U.nx * U.ny * U.nz && kindOf(c) == POROUS && cf[ix(fFuel, c)] > 0.0 && waterBit(fuelOf(ci[ix(iFuelKind, c)]), 1u)) {
+  if (U.sprayWet > 0.0 && m > 0.0 && jCol >= 0 && c < U.nx * U.ny * U.nz && kindOf(c) == POROUS && cf[ix(fFuel, c)] > 0.0 && waterBit(fuelOf(ci[ix(iFuelKind, c)]), 1u)) {
     let st = fuelOf(ci[ix(iFuelKind, c)]);
     let moist = cf[ix(fMoist, c)];
     let Cs = capOf(cf[ix(fInertC, c)], cf[ix(fFuel, c)], cf[ix(fArea, c)], moist, st.cp);
@@ -2279,8 +2283,8 @@ fn chemCell(c: u32) -> vec2<f32> {
     let ro = roomOf(c);
     if (ro != 0u && roomState(ro, 0u) >= roomState(ro, 1u)) { dOx = 0.0; }
     let starved = 1.0 - min(1.0, yO / Y_O2_AIR);
-    let kp = arrhenius(U.pyA, U.pyE, Ts) * (0.25 + 0.75 * starved);
-    var dPy = max(0.0, skin - dOx) * omexp(max(0.0, kp) * dt);
+    let kp = select(arrhenius(U.pyA, U.pyE, Ts) * (0.25 + 0.75 * starved), 0.0, st.ash > 0.0);
+    var dPy = select(0.0, max(0.0, skin - dOx) * omexp(max(0.0, kp) * dt), kp > 0.0);
     // Evans's cap under an open sprinkler: both reactions scaled alike
     // (solids only: fireClasses.js waterResponse).
     var f = 1.0;
@@ -2441,18 +2445,18 @@ fn hFds(dT: f32, horizontal: bool) -> f32 {
 }
 
 /** The solid-gas interface (Eq. 19) between solid s and gas g: the fuel's coefficient, or the wall's for an inert solid. */
-fn conductGas(s: u32, g: u32, Cs: f32) {
+fn conductGas(s: u32, g: u32, Cs: f32, horizontal: bool) {
   let Cg = gasCap(g);
   var hc = select(U.convection, U.wallConvection, kindOf(s) == SOLID);
   // A face across y (a vertical neighbour) is horizontal: a ceiling or a floor.
-  if (U.wallConvectionFds != 0u && kindOf(s) == SOLID) { hc = hFds(cf[ix(fTs, s)] - cf[ix(fT, g)], max(s, g) - min(s, g) == U.nx); }
+  if (U.wallConvectionFds != 0u && kindOf(s) == SOLID) { hc = hFds(cf[ix(fTs, s)] - cf[ix(fT, g)], horizontal); }
   let q = exchange(cf[ix(fTs, s)], cf[ix(fT, g)], Cs, Cg, hc * U.h * U.h, U.dt);
   cf[ix(fTs, s)] -= q / Cs;
   cf[ix(fT, g)] += q / Cg;
 }
 
 /** Solid c's +axis face to n: solid-solid conduction (Eq. 18) or the interface with gas (Eq. 19). */
-fn conductForward(c: u32, n: u32) {
+fn conductForward(c: u32, n: u32, horizontal: bool) {
   if (kindOf(c) == GAS) { return; }
   // Item 17 (porousExchange): a porous cell's exchanges were solved together (conductTogether).
   if (U.porousExchange != 0u && (kindOf(c) == POROUS || kindOf(n) == POROUS)) { return; }
@@ -2461,7 +2465,7 @@ fn conductForward(c: u32, n: u32) {
   let Cs = solidCap(c);
   if (!(Cs > 0.0)) { return; }
   if (kindOf(n) == GAS) {
-    conductGas(c, n, Cs);
+    conductGas(c, n, Cs, horizontal);
     return;
   }
   let Cn = solidCap(n);
@@ -2475,13 +2479,13 @@ fn conductForward(c: u32, n: u32) {
 }
 
 /** Solid c's -axis face to n, when n is gas (a solid there met c across its own +axis face). */
-fn conductBackward(c: u32, n: u32) {
+fn conductBackward(c: u32, n: u32, horizontal: bool) {
   if (kindOf(c) == GAS || kindOf(n) != GAS || wallOf(c) != NO_CELL) { return; }
   // Item 17 (porousExchange): a porous cell's gas faces were solved together (conductTogether).
   if (U.porousExchange != 0u && kindOf(c) == POROUS) { return; }
   let Cs = solidCap(c);
   if (!(Cs > 0.0)) { return; }
-  conductGas(c, n, Cs);
+  conductGas(c, n, Cs, horizontal);
 }
 
 // ------------------------------------------------------------------ item 17: a porous cell's exchanges solved together
