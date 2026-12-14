@@ -195,7 +195,10 @@ test("flamescapesGpu.supported(sim) accepts baseline solver and rejects unsuppor
   const withFans = makeSim();
   withFans.fans = { list: [{ faces: [{ cell: 13, axis: 1, sign: 1 }], flow: 0.5, start: 0 }] };
   assert.equal(supported(withFans), false);
-  assert.equal(supported(makeSim({}, { burner: { cells: [13], hrr: [[0, 10000]], radiantFraction: 0.3, rays: 8, diameter: 0.4 } })), false);
+  // Prescribed validation burner with golden-angle rays is supported when burnerFlameRays=0 and flameRadiantOnce=0 (TASK-103).
+  assert.equal(supported(makeSim({}, { burner: { cells: [13], hrr: [[0, 10000]], radiantFraction: 0.3, rays: 8, diameter: 0.4 } })), true);
+  // Prescribed burner with burnerFlameRays > 0 is rejected.
+  assert.equal(supported(makeSim({ burnerFlameRays: 1 }, { burner: { cells: [13], hrr: [[0, 10000]], radiantFraction: 0.3, rays: 8, diameter: 0.4 } })), false);
   // Design burner with flameRadiantOnce > 0 and radiantFraction > 0 is rejected.
   const radDesign = makeSim({ flameRadiantOnce: 1 });
   radDesign.burner = { design: { alpha: 0.01 }, radiantFraction: 0.3 };

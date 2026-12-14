@@ -127,6 +127,7 @@ export const RESEARCH_ONLY_SETTINGS = Object.freeze([
   "flamescapesSolver",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
+  "flamescapesFlameCapDet",
   "flamescapesBackend",
   "flamescapesGridPolicy",
   "flamescapesCalibratedGrid",
@@ -176,6 +177,7 @@ export function solverOptionsWithRun(settings = {}) {
   const vapourOn = settings.flamescapesVapourBurner !== false;
   const out = vapourOn ? { ...base, burnerVapour: 1 } : { ...base };
   if (settings.flamescapesLayeredWalls) out.thickWalls = 1;
+  if (settings.flamescapesFlameCapDet) out.flameCapDeterministic = 1;
   return out;
 }
 
@@ -251,6 +253,8 @@ export function classifyRunConfig({
   if (!vapourOn) diffs.push("vapour burner off");
   const smokeExhaustOn = Boolean(combustionInfo?.smokeExhaust?.active || settings.flamescapesSmokeExhaust);
   if (smokeExhaustOn) diffs.push("smoke exhaust on CPU (failed NFPA 92 verification; calibration covers natural ventilation only)");
+  const flameCapDetOn = Boolean(combustionInfo?.flameCapDeterministic || settings.flamescapesFlameCapDet);
+  if (flameCapDetOn) diffs.push("deterministic flame-cap thinning enabled");
   if (diffs.length > 0) {
     return {
       kind: "modified",

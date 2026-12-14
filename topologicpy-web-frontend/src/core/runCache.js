@@ -74,7 +74,7 @@ export const MAX_RUN = 96 * 2 ** 20;
  * same way, and so are item 4's oxygenLimit and item 5's twoStepCO (plan
  * 16.61) and thickWalls (layered walls Advanced toggle).
  */
-export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings", "gasRadiation", "oxygenLimit", "twoStepCO", "thickWalls"]);
+export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings", "gasRadiation", "oxygenLimit", "twoStepCO", "thickWalls", "flameCapDeterministic"]);
 export function switchesKey(solverOptions) {
   return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
 }

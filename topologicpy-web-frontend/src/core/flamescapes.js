@@ -432,6 +432,14 @@ export const DEFAULTS = Object.freeze({
   // body it meets and the GPU meets them in another order (plan 16.18, 16.26).
   // Off until its checks pass and the user agrees (plan 16.27, decision 2).
   porousExchange: 0,
+  // Deterministic flame-cap thinning (TASK-104; particleStep, kernels.js
+  // flameHist0..3 / flamePick0..3 / spawnFlameDet): when 1, saturated steps
+  // (6 * burningCells > room) select the exact floor(room / 6) burning cells
+  // with the smallest bijective 32-bit hash rank flameRank(c, step, seed),
+  // eliminating both the GPU atomicAdd cap race and CPU cell-order truncation
+  // so CPU and WebGPU keep the exact same subset and GPU self-repeats match
+  // bit-for-bit. 0 leaves the legacy Bernoulli thinning path unchanged.
+  flameCapDeterministic: 0,
   // Burn-out's last heat (calibration plan 16.33, item 18; chemistry,
   // particleStep). With 1: a call whose reactions leave a porous cell with no
   // inert mass at most 1e-7 kg of fuel (the cell then turns gas) writes their
@@ -1079,6 +1087,22 @@ export function hashUnit(c, step, salt, seed) {
   return (pcgHash(cellStream(c, step, salt, seed)) >>> 8) / 16777216;
 }
 
+/**
+ * Bijective 32-bit rank of cell c on a step for deterministic flame-cap
+ * thinning (kernels.js flameRank, TASK-104): pure unsigned 32-bit integer
+ * arithmetic matching WGSL bit-for-bit, strictly 1-to-1 on cell indices so
+ * no two burning cells ever tie.
+ */
+export function flameRank(c, step, seed) {
+  const salt = pcgHash((Math.imul(step >>> 0, 8) + 5 + pcgHash(seed >>> 0)) >>> 0);
+  let x = ((c >>> 0) ^ salt) >>> 0;
+  x = Math.imul(x, 0x45d9f3b) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  x = Math.imul(x, 0x45d9f3b) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  return x >>> 0;
+}
+
 function spawn(sim, kind, x, y, z, vx, vy, vz, T, m, life) {
   const pr = sim.parts;
   if (pr.n >= sim.P.maxParticles) return false;
@@ -1153,15 +1177,40 @@ export function particleStep(sim, dt) {
   let burningCells = 0;
   for (let c = 0; c < sim.N; c += 1) if (sim.burning[c]) burningCells += 1;
   const room = Math.max(0, Math.min(P.maxParticles, Math.ceil(P.flameShare * P.maxParticles)) - pr.n);
-  const share = 6 * burningCells > room ? room / (6 * burningCells) : 1;
-  for (let c = 0; c < sim.N; c += 1) {
-    if (!sim.burning[c]) continue;
-    if (share < 1 && hashUnit(c, sim.steps, 5, P.seed) >= share) continue;
-    const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
-    const temp = Math.max(sim.T[c], spawnSolidT(sim, c));
-    for (let d = 0; d < 6; d += 1) {
-      const [a, b, e] = DIRS[d];
-      spawn(sim, 0, i + 0.5, j + 0.5, k + 0.5, a * P.flameSpeed, b * P.flameSpeed, e * P.flameSpeed, temp, d, P.flameLifetime);
+  if (P.flameCapDeterministic > 0) {
+    const kAllow = Math.floor(room / 6);
+    if (kAllow > 0 && burningCells > 0) {
+      let cutoff = 0xffffffff;
+      const thin = burningCells > kAllow;
+      if (thin) {
+        const ranks = new Uint32Array(burningCells);
+        let m = 0;
+        for (let c = 0; c < sim.N; c += 1) if (sim.burning[c]) ranks[m++] = flameRank(c, sim.steps, P.seed);
+        ranks.sort();
+        cutoff = ranks[kAllow];
+      }
+      for (let c = 0; c < sim.N; c += 1) {
+        if (!sim.burning[c]) continue;
+        if (thin && flameRank(c, sim.steps, P.seed) >= cutoff) continue;
+        const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+        const temp = Math.max(sim.T[c], spawnSolidT(sim, c));
+        for (let d = 0; d < 6; d += 1) {
+          const [a, b, e] = DIRS[d];
+          spawn(sim, 0, i + 0.5, j + 0.5, k + 0.5, a * P.flameSpeed, b * P.flameSpeed, e * P.flameSpeed, temp, d, P.flameLifetime);
+        }
+      }
+    }
+  } else {
+    const share = 6 * burningCells > room ? room / (6 * burningCells) : 1;
+    for (let c = 0; c < sim.N; c += 1) {
+      if (!sim.burning[c]) continue;
+      if (share < 1 && hashUnit(c, sim.steps, 5, P.seed) >= share) continue;
+      const i = c % g.nx, j = Math.floor(c / g.nx) % g.ny, k = Math.floor(c / (g.nx * g.ny));
+      const temp = Math.max(sim.T[c], spawnSolidT(sim, c));
+      for (let d = 0; d < 6; d += 1) {
+        const [a, b, e] = DIRS[d];
+        spawn(sim, 0, i + 0.5, j + 0.5, k + 0.5, a * P.flameSpeed, b * P.flameSpeed, e * P.flameSpeed, temp, d, P.flameLifetime);
+      }
     }
   }
   // Embers (section 4.8): from solids burning a fuel that makes them.

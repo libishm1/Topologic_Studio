@@ -119,3 +119,33 @@ test("TASK-054: WebGPU fuel table, burner, and chemCell cover distinct burner fu
   assert.ok(/U\.vapourMixing/.test(chemMatch[0]));
   assert.ok(/U\.burnerVapourKind/.test(chemMatch[0]));
 });
+
+test("TASK-103: WebGPU supports prescribed validation burner with golden-angle rays (with or without burnerVapour)", () => {
+  const paramNames = new Set(PARAMS.map(([name]) => name));
+  for (const p of ["burnerFuelKind", "burnerRays", "burnerDirsAt", "burnerAxis"]) {
+    assert.ok(paramNames.has(p), `PARAMS missing ${p}`);
+  }
+  const makeValBurnerScene = (fuel, radiantFraction) => {
+    const sc = makeDesignBurnerScene({ fuel });
+    sc.burner.design = null;
+    sc.burner.radiantFraction = radiantFraction;
+    sc.burner.rays = 16;
+    return sc;
+  };
+  for (const burnerVapour of [0, 1]) {
+    for (const [fuel, rf] of [[METHANE, 0.2], [HEPTANE, 0.44]]) {
+      const sim = createSolver(makeValBurnerScene(fuel, rf), {
+        contentsFuel: WOOD,
+        ignitionFuel: WOOD,
+        burnerVapour,
+        leakage: [],
+      });
+      assert.equal(supported(sim), true, `expected supported=true for burnerVapour=${burnerVapour} rf=${rf}`);
+    }
+  }
+  const wgsl = buildShader();
+  const burnerMatch = wgsl.match(/fn\s+burner\s*\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(burnerMatch, "fn burner() present in WGSL");
+  assert.ok(/U\.burnerRays/.test(burnerMatch[0]));
+  assert.ok(/march\(U\.burnerAxis/.test(burnerMatch[0]));
+});
