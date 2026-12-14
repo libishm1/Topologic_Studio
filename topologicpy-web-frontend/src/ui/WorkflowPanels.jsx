@@ -1312,6 +1312,13 @@ export function RunPanel({
                   onChange={(flamescapesVapourBurner) => setSettings({ flamescapesVapourBurner })}
                   hint="Validation default. Mass conservation stays off."
                 />
+                <Toggle
+                  label="Deterministic flame-cap thinning (flameCapDeterministic)"
+                  checked={Boolean(settings.flamescapesFlameCapDet)}
+                  onChange={(flamescapesFlameCapDet) => setSettings({ flamescapesFlameCapDet })}
+                  title="Select the exact same hash-ranked burning cells on CPU and WebGPU when flame particles hit the cap."
+                  hint="Experimental parity switch (off by default). Selects the exact same hash-ranked burning cells on CPU and WebGPU when flame particles hit the cap."
+                />
                 <SelectField
                   label="Repeat runs on GPU"
                   value={String(settings.flamescapesRepeats)}

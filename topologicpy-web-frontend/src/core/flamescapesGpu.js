@@ -64,7 +64,7 @@ import {
   KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
 import {
-  AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_SIZE, HEAT_UNIT, KERNELS, MAX_FUELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
+  AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_DET_SIZE, CTR_SIZE, HEAT_UNIT, KERNELS, MAX_FUELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
   PARTICLE_FLOATS, SWEEP_BYTES, WG, buildShader,
   SUP, SYS, WALL, ZONE_BLOCKS,
 } from "./flamescapesGpu/kernels.js";
@@ -270,8 +270,11 @@ class GpuSim {
     d.wallN = this.wall ? this.wall.cells.length : 0;
     const pilot = sim.pilot && sim.pilot.cells?.length ? sim.pilot : null;
     this.pilot = pilot;
-    // A design-fire first item (flamescapes.js createBurner); its heat for each step is the host's (burnerHeat).
-    this.burner = sim.burner?.design ? sim.burner : null;
+    // A design-fire or prescribed validation burner (flamescapes.js createBurner); its heat for each step is the host's (burnerHeat).
+    this.burner = sim.burner || null;
+    this.burnerRaysOn = Boolean(this.burner && this.burner.radiantFraction > 0 && this.burner.dirs?.length > 0);
+    // Deterministic hash-ranked flame-cap thinning (flamescapes.js flameCapDeterministic, TASK-104).
+    this.flameCapDetOn = Boolean(P.flameCapDeterministic > 0);
     // Running ventilation (flamescapes.js ducts): at most 8 systems.
     const ducts = sim.ducts && sim.ducts.cells?.length && sim.ducts.systems <= 8 ? sim.ducts : null;
     this.ducts = ducts;
@@ -293,8 +296,10 @@ class GpuSim {
     const b = this.burner;
     io.burnerLayers = io.burner + (b ? b.cells.length : 0);
     io.reach = io.burnerLayers + (b ? b.layerStart.length : 0);
+    // The burner's unit ray directions (3 floats each, stored as bitcast u32 in io) when it casts golden-angle rays.
+    io.burnerDirs = io.reach + (b ? 2 * b.reach.length : 0);
     // The sealed regions' offsets and cells (sealedRegions), when the gas expands.
-    io.sealed = io.reach + (b ? 2 * b.reach.length : 0);
+    io.sealed = io.burnerDirs + (b && b.dirs ? b.dirs.length : 0);
     // Then each zone's leak terms (offsets, then C_d A, n, dp_ref a term), and the vent leaks (cell, C_d A, n, dp_ref).
     io.leakTerms = io.sealed + (this.sealed ? this.sealed.S + 1 + this.sealed.list.length : 0);
     io.vents = io.leakTerms + (this.zonesOn ? d.sealedN + 1 + 3 * this.zoneState.termCA.length : 0);
@@ -311,11 +316,11 @@ class GpuSim {
     // After the step sums, four floats: the pilot's added heat over the frame, then padding.
     red.pilot = red.steps + 4 * this.slots;
     // Then each sealed region's mean expansion this step (sealedMean).
-    // Then a design-fire item's five (kernels.js burner): the frame's heat
-    // released, the last step's, the heat waiting for oxygen, the last step's
-    // flame cells, and the frame's burner vapour mass (kg).
+    // Then a burner's six (kernels.js burner): the frame's heat released,
+    // the last step's, the heat waiting for oxygen, the last step's flame
+    // cells, the frame's burner vapour mass (kg), and the golden-angle turn (rad).
     red.burner = red.pilot + 4;
-    red.mean = red.burner + 5;
+    red.mean = red.burner + 6;
     // Then each pressure zone's pi - 1, mass, last ratio and kappa, and the share of its gas it takes in as air at its next update; and each cell's mass source since the last update.
     red.zone = red.mean + d.sealedN;
     red.zoneSrc = red.zone + (this.zonesOn ? 5 * d.sealedN : 0);
@@ -374,7 +379,7 @@ class GpuSim {
       atom: make("atom", sizes.atom),
       parts: make("parts", sizes.parts),
       partsB: make("partsB", sizes.parts),
-      ctr: make("ctr", CTR_SIZE * 4),
+      ctr: make("ctr", (this.flameCapDetOn ? CTR_DET_SIZE : CTR_SIZE) * 4),
       red: make("red", sizes.red),
       io: make("io", sizes.io),
       sweep: device.createBuffer({ label: "sweep index", size: this.sweepStride * this.gsSlots, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
@@ -409,8 +414,14 @@ class GpuSim {
       return [st.o2, st.co2, st.co, st.soot, st.h2o, st.heat, (fuel.ignitionTemperature ?? 0) + KELVIN, fuel.embers ? 1 : 0, liquid ? 1 : 0, liquid?.boiling ?? 0, liquid?.latent ?? 1, st.ash ?? 0, fuel.heatCapacity ?? P.fuelHeatCapacity, liquid?.mInf ?? -1, liquid?.kBeta ?? -1, waterFlags(fuel)];
     };
     const emptyFuel = new Array(16).fill(0);
+    const burnerFuelKind = !b ? 1 : b.vapourKind !== undefined ? b.vapourKind : b.design ? 1 : MAX_FUELS - 1;
+    const burnerRow = (st) => [st.o2, st.co2, st.co, st.soot, st.h2o, st.heat, KELVIN, 0, 0, 0, 1, st.ash ?? 0, P.fuelHeatCapacity, -1, -1, 3];
     const fuelRows = [];
-    for (let k = 0; k < MAX_FUELS; k += 1) fuelRows.push(...(k < sim.fuels.length ? fuelRow(k) : emptyFuel));
+    for (let k = 0; k < MAX_FUELS; k += 1) {
+      if (k < sim.fuels.length) fuelRows.push(...fuelRow(k));
+      else if (b && !b.design && b.vapourKind === undefined && k === burnerFuelKind) fuelRows.push(...burnerRow(b.stoich));
+      else fuelRows.push(...emptyFuel);
+    }
     this.paramF.set(fuelRows, PARAM_SCALARS);
     this.setParams({
       nx, ny, nz, N, nu: d.nu, nv: d.nv, nw: d.nw, stepNo: 0, slot: 0,
@@ -440,6 +451,10 @@ class GpuSim {
       burnerVapour: b && b.vapourKind !== undefined ? 1 : 0,
       burnerVapourKind: b?.vapourKind ?? 0,
       vapourMixing: P.vapourMixing > 0 ? 1 : 0,
+      burnerFuelKind,
+      burnerRays: this.burnerRaysOn ? (b.dirs.length / 3) | 0 : 0,
+      burnerDirsAt: io.burnerDirs,
+      burnerAxis: b?.axis ?? 0,
       conservative: this.conservativeOn ? 1 : 0, expansion: this.expansionOn ? 1 : 0, gasAt: snapAt.gas, expandAt: snapAt.expand,
       sealedN: d.sealedN, sealedAt: io.sealed, redMean: red.mean,
       wallN: d.wallN, wallNodes: Wn, wallStacks: Ws, wallDepAt: AT_FIELDS * N + this.gsSlots,
@@ -571,6 +586,7 @@ class GpuSim {
     ctr[CTR.maxT] = new Uint32Array(Float32Array.of(sim.P.ambient).buffer)[0];
     q.writeBuffer(this.buf.ctr, 0, ctr);
     const io = new Uint32Array(this.io.size);
+    const ioF = new Float32Array(io.buffer);
     if (this.pilot) io.set(this.pilot.cells, 0);
     if (this.burner) {
       const b = this.burner;
@@ -578,8 +594,15 @@ class GpuSim {
       io.set(b.layerStart, this.io.burnerLayers);
       io.set(b.reach, this.io.reach);
       io.set(b.reachDist, this.io.reach + b.reach.length);
+      if (b.dirs?.length) ioF.set(b.dirs, this.io.burnerDirs);
       // Heat already waiting for oxygen in the CPU state (none at a run's start).
       if (b.pending > 0) q.writeBuffer(this.buf.red, (this.red.burner + 2) * 4, Float32Array.of(b.pending));
+      // Golden-angle azimuth already accumulated in the CPU state (wrapped to [0, 2*pi)).
+      if (b.turn) {
+        const twoPi = 2 * Math.PI;
+        const wrapped = ((b.turn % twoPi) + twoPi) % twoPi;
+        q.writeBuffer(this.buf.red, (this.red.burner + 5) * 4, Float32Array.of(wrapped));
+      }
     }
     if (this.ducts) {
       for (let q = 0; q < this.ducts.cells.length; q += 1) {
@@ -592,7 +615,6 @@ class GpuSim {
       io.set(this.sealed.offsets, this.io.sealed);
       io.set(this.sealed.list, this.io.sealed + this.sealed.S + 1);
     }
-    const ioF = new Float32Array(io.buffer);
     if (this.zonesOn) {
       // The CPU's zones (sealed regions in the same order; before its first
       // step each at ambient pressure with its gas then, summed in float64:
@@ -681,14 +703,32 @@ class GpuSim {
     if (this.expansionOn) enc.copyBufferToBuffer(buf.cf, CF.T * N * 4, buf.snap, this.snapAt.expand * 4, N * 4);
     // Item 16 (plan 16.19 point 9): the D field gathers the step's source moles (changeGas) from the burner on, so it starts at 0.
     if (this.sourceExpansionOn) enc.clearBuffer(buf.cf, CF.D * N * 4, N * 4);
+    if (this.burnerRaysOn) {
+      enc.clearBuffer(buf.atom, AT.depGas * N * 4, 2 * N * 4);
+      if (d.wallN) enc.clearBuffer(buf.atom, (AT_FIELDS * N + this.gsSlots) * 4, 2 * d.wallN * 4);
+    }
     let pass = enc.beginComputePass();
     // Ignition source, then particles (lines 8 to 14).
     if (this.burner) this.dispatch(pass, "burner");
+    if (this.burnerRaysOn) this.dispatch(pass, "radApply");
     if (this.pilot && this.time < this.pilot.duration) this.dispatch(pass, "pilot");
     if (this.particlesOn) {
-      this.dispatch(pass, "countBurning");
-      this.dispatch(pass, "spawnFlame");
-      this.dispatch(pass, "spawnFlameEnd");
+      if (this.flameCapDetOn) {
+        this.dispatch(pass, "flameHist0");
+        this.dispatch(pass, "flamePick0");
+        this.dispatch(pass, "flameHist1");
+        this.dispatch(pass, "flamePick1");
+        this.dispatch(pass, "flameHist2");
+        this.dispatch(pass, "flamePick2");
+        this.dispatch(pass, "flameHist3");
+        this.dispatch(pass, "flamePick3");
+        this.dispatch(pass, "spawnFlameDet");
+        this.dispatch(pass, "spawnFlameEnd");
+      } else {
+        this.dispatch(pass, "countBurning");
+        this.dispatch(pass, "spawnFlame");
+        this.dispatch(pass, "spawnFlameEnd");
+      }
       if (this.embersOn) this.dispatch(pass, "spawnEmbers");
       this.dispatch(pass, "moveParticles");
     }
@@ -1174,10 +1214,12 @@ class GpuSim {
  * not do. Exported for the unit tests; the check tools read its source.
  */
 export function supported(sim) {
-  // A validation burner (radiating along rays) runs on the CPU; a design-fire item's runs here.
-  if (sim.burner && !sim.burner.design) return false;
-  // A burner with a radiant fraction needs ray-casting on the CPU (even for a design-fire burner, REPORT-044 F-02).
-  if (sim.burner && sim.burner.radiantFraction > 0) return false;
+  // Prescribed burners with golden-angle rays (radiantFraction >= 0) run on WebGPU when
+  // CPU-only burner radiation modes (burnerFlameRays, flameRadiantOnce) are off (TASK-103).
+  if (sim.burner && sim.P.burnerFlameRays > 0) return false;
+  if (sim.burner && sim.burner.radiantFraction > 0 && sim.P.flameRadiantOnce > 0) return false;
+  // A non-design burner without burnerVapour uses fuel table slot MAX_FUELS - 1 for its own stoichiometry.
+  if (sim.burner && !sim.burner.design && sim.burner.vapourKind === undefined && sim.fuels.length >= MAX_FUELS) return false;
   // With timberLinings (calibration plan 16.11 point 13, item 13), a scene with a timber face runs on the CPU:
   // the kernels treat a timber lining as inert. sim.wall.timber is set only with the item on and a timber face present.
   if (sim.wall?.timber) return false;

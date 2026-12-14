@@ -221,6 +221,8 @@ export const PARAMS = [
   // Burner vapour (flamescapes.js burnerVapour, vapourMixing; TASK-054): when on, unburnt burner fuel becomes vapour
   // of kind burnerVapourKind in the burner's own cells instead of walking reach; vapourMixing adds FDS's mixing rate.
   ["burnerVapour", "u32"], ["burnerVapourKind", "u32"], ["vapourMixing", "u32"],
+  // Prescribed validation-burner golden-angle rays (TASK-103): fuel slot for burnIn, ray count, unit directions in io, and axis cell.
+  ["burnerFuelKind", "u32"], ["burnerRays", "u32"], ["burnerDirsAt", "u32"], ["burnerAxis", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -263,6 +265,8 @@ export const AT_FIELDS = 5;
  */
 export const CTR = Object.freeze({ count: 0, countB: 1, embers: 2, spots: 3, maxT: 4, before: 5, burning: 6, speed: 7, heat: 8, bad: 9 });
 export const CTR_SIZE = 12;
+/** Extra ctr slots (4 state words + 256-entry radix histogram) allocated only when flameCapDeterministic > 0 (TASK-104). */
+export const CTR_DET_SIZE = CTR_SIZE + 4 + 256;
 /** Joules per unit of the gas-heat counter: 17 GJ before it wraps. */
 export const HEAT_UNIT = 4;
 /** Floats per particle (three vec4). */
@@ -320,10 +324,19 @@ const half = (d) => Math.floor((d.nx + 1) / 2) * d.ny * d.nz;
 const one = () => 1;
 export const KERNELS = {
   pilot: { uses: [0, 1, 2, 3, 10, 11], threads: one, wg: 1 },
-  burner: { uses: [0, 1, 2, 3, 10, 11], threads: one, wg: 1 },
+  burner: { uses: [0, 1, 2, 3, 6, 10, 11, 16], threads: one, wg: 1 },
   ducts: { uses: [0, 1, 2, 11], threads: one, wg: 1 },
   countBurning: { uses: [0, 3, 9], threads: cells },
   spawnFlame: { uses: [0, 1, 3, 7, 9], threads: cells },
+  flameHist0: { uses: [0, 3, 9], threads: cells },
+  flamePick0: { uses: [0, 9], threads: one, wg: 1 },
+  flameHist1: { uses: [0, 3, 9], threads: cells },
+  flamePick1: { uses: [0, 9], threads: one, wg: 1 },
+  flameHist2: { uses: [0, 3, 9], threads: cells },
+  flamePick2: { uses: [0, 9], threads: one, wg: 1 },
+  flameHist3: { uses: [0, 3, 9], threads: cells },
+  flamePick3: { uses: [0, 9], threads: one, wg: 1 },
+  spawnFlameDet: { uses: [0, 1, 3, 7, 9], threads: cells },
   spawnFlameEnd: { uses: [0, 9], threads: one, wg: 1 },
   spawnEmbers: { uses: [0, 1, 3, 4, 7, 9], threads: cells },
   moveParticles: { uses: [0, 1, 3, 4, 7, 9], threads: particles },
@@ -505,6 +518,50 @@ fn ${name}(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroup
 ${name === "snapshot" ? "" : "  if (t >= n) { return; }"}
 ${body}
 }`;
+
+/** One pass (1..3) of 8-bit radix selection on flameRank(c) in ctr[12..271] (TASK-104). */
+const flameRadixPass = (pass) => {
+  const shift = 24 - 8 * pass;
+  const mask = ["0x00000000u", "0xff000000u", "0xffff0000u", "0xffffff00u"][pass];
+  return `
+@compute @workgroup_size(64)
+fn flameHist${pass}(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+  if (li == 0u) { wshare = select(0u, 1u, atomicLoad(&ctr[${CTR_SIZE}u]) == 2u && atomicLoad(&ctr[${CTR_SIZE + 2}u]) > 0u); }
+  if (workgroupUniformLoad(&wshare) == 0u) { return; }
+  if (li == 0u) { wshare = atomicLoad(&ctr[${CTR_SIZE + 1}u]); }
+  let prefix = workgroupUniformLoad(&wshare);
+  let c = lin(gid, nwg);
+  if (c >= U.N || ci[ix(iBurning, c)] == 0u) { return; }
+  let r = flameRank(c);
+  if ((r & ${mask}) != prefix) { return; }
+  atomicAdd(&ctr[${CTR_SIZE + 4}u + ((r >> ${shift}u) & 255u)], 1u);
+}
+
+@compute @workgroup_size(1)
+fn flamePick${pass}() {
+  if (atomicLoad(&ctr[${CTR_SIZE}u]) != 2u) { return; }
+  let need = atomicLoad(&ctr[${CTR_SIZE + 2}u]);
+  if (need == 0u) { return; }
+  var cum = 0u;
+  var found = false;
+  var p = 0u;
+  var rem = 0u;
+  for (var b = 0u; b < 256u; b++) {
+    let h = atomicExchange(&ctr[${CTR_SIZE + 4}u + b], 0u);
+    if (!found) {
+      if (cum + h > need) {
+        p = b;
+        rem = need - cum;
+        found = true;
+      } else {
+        cum += h;
+      }
+    }
+  }
+  atomicStore(&ctr[${CTR_SIZE + 1}u], atomicLoad(&ctr[${CTR_SIZE + 1}u]) | (p << ${shift}u));
+  atomicStore(&ctr[${CTR_SIZE + 2}u], rem);
+}`;
+};
 
 /** Conduction across the +axis faces of the solid cells whose coordinate has the given parity. */
 const conductPass = (axis, parity) => {
@@ -1012,12 +1069,12 @@ fn burnIn(c: u32, fuel: f32, st: Fuel) -> f32 {
  *
  * In red from U.redBurner: the frame's heat released (J, cleared by
  * readFrame), the last step's, the heat waiting for oxygen (J), the last
- * step's flame cells, and the frame's burner vapour mass (kg, cleared by
- * readFrame).
+ * step's flame cells, the frame's burner vapour mass (kg, cleared by
+ * readFrame), and the golden-angle ray azimuth turn (rad, persistent).
  */
 @compute @workgroup_size(1)
 fn burner() {
-  let st = fuelOf(select(1u, U.burnerVapourKind, U.burnerVapour != 0u));
+  let st = fuelOf(U.burnerFuelKind);
   let E = U.burnerHeat + red[U.redBurner + 2u];
   red[U.redBurner + 1u] = 0.0;
   red[U.redBurner + 3u] = 0.0;
@@ -1059,6 +1116,27 @@ fn burner() {
   if (!(burnt > 0.0)) { return; }
   red[U.redBurner] += burnt;
   red[U.redBurner + 1u] = burnt;
+  let convective = (1.0 - U.burnerRf) * burnt;
+  let radiant = burnt - convective;
+  if (U.burnerRays > 0u && radiant > 0.0) {
+    let golden: f32 = 2.3999632297286533;
+    let twoPi: f32 = 6.283185307179586;
+    var turn = red[U.redBurner + 5u] + golden;
+    turn -= twoPi * floor(turn / twoPi);
+    red[U.redBurner + 5u] = turn;
+    let cs = cos(turn);
+    let sn = sin(turn);
+    let share = radiant / f32(U.burnerRays);
+    let p0 = vec3<i32>(coords(U.burnerAxis));
+    for (var r = 0u; r < U.burnerRays; r++) {
+      let o = U.burnerDirsAt + 3u * r;
+      let dx = bitcast<f32>(io[o]);
+      let dy = bitcast<f32>(io[o + 1u]);
+      let dz = bitcast<f32>(io[o + 2u]);
+      let dir = vec3<f32>(cs * dx - sn * dz, dy, sn * dx + cs * dz);
+      let _out = march(U.burnerAxis, p0, dir, share, false, vec3<f32>(0.5), U.rayReach);
+    }
+  }
 }
 
 @compute @workgroup_size(1)
@@ -1153,6 +1231,90 @@ ${perCell("spawnFlame", `
     let dv = vec3<f32>(dirv(d)) * U.flameSpeed;
     parts[q] = Particle(vec4<f32>(p, 0.0), vec4<f32>(dv, temp), vec4<f32>(f32(d), 0.0, U.flameLife, 0.0));
   }`)}
+
+/**
+ * Bijective 32-bit rank of cell c on this step (flamescapes.js flameRank,
+ * TASK-104): strictly 1-to-1 on cell indices so no two burning cells ever tie.
+ */
+fn flameRank(c: u32) -> u32 {
+  let salt = pcg(U.stepNo * 8u + 5u + pcg(U.seed));
+  var x = c ^ salt;
+  x = x * 0x45d9f3bu;
+  x = x ^ (x >> 16u);
+  x = x * 0x45d9f3bu;
+  x = x ^ (x >> 16u);
+  return x;
+}
+
+${perCell("flameHist0", `
+  if (ci[ix(iBurning, c)] == 0u) { return; }
+  atomicAdd(&ctr[6], 1u);
+  atomicAdd(&ctr[${CTR_SIZE + 4}u + (flameRank(c) >> 24u)], 1u);`)}
+
+@compute @workgroup_size(1)
+fn flamePick0() {
+  let B = atomicLoad(&ctr[6]);
+  let alive = atomicLoad(&ctr[5]);
+  let room = select(0u, U.flameCap - alive, U.flameCap > alive);
+  let K = room / 6u;
+  if (B == 0u || K == 0u) {
+    for (var b = 0u; b < 256u; b++) { atomicStore(&ctr[${CTR_SIZE + 4}u + b], 0u); }
+    atomicStore(&ctr[${CTR_SIZE}u], 0u);
+    atomicStore(&ctr[${CTR_SIZE + 1}u], 0u);
+    atomicStore(&ctr[${CTR_SIZE + 2}u], 0u);
+    return;
+  }
+  if (B <= K) {
+    for (var b = 0u; b < 256u; b++) { atomicStore(&ctr[${CTR_SIZE + 4}u + b], 0u); }
+    atomicStore(&ctr[${CTR_SIZE}u], 1u);
+    atomicStore(&ctr[${CTR_SIZE + 1}u], 0u);
+    atomicStore(&ctr[${CTR_SIZE + 2}u], 0u);
+    return;
+  }
+  var cum = 0u;
+  var found = false;
+  var p = 0u;
+  var rem = 0u;
+  for (var b = 0u; b < 256u; b++) {
+    let h = atomicExchange(&ctr[${CTR_SIZE + 4}u + b], 0u);
+    if (!found) {
+      if (cum + h > K) {
+        p = b;
+        rem = K - cum;
+        found = true;
+      } else {
+        cum += h;
+      }
+    }
+  }
+  atomicStore(&ctr[${CTR_SIZE}u], 2u);
+  atomicStore(&ctr[${CTR_SIZE + 1}u], p << 24u);
+  atomicStore(&ctr[${CTR_SIZE + 2}u], rem);
+}
+${flameRadixPass(1)}
+${flameRadixPass(2)}
+${flameRadixPass(3)}
+
+@compute @workgroup_size(64)
+fn spawnFlameDet(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+  if (li == 0u) { wshare = atomicLoad(&ctr[${CTR_SIZE}u]); }
+  let mode = workgroupUniformLoad(&wshare);
+  if (mode == 0u) { return; }
+  if (li == 0u) { wshare = atomicLoad(&ctr[${CTR_SIZE + 1}u]); }
+  let cutoff = workgroupUniformLoad(&wshare);
+  let c = lin(gid, nwg);
+  if (c >= U.N || ci[ix(iBurning, c)] == 0u) { return; }
+  if (mode == 2u && flameRank(c) >= cutoff) { return; }
+  let p = vec3<f32>(coords(c)) + 0.5;
+  let temp = max(cf[ix(fT, c)], spawnSolidT(c));
+  let base = atomicAdd(&ctr[0], 6u);
+  for (var d = 0u; d < 6u; d++) {
+    let q = base + d;
+    if (q >= U.flameCap) { break; }
+    let dv = vec3<f32>(dirv(d)) * U.flameSpeed;
+    parts[q] = Particle(vec4<f32>(p, 0.0), vec4<f32>(dv, temp), vec4<f32>(f32(d), 0.0, U.flameLife, 0.0));
+  }
+}
 
 /**
  * Flame-front particles may fill at most flameCap slots (the CPU's

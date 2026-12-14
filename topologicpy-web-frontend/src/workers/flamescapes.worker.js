@@ -194,6 +194,7 @@ self.onmessage = async (event) => {
     const configMeta = {
       snapDoors: Boolean(payload.snapDoors),
       burnerVapour: Boolean(payload.solverOptions?.burnerVapour > 0),
+      ...(payload.solverOptions?.flameCapDeterministic > 0 ? { flameCapDeterministic: true } : {}),
       ...(payload.layeredWalls?.summary ? { layeredWalls: payload.layeredWalls.summary } : {}),
       ...(payload.smokeControl ? { smokeControl: payload.smokeControl } : {}),
     };

@@ -288,11 +288,11 @@ export function SelectField({ label, value, onChange, options, hint, hintAbout =
   );
 }
 
-export function Toggle({ label, checked, onChange, hint, hintAbout = true, disabled }) {
+export function Toggle({ label, checked, onChange, hint, hintAbout = true, disabled, title }) {
   const hintId = useId();
   return (
     <div className="field">
-      <label className="toggle">
+      <label className="toggle" title={title}>
         <input
           type="checkbox"
           role="switch"

@@ -255,6 +255,8 @@ export const DEFAULT_SETTINGS = {
   flamescapesSnapDoors: true,
   // Vapour burner formulation (burnerVapour: 1); on in validated baseline (Q2), while conserveMass stays off.
   flamescapesVapourBurner: true,
+  // Deterministic hash-ranked flame-cap thinning (flameCapDeterministic: 1, TASK-104); off by default at zero cost.
+  flamescapesFlameCapDet: false,
   // Sprinklers (core/sprinklers.js, core/suppression.js), off by default and
   // costing nothing off. The heads come from the IFC ("ifc"), are placed per
   // room by NFPA 13 ("placed"), or the IFC's when it has any ("auto"); the
@@ -356,6 +358,7 @@ export const PLAN_SETTINGS = [
   "flamescapesSolver",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
+  "flamescapesFlameCapDet",
   "flamescapesLayeredWalls",
   "flamescapesSmokeExhaust",
   "flamescapesSmokeExhaustFlow",
@@ -396,6 +399,7 @@ export const RUN_SETTINGS = [
   "flamescapesSmokeExhaustDelay",
   "flamescapesSnapDoors",
   "flamescapesVapourBurner",
+  "flamescapesFlameCapDet",
   "sprinklers",
   "sprinklerSource",
   "sprinklerHazard",

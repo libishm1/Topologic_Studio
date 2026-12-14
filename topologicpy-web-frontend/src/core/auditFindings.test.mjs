@@ -160,7 +160,7 @@ test(
 });
 
 test(
-  "F-02: WebGPU supported(sim) rejects CPU-only options (les, confinementStable, fluxLimiter, ducts>8, radiating design burner)",
+  "F-02: WebGPU supported(sim) rejects CPU-only options (les, confinementStable, fluxLimiter, ducts>8, burnerFlameRays, flameRadiantOnce)",
   () => {
   const at = cellAt(3, 3);
   const { scene: plain } = makeGridScene({ nx: 3, ny: 3, nz: 3, h: 0.4 });
@@ -190,14 +190,19 @@ test(
   });
 
   // Note: vapourMixing=1 was ported to WebGPU in PR #47 (TASK-054) and is covered by flamescapesGpu.burnerVapour.test.mjs.
+  // Prescribed burners with golden-angle rays (radiantFraction > 0) were ported to WebGPU in TASK-103 when burnerFlameRays=0 and flameRadiantOnce=0.
   const cases = [
     ["les=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, les: 1 })],
     ["confinementStable=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, confinementStable: 1 })],
     ["fluxLimiter=1", createSolver(plain, { contentsFuel: WOOD, ignitionFuel: WOOD, fluxLimiter: 1 })],
     ["ducts.systems=9", createSolver(ductScene, { contentsFuel: WOOD, ignitionFuel: WOOD })],
     [
-      "radiating design burner (flameRadiantOnce=0)",
-      createSolver(radDesignScene, { contentsFuel: WOOD, ignitionFuel: WOOD, flameRadiantOnce: 0 }),
+      "radiating burner with flameRadiantOnce=1",
+      createSolver(radDesignScene, { contentsFuel: WOOD, ignitionFuel: WOOD, flameRadiantOnce: 1 }),
+    ],
+    [
+      "radiating burner with burnerFlameRays=1",
+      createSolver(radDesignScene, { contentsFuel: WOOD, ignitionFuel: WOOD, burnerFlameRays: 1 }),
     ],
   ];
 
