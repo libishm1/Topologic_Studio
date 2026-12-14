@@ -65,6 +65,7 @@ function usage() {
   --resume              Skip runs already present in --checkpoint and merge into final report
   --chrome PATH         Chrome executable path
   --headed              Launch non-headless Chrome
+  --allow-software      CI only: accept a software WebGPU adapter (SwiftShader); results are NOT for calibration
   --dry-supported       Pure-Node check that every selected case passes flamescapesGpu.supported(sim)
   --help, -h            Print this usage message and exit`);
 }
@@ -710,6 +711,7 @@ async function main() {
   const fuelRule = flag("--fuel", "test");
   const CHROME = flag("--chrome", "C:/Program Files/Google/Chrome/Application/chrome.exe");
   const HEADED = args.includes("--headed");
+  const ALLOW_SOFTWARE = args.includes("--allow-software");
   const DRY_SUPPORTED = args.includes("--dry-supported");
   const horizonCap = Number(flag("--horizon-cap", Infinity));
 
@@ -825,19 +827,20 @@ async function main() {
   const origin = `http://127.0.0.1:${server.address().port}`;
 
   const chromium = await loadChromium();
-  const browser = await chromium.launch({ executablePath: CHROME, headless: !HEADED });
+  const softwareArgs = ["--enable-unsafe-webgpu", "--enable-unsafe-swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader"];
+  const browser = await chromium.launch({ executablePath: CHROME, headless: !HEADED, ...(ALLOW_SOFTWARE ? { args: softwareArgs } : {}) });
   const page = await browser.newPage();
   page.on("pageerror", (err) => console.error("[pageerror]", err.message));
   await page.goto(`${origin}/suite.html`);
 
   let gpuInfo;
   try {
-    gpuInfo = await page.evaluate(async (baseOrigin) => {
+    gpuInfo = await page.evaluate(async ({ baseOrigin, allowSoftware }) => {
       const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
       if (!adapter) throw new Error("No WebGPU adapter available");
       const info = adapter.info || {};
       const fallback = Boolean(adapter.isFallbackAdapter || info.isFallbackAdapter || /swiftshader|software|warp|llvmpipe/i.test(`${info.vendor} ${info.architecture} ${info.description}`));
-      if (fallback) throw new Error(`Refusing fallback WebGPU adapter: ${JSON.stringify(info)}`);
+      if (fallback && !allowSoftware) throw new Error(`Refusing fallback WebGPU adapter: ${JSON.stringify(info)}`);
       const F = await import(baseOrigin + "/topologicpy-web-frontend/src/core/flamescapes.js");
       const R = await import(baseOrigin + "/topologicpy-web-frontend/src/core/flamescapesRun.js");
       const FC = await import(baseOrigin + "/topologicpy-web-frontend/src/core/fireClasses.js");
@@ -857,11 +860,12 @@ async function main() {
         architecture: info.architecture || "",
         device: info.device || "",
         description: info.description || "",
-        fallback: false,
+        fallback,
         compileMs,
       };
-    }, origin);
+    }, { baseOrigin: origin, allowSoftware: ALLOW_SOFTWARE });
 
+    if (gpuInfo.fallback) console.log("SOFTWARE WebGPU ADAPTER (--allow-software): a code check only, NOT for calibration");
     console.log(`WebGPU adapter: ${gpuInfo.vendor} ${gpuInfo.architecture} ${gpuInfo.description} (fallback=${gpuInfo.fallback}, compile=${gpuInfo.compileMs} ms)`);
     console.log(`${cases.length} runs (1 WebGPU serial${skipped.length ? `; skipped: ${skipped.map((s) => `${s.dataset} at ${s.cell} m`).join(", ")}` : ""})`);
 
