@@ -356,11 +356,14 @@ theorem layer_antitone {z : ℕ → ℝ} {H : ℝ} (hH : 0 ≤ H) (mIn mOut ρU 
 
 /-! ## P3. Spread: door outflow, the fed room's rise, and the breadth-first induction -/
 
-/-- (S2) `doorOutflow(W_d, H_d, T_U, z)`: `(2/3) C_d W_d ρ_a √(2 g (1 - T_a / T_U))
-(H_d - z)^1.5` when the layer is below the door's top and above ambient, else 0 (kg s⁻¹). -/
+/-- (S2) `doorOutflow(W_d, H_d, T_U, z)`: `(2/3) C_d W_d ρ_a √(2 g (T_a / T_U)(1 - T_a / T_U))
+(H_d - z)^1.5` when the layer is below the door's top and above ambient, else 0 (kg s⁻¹).
+The hot layer's density is `ρ_a T_a / T_U` (Emmons), so the outflow peaks at `T_U = 2 T_a`:
+before 2026-12-19 the `T_a / T_U` factor was missing here and in zone.js. -/
 noncomputable def doorOutflow (Wd Hd TU z : ℝ) : ℝ :=
   if 0 < Hd - z ∧ Ta < TU then
-    2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (1 - Ta / TU)) * (Hd - z) ^ (1.5 : ℝ)
+    2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (Ta / TU * (1 - Ta / TU))) *
+      (Hd - z) ^ (1.5 : ℝ)
   else 0
 
 theorem doorOutflow_nonneg {Wd : ℝ} (hW : 0 ≤ Wd) (Hd TU z : ℝ) : 0 ≤ doorOutflow Wd Hd TU z := by
@@ -372,9 +375,11 @@ theorem doorOutflow_nonneg {Wd : ℝ} (hW : 0 ≤ Wd) (Hd TU z : ℝ) : 0 ≤ do
     positivity
   · exact le_rfl
 
-/-- **P3 (S2).** Door outflow never falls with the upstream layer temperature and never rises
-with the upstream interface height. -/
-theorem doorOutflow_mono {Wd Hd TU TU' z z' : ℝ} (hW : 0 ≤ Wd) (hT : TU ≤ TU') (hz : z' ≤ z) :
+/-- **P3 (S2).** Up to `T_U = 2 T_a` (586 K), door outflow never falls with the upstream layer
+temperature; it never rises with the upstream interface height. Above `2 T_a` the mass outflow
+falls as the layer heats (its density falls faster than its speed rises). -/
+theorem doorOutflow_mono {Wd Hd TU TU' z z' : ℝ} (hW : 0 ≤ Wd) (hT : TU ≤ TU')
+    (hT2 : TU' ≤ 2 * Ta) (hz : z' ≤ z) :
     doorOutflow Wd Hd TU z ≤ doorOutflow Wd Hd TU' z' := by
   by_cases h : 0 < Hd - z ∧ Ta < TU
   · have h' : 0 < Hd - z' ∧ Ta < TU' := ⟨by linarith [h.1], h.2.trans_le hT⟩
@@ -382,21 +387,29 @@ theorem doorOutflow_mono {Wd Hd TU TU' z z' : ℝ} (hW : 0 ≤ Wd) (hT : TU ≤ 
     rw [ite_eq_left h, ite_eq_left h']
     have hD : 0 < Hd - z := h.1
     have hTU : 0 < TU := Ta_pos.trans h.2
+    have hTU' : 0 < TU' := hTU.trans_le hT
     have h1 : Ta / TU' ≤ Ta / TU := div_le_div_of_nonneg_left Ta_pos.le hTU hT
+    have hhalf : 1 / 2 ≤ Ta / TU' := by
+      rw [le_div_iff₀ hTU']
+      linarith
     have hg : (0 : ℝ) ≤ 2 * gravity := by norm_num [gravity]
-    have h2 : √(2 * gravity * (1 - Ta / TU)) ≤ √(2 * gravity * (1 - Ta / TU')) :=
-      Real.sqrt_le_sqrt (mul_le_mul_of_nonneg_left (by linarith) hg)
+    have hx : Ta / TU * (1 - Ta / TU) ≤ Ta / TU' * (1 - Ta / TU') := by
+      nlinarith [h1, hhalf]
+    have h2 : √(2 * gravity * (Ta / TU * (1 - Ta / TU))) ≤
+        √(2 * gravity * (Ta / TU' * (1 - Ta / TU'))) :=
+      Real.sqrt_le_sqrt (mul_le_mul_of_nonneg_left hx hg)
     have h3 : (Hd - z) ^ (1.5 : ℝ) ≤ (Hd - z') ^ (1.5 : ℝ) :=
       Real.rpow_le_rpow hD.le (by linarith) (by norm_num)
     have hK : 0 ≤ 2 / 3 * doorCd * Wd * rhoAmbient := by
       have := rhoAmbient_pos
       have : (0 : ℝ) ≤ doorCd := by norm_num [doorCd]
       positivity
-    calc 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (1 - Ta / TU)) * (Hd - z) ^ (1.5 : ℝ)
-        ≤ 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (1 - Ta / TU')) *
+    calc 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (Ta / TU * (1 - Ta / TU))) *
+            (Hd - z) ^ (1.5 : ℝ)
+        ≤ 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (Ta / TU' * (1 - Ta / TU'))) *
             (Hd - z) ^ (1.5 : ℝ) :=
           mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left h2 hK) (Real.rpow_nonneg hD.le _)
-      _ ≤ 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (1 - Ta / TU')) *
+      _ ≤ 2 / 3 * doorCd * Wd * rhoAmbient * √(2 * gravity * (Ta / TU' * (1 - Ta / TU'))) *
             (Hd - z') ^ (1.5 : ℝ) :=
           mul_le_mul_of_nonneg_left h3 (mul_nonneg hK (Real.sqrt_nonneg _))
   · have e : doorOutflow Wd Hd TU z = 0 := by
@@ -496,11 +509,13 @@ theorem sum_map_monotone {ι : Type*} (L : List ι) (g : ι → ℕ → ℝ)
 that feeds a room comes from a room ranked earlier, door widths and wall areas are `≥ 0`, and
 every interface never rises (P2). If the fire room's rise never falls and is `≥ 0` (P1) and
 every other room's rise is (R1)-(R3) of the rooms before it, then every room's rise never
-falls and is `≥ 0`. -/
+falls and is `≥ 0`. It needs every feeding layer at most `T_a` above ambient (`T_U ≤ 2 T_a`,
+`hcap`): past that the mass a door passes falls as the layer heats (`doorOutflow_mono`). -/
 theorem rooms_rise_monotone {R : Type*} (pos : R → ℕ) (fireRoom : R) (feeds : R → List (Feed R))
     (AT : R → ℝ) (rise z : R → ℕ → ℝ) (hfeed : ∀ j, ∀ f ∈ feeds j, pos f.src < pos j)
     (hW : ∀ j, ∀ f ∈ feeds j, 0 ≤ f.width) (hAT : ∀ j, 0 ≤ AT j) (hz : ∀ j, Antitone (z j))
     (hfire : Monotone (rise fireRoom)) (hfire0 : ∀ i, 0 ≤ rise fireRoom i)
+    (hcap : ∀ j i, rise j i ≤ Ta)
     (hrise : ∀ j, j ≠ fireRoom → ∀ i,
       rise j i = fedRoomRise (inRise (feeds j) rise i) (inflow (feeds j) rise z i) (AT j)) :
     ∀ j, Monotone (rise j) ∧ ∀ i, 0 ≤ rise j i := by
@@ -520,7 +535,7 @@ theorem rooms_rise_monotone {R : Type*} (pos : R → ℕ) (fireRoom : R) (feeds 
           sum_map_monotone (feeds j)
             (fun f i => doorOutflow f.width f.height (Ta + rise f.src i) (z f.src i))
             (fun f hf i i' hii' => doorOutflow_mono (hW j f hf)
-              (by linarith [hsrc f hf hii']) (hz f.src hii'))
+              (by linarith [hsrc f hf hii']) (by linarith [hcap f.src i']) (hz f.src hii'))
         refine ⟨fun i i' hii' => ?_, fun i => ?_⟩
         · rw [hrise j hjf i, hrise j hjf i']
           exact fedRoomRise_mono (hAT j) (hin hii') (hfl hii')
@@ -531,7 +546,8 @@ theorem rooms_rise_monotone {R : Type*} (pos : R → ℕ) (fireRoom : R) (feeds 
 /-- **P1 to P3 for `simulateRooms`.** The fire room's rise is `fireRoomHistory`'s (P1), every
 other room's is (R1)-(R3) of the rooms before it in `pos`, and every room's interface follows
 (S3) from its height `H j ≥ 0` with any inflow, outflow and density. Then every room's rise
-never falls and is `≥ 0`, and every interface stays in `[0, H j]` and never rises. -/
+never falls and is `≥ 0`, and every interface stays in `[0, H j]` and never rises, while
+every layer stays within `T_a` of ambient (`hcap`, see `rooms_rise_monotone`). -/
 theorem zone_rooms_monotone {R : Type*} (pos : R → ℕ) (fireRoom : R) (feeds : R → List (Feed R))
     (AT H Af : R → ℝ) (dt : ℝ) (F : Fire) (L : Lining) (hG : F.Good L) (hdt : 0 ≤ dt)
     (rise z mIn mOut ρU : R → ℕ → ℝ) (hfeed : ∀ j, ∀ f ∈ feeds j, pos f.src < pos j)
@@ -540,14 +556,15 @@ theorem zone_rooms_monotone {R : Type*} (pos : R → ℕ) (fireRoom : R) (feeds 
     (hzs : ∀ j i, z j (i + 1) = layerStep (z j i) (mIn j i) (mOut j i) (ρU j i) (Af j) (H j) dt)
     (hfire : ∀ i, rise fireRoom i = fireRoomRise F L dt i)
     (hrise : ∀ j, j ≠ fireRoom → ∀ i,
-      rise j i = fedRoomRise (inRise (feeds j) rise i) (inflow (feeds j) rise z i) (AT j)) :
+      rise j i = fedRoomRise (inRise (feeds j) rise i) (inflow (feeds j) rise z i) (AT j))
+    (hcap : ∀ j i, rise j i ≤ Ta) :
     ∀ j, Monotone (rise j) ∧ (∀ i, 0 ≤ rise j i) ∧ Antitone (z j) ∧
       ∀ i, 0 ≤ z j i ∧ z j i ≤ H j := by
   have hzl := fun j => layer_antitone (hH j) (mIn j) (mOut j) (ρU j) (Af j) dt (hz0 j) (hzs j)
   have hr := rooms_rise_monotone pos fireRoom feeds AT rise z hfeed hW hAT (fun j => (hzl j).2)
     (by rw [show rise fireRoom = fireRoomRise F L dt from funext hfire]
         exact fireRoomRise_monotone hG hdt)
-    (fun i => by rw [hfire]; exact fireRoomRise_nonneg hG hdt i) hrise
+    (fun i => by rw [hfire]; exact fireRoomRise_nonneg hG hdt i) hcap hrise
   exact fun j => ⟨(hr j).1, (hr j).2, (hzl j).2, (hzl j).1⟩
 
 /-! ## P4. Nodes: temperatures that never fall, untenability an up-set -/

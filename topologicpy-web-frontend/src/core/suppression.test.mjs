@@ -65,7 +65,8 @@ test("opening heads adds their densities over shared cells and shares each head'
   openHeads(sup, setup, [{ head: 1, time: 40 }, { head: 2, time: 40 }]);
   close(sup.density[6], 2 * w, 1e-7);
   close(sup.tau[6], evansTau(2 * w), 1e-2);
-  assert.equal(sup.tAct[6], 30, "a cell keeps the time its first head opened");
+  // A further head rebases the cell's start so the cap stays continuous at 40 s.
+  close((40 - sup.tAct[6]) / sup.tau[6], (40 - 30) / evansTau(w), 1e-4, "the cap is continuous when a second head opens");
   assert.equal(sup.tau[8], 0, `a spray under ${EVANS_MIN_DENSITY} mm/s leaves the fuel alone`);
   // Columns: one entry each, the shared one with both heads' water.
   assert.equal(sup.columns.length, 3);

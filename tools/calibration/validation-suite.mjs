@@ -291,6 +291,9 @@ export const SERIES = Object.freeze({
  */
 export const LAB = Object.freeze({ steckler: "NBS/NIST", nbs: "NBS/NIST", nistnrc: "NBS/NIST", wtc: "NBS/NIST", atf: "ATF", fsri: "UL FSRI", ulnist: "NBS/NIST", delco: "NBS/NIST", fse: "NBS/NIST", "fsri-chairs": "UL FSRI", "fm-datacenter": "FM Global", hasenheide: "BCL/VIB", "faa-cargo": "FAA" });
 
+/** Laboratories a "calibrated" needs among its in-band series (2026-12-18; before, series were counted). */
+export const MIN_LABS = Number(process.env.SUITE_MIN_LABS ?? 2);
+
 /** Which sigma_E (lib/stats.mjs SIGMA_E) each quantity takes. */
 // doorMassFlow takes the velocity's 0.08: the guide gives none for a mass flow (this project's assumption, 2026-11-12).
 // soot (a mass fraction) takes the smoke's 0.12: the guide gives none for it (this project's assumption, 2026-11-12).
@@ -1118,7 +1121,10 @@ export function summarise(runs, S, measures = {}) {
         // The 10-bin weighted statistics (13.3), within the series.
         const sw = S.weightedStatistics(ps.map((p) => [p.model, p.measured]), sE);
         const tw = S.tier(sw);
-        per[d] = { ...s, tier: t, weighted: { delta: sw.delta, sigmaM: sw.sigmaM, sigmaEUsed: sw.sigmaEUsed, tier: tw, inBand: tw === "within the calibrated band" && stopped === 0 }, lab: LAB[d] || d, tests: new Set(ps.map((p) => p.test)).size, runs: rs.length, stopped, inBand: t === "within the calibrated band" && stopped === 0 };
+        // A series whose model gave no usable value for over a tenth of its
+        // pairs (null or not positive, stats.mjs `dropped`) is not in band.
+        const covered = (s.dropped || 0) <= 0.1 * ((s.n || 0) + (s.dropped || 0));
+        per[d] = { ...s, tier: t, weighted: { delta: sw.delta, sigmaM: sw.sigmaM, sigmaEUsed: sw.sigmaEUsed, tier: tw, inBand: tw === "within the calibrated band" && stopped === 0 && covered }, lab: LAB[d] || d, tests: new Set(ps.map((p) => p.test)).size, runs: rs.length, stopped, covered, inBand: t === "within the calibrated band" && stopped === 0 && covered };
         ((byDataset[d] ||= {})[q] ||= {})[h] = per[d];
       }
       if (!Object.keys(per).length) continue;
@@ -1126,24 +1132,28 @@ export function summarise(runs, S, measures = {}) {
       const pooled = S.statistics(all.map((p) => [p.model, p.measured]), sE);
       const pooledTier = S.tier(pooled);
       const inBand = Object.entries(per).filter(([, v]) => v.inBand).map(([d]) => d);
-      const verdict = inBand.length >= 3 && pooledTier === "within the calibrated band" ? "calibrated" : pooledTier === "within the calibrated band" || pooledTier === "indicative" ? "indicative" : "not calibrated";
+      // Independent means laboratories, not series (audit 2026-12-18): at least
+      // three series in band from at least MIN_LABS laboratories (LAB).
+      const labCount = (ds) => new Set(ds.map((d) => LAB[d] || d)).size;
+      const enough = (ds) => ds.length >= 3 && labCount(ds) >= MIN_LABS;
+      const verdict = enough(inBand) && pooledTier === "within the calibrated band" ? "calibrated" : pooledTier === "within the calibrated band" || pooledTier === "indicative" ? "indicative" : "not calibrated";
       // The claim protocol's rule (CLAIM).
       const okIndicative = (v) => v.stopped === 0 && (v.tier === "within the calibrated band" || v.tier === "indicative");
       const nIndicative = Object.values(per).filter(okIndicative).length;
       const outside = Object.values(per).filter((v) => !okIndicative(v)).length;
       const n = Object.keys(per).length;
-      const claim = n >= 3 && inBand.length >= 3 && outside === 0 ? "calibrated" : n >= 2 && nIndicative >= 2 ? "indicative" : "not calibrated";
+      const claim = n >= 3 && enough(inBand) && outside === 0 ? "calibrated" : n >= 2 && nIndicative >= 2 ? "indicative" : "not calibrated";
       // Where the two rules differ, the stricter gives the verdict (plan 12.6; protocol addendum).
       const rank = { calibrated: 2, indicative: 1, "not calibrated": 0 };
       // The same two rules on the weighted statistics (13.3).
       const pooledW = S.weightedStatistics(all.map((p) => [p.model, p.measured]), sE);
       const pooledTierW = S.tier(pooledW);
       const inBandW = Object.entries(per).filter(([, v]) => v.weighted.inBand).map(([d]) => d);
-      const verdictW = inBandW.length >= 3 && pooledTierW === "within the calibrated band" ? "calibrated" : pooledTierW === "within the calibrated band" || pooledTierW === "indicative" ? "indicative" : "not calibrated";
+      const verdictW = enough(inBandW) && pooledTierW === "within the calibrated band" ? "calibrated" : pooledTierW === "within the calibrated band" || pooledTierW === "indicative" ? "indicative" : "not calibrated";
       const okIndicativeW = (v) => v.stopped === 0 && (v.weighted.tier === "within the calibrated band" || v.weighted.tier === "indicative");
       const nIndicativeW = Object.values(per).filter(okIndicativeW).length;
       const outsideW = Object.values(per).filter((v) => !okIndicativeW(v)).length;
-      const claimW = n >= 3 && inBandW.length >= 3 && outsideW === 0 ? "calibrated" : n >= 2 && nIndicativeW >= 2 ? "indicative" : "not calibrated";
+      const claimW = n >= 3 && enough(inBandW) && outsideW === 0 ? "calibrated" : n >= 2 && nIndicativeW >= 2 ? "indicative" : "not calibrated";
       // The strictest of the four decides (12.6, the protocol's section 4, each unweighted and weighted).
       const final = [verdict, claim, verdictW, claimW].reduce((a, b) => (rank[b] < rank[a] ? b : a));
       const labs = (ds) => [...new Set(ds.map((d) => LAB[d] || d))];

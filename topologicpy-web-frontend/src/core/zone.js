@@ -162,12 +162,17 @@ export function plumeMass(Qc, s) {
 /**
  * (S2) Upper-layer outflow through a door of a room whose layer is at TU (K)
  * with its interface z (m above the floor):
- * (2/3) C_d W_d rho_a sqrt(2 g (1 - T_a / T_U)) max(0, H_d - z)^(3/2), kg s^-1.
+ * (2/3) C_d W_d rho_a sqrt(2 g (T_a / T_U) (1 - T_a / T_U)) max(0, H_d - z)^(3/2), kg s^-1.
+ * The hot gas leaving has density rho_U = rho_a T_a / T_U, so the flux is
+ * rho_U sqrt(2 g dP / rho_U) = rho_a sqrt(2 g (T_a / T_U)(1 - T_a / T_U)) per
+ * unit height (Emmons); it peaks at T_U = 2 T_a. Before 2026-12-19 the
+ * T_a / T_U factor was missing (outflow 1.2 times too high at a 130 K rise).
  */
 export function doorOutflow(Wd, Hd, TU, z) {
   const depth = Hd - z;
   if (!(depth > 0) || !(TU > T_AMBIENT)) return 0;
-  return ((2 / 3) * DOOR_CD * Wd * RHO_AMBIENT) * Math.sqrt(2 * GRAVITY * (1 - T_AMBIENT / TU)) * Math.pow(depth, 1.5);
+  const x = T_AMBIENT / TU;
+  return ((2 / 3) * DOOR_CD * Wd * RHO_AMBIENT) * Math.sqrt(2 * GRAVITY * x * (1 - x)) * Math.pow(depth, 1.5);
 }
 
 /**
@@ -282,7 +287,12 @@ export function simulateRooms(roomGraph, { fireRoom, alpha = GROWTH.medium, peak
       if (j === fireRoom) {
         // (S1) The plume, at height z - z_0 above the virtual origin.
         const Q = history.Q[i];
-        mIn = plumeMass(CONVECTIVE_FRACTION * Q, zj[i] - virtualOrigin(Q, D));
+        // The fire's diameter at its present size (a t-squared fire spreads
+        // over a growing area), not at its peak: with D from Q_max the virtual
+        // origin sat far below the floor early on and entrainment was too high.
+        // z - z_0 is kept at least a centimetre above the virtual origin.
+        const Dnow = Math.min(D, fireDiameter(Math.max(Q, 0)));
+        mIn = plumeMass(CONVECTIVE_FRACTION * Q, Math.max(0.01, zj[i] - virtualOrigin(Q, Dnow)));
       } else {
         // (R1) inflow, (R2) its temperature, (R3) less the walls' share.
         let dTin = 0;

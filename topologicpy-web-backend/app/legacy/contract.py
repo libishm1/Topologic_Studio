@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Body, File, HTTPException, UploadFile
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from topologicpy.Cluster import Cluster
 from topologicpy.Color import Color
@@ -33,6 +34,7 @@ from topologicpy.Topology import Topology
 from topologicpy.Vertex import Vertex
 from topologicpy.Wire import Wire
 
+from ..config import settings
 from .helpers import (
     _build_adjacency,
     _build_cell_grid,
@@ -367,7 +369,7 @@ def json_by_cluster(cluster):
 
 
 @router.post("/upload-topology")
-async def upload_topology(payload: Union[List[Any], dict] = Body(...)):
+def upload_topology(payload: Union[List[Any], dict] = Body(...)):
     """
     Accept either:
     - a pre-converted viewer contract dict (has vertices/faces keys)
@@ -601,15 +603,24 @@ async def upload_ifc(include_path: bool = False, tilt_min: float = 0.3, max_z_sp
     filename = file.filename or "uploaded.ifc"
     if not filename.lower().endswith(".ifc"):
         raise HTTPException(status_code=400, detail="Only .ifc files are supported.")
-    data = await file.read()
+    limit = settings.max_upload_mib * 1024 * 1024
+    data = await file.read(limit + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file provided.")
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=413, detail=f"IFC larger than {settings.max_upload_mib} MiB."
+        )
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".ifc")
     try:
         tmp.write(data)
         tmp.flush()
         tmp.close()
-        return convert_ifc_to_contract(tmp.name, include_path=include_path, tilt_min=tilt_min, max_z_span=max_z_span, min_floor_area=min_floor_area)
+        # Parsing is synchronous and slow: keep it off the event loop.
+        return await run_in_threadpool(
+            convert_ifc_to_contract, tmp.name, include_path=include_path,
+            tilt_min=tilt_min, max_z_span=max_z_span, min_floor_area=min_floor_area,
+        )
     finally:
         try:
             os.unlink(tmp.name)

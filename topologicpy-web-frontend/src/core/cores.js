@@ -29,7 +29,10 @@ export const CORE_NAMES = { [CORE_STAIR]: "stair", [CORE_LIFT]: "lift", [CORE_ES
 // a core are not the core.
 const LIFT = /(aufzug|fahrstuhl|elevator|ascenseur|ascensore|ascensor|\blifts?\b|\bheis\b|\bhiss\b)/i;
 const ESCALATOR = /(escalator|rolltreppe|fahrtreppe|moving ?walk|fahrsteig|travelator)/i;
-const STAIR = /(stair|treppe|escalier|escalera|\bscala\b|\btrap\b|\btrappe\b|\btrappa\b|stiege)/i;
+// "stair" at a word start only: not "Upstairs Lounge" or "Downstairs WC".
+const STAIR = /((?<![a-z])stair|treppe|escalier|escalera|\bscala\b|\btrap\b|\btrappe\b|\btrappa\b|stiege)/i;
+// A room under or beside a stair, named for it, is not a stair core.
+const UNDER_STAIR = /\b(under|below|beneath)\s+(the\s+)?stair|\b(store|storage|cupboard|closet|abstell)/i;
 const NOT_CORE = /(lobby|vorraum|vorplatz|foyer|machine|maschinen|technik|plant|motor|control|steuer|pit\b|grube)/i;
 
 /**
@@ -55,7 +58,7 @@ export function coreKind({ type = "", name = "", predefined = "" }) {
   if (LIFT.test(n)) return CORE_LIFT;
   // Stairs by name only for rooms and generic objects: a stair-named railing
   // or member is part of a stair, not one.
-  if (STAIR.test(n) && /^IFC(SPACE|BUILDINGELEMENTPROXY)$/.test(t)) return CORE_STAIR;
+  if (STAIR.test(n) && !UNDER_STAIR.test(n) && /^IFC(SPACE|BUILDINGELEMENTPROXY)$/.test(t)) return CORE_STAIR;
   return 0;
 }
 

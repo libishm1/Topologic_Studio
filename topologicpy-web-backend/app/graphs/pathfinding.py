@@ -67,7 +67,8 @@ def hazard_weights(
     if temperatures is None or alpha <= 0 or graph.edge_count == 0:
         return lengths
     avg = 0.5 * (temperatures[graph.edges[:, 0]] + temperatures[graph.edges[:, 1]])
-    normalised = np.clip((avg - ambient) / span, 0.0, None)
+    # NaN temperatures count as ambient (the browser maps them to 0).
+    normalised = np.nan_to_num(np.clip((avg - ambient) / span, 0.0, None), nan=0.0, posinf=np.inf)
     return lengths * (1.0 + alpha * normalised)
 
 

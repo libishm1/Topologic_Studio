@@ -157,10 +157,11 @@ test("FD-18: gypsum's penetration time and the drop by half at t_p", () => {
 test("S2: door outflow by hand", () => {
   // 0.9 m by 2.0 m door, layer 300 K above ambient, interface 1 m up.
   const TU = T_AMBIENT + 300;
-  const expected = (2 / 3) * 0.7 * 0.9 * (353 / T_AMBIENT) * Math.sqrt(2 * 9.81 * (1 - T_AMBIENT / TU)) * 1;
+  // Emmons: rho_a sqrt(2 g (T_a/T_U)(1 - T_a/T_U)) per unit sqrt(height), peak at T_U = 2 T_a.
+  const x = T_AMBIENT / TU;
+  const expected = (2 / 3) * 0.7 * 0.9 * (353 / T_AMBIENT) * Math.sqrt(2 * 9.81 * x * (1 - x)) * 1;
   close(doorOutflow(0.9, 2.0, TU, 1.0), expected, 1e-12, "S2");
-  // 0.42 x 1.20416 x sqrt(19.62 x 0.50577) = 0.50575 x 3.15013.
-  between(doorOutflow(0.9, 2.0, TU, 1.0), 1.5931, 1.5932, "S2 value");
+  between(doorOutflow(0.9, 2.0, TU, 1.0), 1.1200, 1.1201, "S2 value");
   assert.equal(doorOutflow(0.9, 2.0, TU, 2.0), 0, "layer at the door's top");
   assert.equal(doorOutflow(0.9, 2.0, T_AMBIENT, 0.5), 0, "no buoyancy");
 });
@@ -253,7 +254,7 @@ test("P2: an Euler step never raises the interface and keeps it in [0, H]", () =
 test("P3: door outflow rises with T_U and falls with z; (R3) rises with its inputs", () => {
   const rng = mulberry32(303);
   for (let c = 0; c < 20000; c += 1) {
-    const W = 0.5 + rng() * 2, Hd = 1.5 + rng(), T1 = T_AMBIENT + rng() * 1000, T2 = T1 + rng() * 200 * (rng() < 0.2 ? 0 : 1);
+    const W = 0.5 + rng() * 2, Hd = 1.5 + rng(), T1 = T_AMBIENT + rng() * T_AMBIENT * 0.8, T2 = Math.min(2 * T_AMBIENT, T1 + rng() * 200 * (rng() < 0.2 ? 0 : 1));
     const z1 = rng() * 4, z2 = z1 - rng() * 2;
     assert.ok(doorOutflow(W, Hd, T2, z1) >= doorOutflow(W, Hd, T1, z1), "S2 in T_U");
     assert.ok(doorOutflow(W, Hd, T1, z2) >= doorOutflow(W, Hd, T1, z1), "S2 in z");
@@ -279,7 +280,9 @@ test("P2, P3: on random room graphs every room heats and fills monotonically", (
       for (let i = 1; i <= sim.steps; i += 1) {
         assert.ok(zk[i] <= zk[i - 1], `z rises in room ${k} at step ${i}`);
         assert.ok(zk[i] >= 0 && zk[i] <= H);
-        assert.ok(sim.rise[k][i] >= sim.rise[k][i - 1], `T_U falls in room ${k} at step ${i}`);
+        // Monotone heating holds while every layer stays below 2 T_a (rise <= T_a),
+        // where door outflow rises with T_U (Lean: zone_rooms_monotone, hcap).
+        if (sim.rise.every((r) => !r || r[i] <= T_AMBIENT)) assert.ok(sim.rise[k][i] >= sim.rise[k][i - 1], `T_U falls in room ${k} at step ${i}`);
       }
       if (k !== fire.fireRoom && zk[sim.steps] < H) reached += 1;
       if (zk[sim.steps] < 1.8) belowDoor += 1;

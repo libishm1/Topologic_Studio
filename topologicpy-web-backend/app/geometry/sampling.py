@@ -137,12 +137,16 @@ def sample_walkable_points(
     chunks = []
     produced = 0
     # Group triangles by lattice resolution so each group is one vectorised op.
-    for n in np.unique(subdiv):
+    # Coarsest lattices (biggest triangles) first, as the ordering above intends.
+    for n in np.unique(subdiv)[::-1]:
         if produced >= max_points:
             break
         mask = subdiv == n
         group1, group2, group3 = v1[mask], v2[mask], v3[mask]
         lattice = _barycentric_lattice(int(n))
+        # Build only the triangles the budget can take, not the whole group.
+        keep = -(-(max_points - produced) // len(lattice))
+        group1, group2, group3 = group1[:keep], group2[:keep], group3[:keep]
         pts = (
             group1[:, None, :] * lattice[None, :, 0, None]
             + group2[:, None, :] * lattice[None, :, 1, None]

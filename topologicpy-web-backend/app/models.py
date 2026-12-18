@@ -56,10 +56,10 @@ class WallSegment(BaseModel):
 class PointCloudRequest(BaseModel):
     """Pre-sampled navigation points, produced by the browser worker."""
 
-    floor_points: List[List[float]] = []
-    stair_points: List[List[float]] = []
-    door_points: List[List[float]] = []
-    walls: List[WallSegment] = []
+    floor_points: List[List[float]] = Field(default_factory=list, max_length=400000)
+    stair_points: List[List[float]] = Field(default_factory=list, max_length=400000)
+    door_points: List[List[float]] = Field(default_factory=list, max_length=100000)
+    walls: List[WallSegment] = Field(default_factory=list, max_length=200000)
     options: GraphOptions = Field(default_factory=GraphOptions)
     graph_id: Optional[str] = None
 

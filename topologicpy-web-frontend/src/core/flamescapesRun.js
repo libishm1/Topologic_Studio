@@ -939,7 +939,14 @@ export function itemSuppression(sim, spr, sys, t) {
     if (w >= EVANS_MIN_DENSITY) {
       const tau = evansTau(w);
       if (!b.suppression) b.suppression = { start: t, tau, q: burnerRate(b, t), by: "water" };
-      else b.suppression.tau = Math.min(b.suppression.tau, tau);
+      else if (tau < b.suppression.tau) {
+        // A further head: decay faster from now on, from the rate reached so far.
+        const s = b.suppression;
+        s.first ??= s.start;
+        s.q *= Math.exp(-(t - s.start) / s.tau);
+        s.start = t;
+        s.tau = tau;
+      }
     }
   }
   if (sys) {
@@ -961,7 +968,7 @@ export function itemSuppression(sim, spr, sys, t) {
 export function itemResult(sim) {
   const b = sim.burner;
   if (!b?.design) return null;
-  return { ...b.design, released: b.released, suppressed: b.suppression?.by ?? null, suppressedAt: b.suppression?.start ?? null, stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null };
+  return { ...b.design, released: b.released, suppressed: b.suppression?.by ?? null, suppressedAt: b.suppression?.first ?? b.suppression?.start ?? null, stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null };
 }
 
 /**

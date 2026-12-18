@@ -411,13 +411,14 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
   }).filter(Boolean);
 
   // Exit door widths, where the IFC gives them.
-  const widths = exitDoors.map((d) => d.widthM).filter((w) => w > 0);
+  // A double door passes on one leaf's clear width (1010.1.1), not both.
+  const widths = exitDoors.map((d) => (d.leafM > 0 ? d.leafM : d.widthM)).filter((w) => w > 0);
   const narrow = widths.filter((w) => w < L.doorWidth.value);
   const doors = {
     status: !widths.length ? "cannot tell" : narrow.length ? "fail" : "pass",
     text: !widths.length
       ? "the exit doors' widths are not in the file"
-      : `${widths.length} exit doors with a width; ${narrow.length ? `${narrow.length} narrower than` : "all at least"} ${L.doorWidth.value} m` +
+      : `${widths.length} exit doors with a width (clear width estimated from the frame width); ${narrow.length ? `${narrow.length} narrower than` : "all at least"} ${L.doorWidth.value} m` +
         (widths.length < exitDoors.length ? `; ${exitDoors.length - widths.length} without one` : ""),
     clause: L.doorWidth.clause,
   };

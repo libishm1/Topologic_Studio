@@ -373,6 +373,10 @@ export function openHeads(sup, setup, opened) {
         sup.tAct[c] = time;
         sup.rate[c] = -1;
         armed.push(c);
+      } else if (tau > 0 && sup.tau[c] > 0 && tau !== sup.tau[c]) {
+        // A further head over a capped cell: shorter tau from now on, but the
+        // cap keeps its value (rebase tAct so (time - tAct) / tau is unchanged).
+        sup.tAct[c] = time - ((time - sup.tAct[c]) * tau) / sup.tau[c];
       }
       sup.tau[c] = tau;
       touched.add(c);

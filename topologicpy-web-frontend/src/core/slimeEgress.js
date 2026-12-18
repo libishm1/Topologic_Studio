@@ -203,7 +203,8 @@ export function slimeEgress(graph, opts = {}) {
   let closed = 0;
   if (closes !== null) {
     for (let v = 0; v < n; v += 1) {
-      const shut = closes[v] <= (hard ? time : from + seconds);
+      // A node never untenable (Infinity) never shuts, even when time is Infinity.
+      const shut = Number.isFinite(closes[v]) && closes[v] <= (hard ? time : from + seconds);
       if (shut) closed += 1;
       if (hard && shut) open[v] = 0;
     }
@@ -502,6 +503,8 @@ export function slimeEgress(graph, opts = {}) {
     agents: count,
     steps: p.steps,
     closed,
+    // Nodes the hard fire left open (all 1 otherwise), for post-processing.
+    open,
     unreached,
     fire: soft ? "soft" : hard ? "hard" : null,
     seconds,

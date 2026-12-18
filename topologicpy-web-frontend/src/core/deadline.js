@@ -155,7 +155,7 @@ export function doseDeadline(graph, start, { exits, forecast, limit = 1, speed =
  *          deadline per node in seconds, -Infinity when no grid departure
  *          works; work: the link updates the map took.
  */
-export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2, blocked = null, step = null, maxWork = 1.5e8 }) {
+export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2, blocked = null, step = null, maxWork = 1.5e8, standFrom = null }) {
   const { indptr, neighbours, edgeIds, n, m } = csr(graph);
   const len = edgeLengths(graph);
   const closes = forecast.closes;
@@ -282,7 +282,12 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
         for (let s = first[v]; s < first[v + 1]; s += 1) live[to[s]] = 1;
       }
       // Finite first: with no limit (Infinity), "no route" must not count as within it.
-      if (deadline[v] === -Infinity && value < Infinity && value * (1 + 1e-9) <= limit) deadline[v] = t;
+      // With the dose taken standing at v until t (doseFront's standFrom), which
+      // grows with t, so the good departures still form an interval from 0.
+      if (deadline[v] === -Infinity && value < Infinity) {
+        const stood = standFrom !== null && t > standFrom ? linkDose(forecast, v, v, standFrom, t) : 0;
+        if ((value + stood) * (1 + 1e-9) <= limit) deadline[v] = t;
+      }
     }
   }
   return { deadline, step: delta, layers: J + 1, work: (J + 1) * perLayer };
