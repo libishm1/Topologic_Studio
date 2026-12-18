@@ -71,7 +71,8 @@ test("the input: mesh IJK and XB from the grid, open sides, the burner's ramp an
   assert.match(text, /&RAMP ID='fire', T=100, F=1 \//);
   assert.match(text, /HEAT_OF_COMBUSTION=20000, SOOT_YIELD=0.02, CO_YIELD=0.004/);
   assert.equal((text.match(/SURF_ID='OPEN'/g) || []).length, 5);
-  assert.match(text, /&OBST XB=1,4.5,-5,-2,-0.5,0 \//);  // the slab as one box
+  assert.match(text, /&OBST XB=1,4.5,-5,-2,-0.5,0, SURF_ID='WALL' \//);  // the slab as one box, with the wall surface
+  assert.match(text, /&SURF ID='WALL', MATL_ID='stone'/);
   assert.match(text, /&VENT XB=2,3,-4,-3,0,0, SURF_ID='BURNER' \//);  // the burner: a VENT on the slab's top face
   assert.doesNotMatch(text, /&OBST[^/\n]*SURF_IDS='BURNER'/);
   assert.match(text, /&DEVC ID='T1', XYZ=2,-3,1, QUANTITY='TEMPERATURE' \//);

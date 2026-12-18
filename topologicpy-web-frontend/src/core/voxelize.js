@@ -157,17 +157,44 @@ export function volumeFractions(grid, meshes, { rays = 2 } = {}) {
           if (u < 0 || v < 0 || u + v > 1) continue;
           const height = ab + u * (bb - ab) + v * (cb - ab);
           const key = I + columns * K;
+          // With the crossing, its sign: the triangle's facing along the ray (det's sign).
           const list = hits.get(key);
-          if (list) list.push(height);
-          else hits.set(key, [height]);
+          if (list) list.push(height, det > 0 ? 1 : -1);
+          else hits.set(key, [height, det > 0 ? 1 : -1]);
         }
       }
     }
-    for (const [key, list] of hits) {
-      list.sort((p, q) => p - q);
-      // Two triangles sharing an edge the ray passes through give one crossing.
-      const ys = [];
-      for (const y of list) if (!ys.length || y - ys[ys.length - 1] > 1e-6) ys.push(y);
+    for (const [key, flat] of hits) {
+      const list = [];
+      for (let q = 0; q < flat.length; q += 2) list.push([flat[q], flat[q + 1]]);
+      list.sort((p, q) => p[0] - q[0]);
+      // Two triangles sharing an edge the ray passes through give one crossing:
+      // merged only when they face the same way. Two closed solids stacked face
+      // to face give two opposite crossings at one height, which cancel; plain
+      // parity merged them into one and dropped the upper solid.
+      const merged = [];
+      for (const [y, sg] of list) {
+        const last = merged[merged.length - 1];
+        if (last && y - last[0] <= 1e-6 && last[1] === sg) continue;
+        merged.push([y, sg]);
+      }
+      // Inside where the running sum of signs is not zero (either winding). A
+      // column whose signs do not sum to zero (an open or mis-wound mesh) falls
+      // back to parity over the crossings, as before.
+      let ys = [];
+      let sum = 0;
+      for (const [, sg] of merged) sum += sg;
+      if (sum === 0) {
+        let run = 0;
+        for (const [y, sg] of merged) {
+          const was = run;
+          run += sg;
+          if (was === 0 && run !== 0) ys.push(y);
+          else if (was !== 0 && run === 0) ys.push(y);
+        }
+      } else {
+        for (const [y] of list) if (!ys.length || y - ys[ys.length - 1] > 1e-6) ys.push(y);
+      }
       const I = key % columns;
       const K = Math.floor(key / columns);
       const i = Math.floor(I / S);
@@ -323,7 +350,11 @@ export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } =
   const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0, outside: 0 };
   for (const b of boxes) {
     const size = [b[1] - b[0], b[3] - b[2], b[5] - b[4]];
-    const through = size.indexOf(Math.min(...size));
+    // Through the wall: the thinner horizontal side (y is up), so a low
+    // opening no longer counts as cut through the floor; through the floor
+    // only for a hatch, thinner than it is wide both ways (each over 0.4 m).
+    const flat = size[0] <= size[2] ? 0 : 2;
+    const through = size[1] < size[flat] && size[0] > 0.4 && size[2] > 0.4 ? 1 : flat;
     if (size[through] > maxThickness) {
       out.skipped += 1;
       continue;
@@ -346,6 +377,20 @@ export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } =
       out.narrow += 1;
       continue;
     }
+    // A door mesh sunk into the slab (some exporters do) must not cut the
+    // slab: start at the first height where the cells either side of the wall,
+    // at the opening's middle, are not both solid (the rooms' floor level).
+    const across = through === 0 ? 2 : 0;
+    const mid = through === 1 ? 0 : Math.min(n[across] - 1, Math.max(0, Math.floor((lo[across] + hi[across] - 1) / 2)));
+    const side = (t, j) => {
+      if (t < 0 || t >= n[through]) return false;
+      const ii = through === 0 ? t : mid, kk = through === 0 ? mid : t;
+      return solid[ii + nx * (j + ny * kk)] === 1;
+    };
+    // Never past the opening's middle: a slot whose through axis is wrong
+    // (narrower than the wall is thick) has wall on both sides all the way up.
+    const sinkTop = Math.floor((lo[1] + hi[1]) / 2);
+    while (through !== 1 && lo[1] < sinkTop && side(lo[through] - 1, lo[1]) && side(hi[through], lo[1])) lo[1] += 1;
     let cleared = 0;
     for (let k = lo[2]; k < hi[2]; k += 1) {
       for (let j = lo[1]; j < hi[1]; j += 1) {
@@ -372,9 +417,10 @@ export function raysFor(grid, spacing = 0.05) {
 /**
  * The room-contents cells (paper section 4.2.1, "Modeling of interior
  * fuel"): gas cells resting on a solid with a solid at most `ceiling` metres
- * above, and the `layers` - 1 gas cells over them.
+ * above and at least `headroom` (2 m) of gas between, and the `layers` - 1
+ * gas cells over them.
  */
-export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction) } = {}) {
+export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction), headroom = 2.0 } = {}) {
   const { nx, ny, nz, h } = grid;
   const solid = (i, j, k) => solidMask[i + nx * (j + ny * k)] === 1;
   const reach = Math.max(1, Math.round(ceiling / h));
@@ -383,10 +429,13 @@ export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMa
     for (let i = 0; i < nx; i += 1) {
       for (let j = 1; j < ny; j += 1) {
         if (solid(i, j, k) || !solid(i, j - 1, k)) continue;
+        // Covered, with at least `headroom` of gas over the floor: a plenum
+        // over a suspended ceiling or a stair tread under the next is not a
+        // room's floor (it doubled the floor area and fuel under ceilings).
         let covered = false;
         for (let up = j + 1; up < Math.min(ny, j + reach + 1); up += 1) {
           if (solid(i, up, k)) {
-            covered = true;
+            covered = (up - j) * h >= headroom - 1e-9;
             break;
           }
         }

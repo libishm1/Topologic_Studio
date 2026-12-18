@@ -141,7 +141,7 @@ function compactLayers(layers) {
  * Build one solver inert material from layers [{ key, thickness (m) }],
  * using thickness-weighted rho and mass-weighted c as in linings.mjs.
  */
-export function buildLayeredMaterial(layers, label = null) {
+export function buildLayeredMaterial(layers, label = null, { seriesK = false } = {}) {
   const clean = compactLayers(layers.filter((l) => l && l.thickness > 0));
   const parts = clean.map((l) => {
     const m = WALL_MATERIALS[l.key] || WALL_MATERIALS.stone;
@@ -155,7 +155,9 @@ export function buildLayeredMaterial(layers, label = null) {
     name: label || parts.map((l) => `${l.name} ${+(l.thickness * 1000).toFixed(1)} mm`).join(" / "),
     rho: arealMass / thickness,
     c: arealHeat / arealMass,
-    k: parts[0].k,
+    // The exposed layer's k by default; with seriesK (audit C.4, off) the stack's series
+    // conductivity, thickness over the sum of t/k, for walls and slabs solved as one cell.
+    k: seriesK ? thickness / parts.reduce((a, l) => a + l.thickness / l.k, 0) : parts[0].k,
     eps: parts[0].eps,
     layers: parts.map((l) => ({ thickness: l.thickness, rho: l.rho, c: l.c, k: l.k })),
   };
@@ -170,13 +172,26 @@ function stoneMaterial() {
  * Resolve one IFC material record (from semantics.materials[itemId]).
  * Returns { matched, primaryKey, material, matchedPairs, unmatchedNames }.
  */
-export function mapIfcMaterial(entry) {
+/**
+ * Options (audit C.4 and C.5, all off by default):
+ * - seriesK: a layer set's k in series (buildLayeredMaterial);
+ * - unmatched "neighbour": an unmatched layer takes the nearest matched layer's material, not stone;
+ * - roomFace: order the layers room side first: reversed for DirectionSense NEGATIVE, then, if
+ *   exactly one end is a lining (gypsum), that end first. A heuristic: IFC does not say which
+ *   side faces the room.
+ */
+export function mapIfcMaterial(entry, { seriesK = false, unmatched = "stone", roomFace = false } = {}) {
   const matchedPairs = [];
   const unmatchedNames = [];
   if (!entry) return { matched: false, primaryKey: "stone", material: null, matchedPairs, unmatchedNames };
 
   if (entry.kind === "layerSet" && Array.isArray(entry.layers) && entry.layers.length > 0) {
-    const valid = entry.layers.filter((l) => l && typeof l.thickness === "number" && l.thickness > 0);
+    let valid = entry.layers.filter((l) => l && typeof l.thickness === "number" && l.thickness > 0);
+    if (roomFace) {
+      if (/NEGATIVE/i.test(String(entry.directionSense ?? ""))) valid = valid.slice().reverse();
+      const lining = (l) => wallMaterialForName(l?.name ? String(l.name).trim() : "") === "gypsum";
+      if (valid.length > 1 && !lining(valid[0]) && lining(valid[valid.length - 1])) valid = valid.slice().reverse();
+    }
     if (valid.length > 0) {
       let primaryKey = null;
       const mapped = valid.map((l) => {
@@ -188,13 +203,25 @@ export function mapIfcMaterial(entry) {
           return { key, thickness: l.thickness };
         }
         if (raw) unmatchedNames.push(raw);
-        return { key: "stone", thickness: l.thickness };
+        return { key: null, thickness: l.thickness };
       });
+      // Unmatched layers: stone (as before), or with unmatched "neighbour" the nearest matched layer's key.
+      for (let q = 0; q < mapped.length; q += 1) {
+        if (mapped[q].key) continue;
+        let key = "stone";
+        if (unmatched === "neighbour") {
+          for (let d = 1; d < mapped.length; d += 1) {
+            const near = [q - d, q + d].map((x) => mapped[x]?.key && valid[x] && wallMaterialForName(String(valid[x].name || "").trim())).find(Boolean);
+            if (near) { key = near; break; }
+          }
+        }
+        mapped[q] = { key, thickness: mapped[q].thickness };
+      }
       if (primaryKey) {
         return {
           matched: true,
           primaryKey,
-          material: buildLayeredMaterial(mapped, entry.name ? `${entry.name}` : null),
+          material: buildLayeredMaterial(mapped, entry.name ? `${entry.name}` : null, { seriesK }),
           matchedPairs,
           unmatchedNames,
         };
@@ -255,7 +282,7 @@ const ENCLOSURE_GROUPS = Object.freeze([
  * Flamescapes worker. Slot 0 is always stone; up to MATERIALS - 1 matched
  * build-ups occupy slots 1..4.
  */
-export function resolveWallMaterials(geometry, semanticsMaterials) {
+export function resolveWallMaterials(geometry, semanticsMaterials, options = {}) {
   const lookup = (id) => {
     if (id == null || !semanticsMaterials) return null;
     if (semanticsMaterials instanceof Map) return semanticsMaterials.get(id) ?? null;
@@ -275,7 +302,7 @@ export function resolveWallMaterials(geometry, semanticsMaterials) {
       const key = `${group}:${id}`;
       if (elements.has(key)) continue;
       const entry = mesh?.itemId != null ? lookup(mesh.itemId) : null;
-      const mapped = mapIfcMaterial(entry);
+      const mapped = mapIfcMaterial(entry, options);
       for (const [raw, matKey] of mapped.matchedPairs) matchedNamesMap.set(raw, matKey);
       for (const raw of mapped.unmatchedNames) unmatchedNamesSet.add(raw);
       elements.set(key, { group, itemId: mesh?.itemId ?? null, mapped });

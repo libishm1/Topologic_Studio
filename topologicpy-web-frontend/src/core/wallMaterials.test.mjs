@@ -334,11 +334,13 @@ test("run key, settings lists, and validated badge handle flamescapesLayeredWall
   assert.match(planList, /"flamescapesLayeredWalls"/, "in PLAN_SETTINGS");
   assert.equal(RESEARCH_ONLY_SETTINGS.includes("flamescapesLayeredWalls"), false, "Advanced, not Research");
 
-  // Run cache key: thickWalls is keyed ONLY when > 0 so OFF runs keep existing cache keys.
+  // Run cache key (version 14): every option off its default is keyed, so OFF runs keep one key
+  // and a switch such as burnerVapour can no longer reuse a run made without it.
   assert.ok(KEYED_SWITCHES.includes("thickWalls"));
-  assert.deepEqual(switchesKey({ burnerVapour: 1 }), []);
-  assert.deepEqual(switchesKey({ burnerVapour: 1, thickWalls: 0 }), []);
-  assert.deepEqual(switchesKey({ burnerVapour: 1, thickWalls: 1 }), [["thickWalls", 1]]);
+  assert.deepEqual(switchesKey({}), []);
+  assert.deepEqual(switchesKey({ thickWalls: 0 }), []);
+  assert.deepEqual(switchesKey({ burnerVapour: 1 }), [["burnerVapour", 1]]);
+  assert.deepEqual(switchesKey({ burnerVapour: 1, thickWalls: 1 }), [["burnerVapour", 1], ["thickWalls", 1]]);
 
   // Validated badge stays validated when layered walls is on, and shows matched + unmatched counts.
   const base = {

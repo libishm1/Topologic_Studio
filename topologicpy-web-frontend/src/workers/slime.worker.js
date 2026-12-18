@@ -26,7 +26,8 @@ self.onmessage = (event) => {
     const n = graph.nodes.length / 3;
     const kinds = graph.kinds || new Uint8Array(n);
     const result = slimeEgress(graph, opts);
-    const adj = openAdjacency(graph, { blocked: opts.blocked });
+    // Post-processing walks only the nodes the hard fire left open.
+    const adj = openAdjacency(graph, { blocked: opts.blocked, open: result.open?.length === n ? result.open : null });
     const medial = medialAxis(graph, adj);
     // Persons on each floor node, at the occupant area the performance check uses.
     const cellArea = (graph.spacing || 0.5) ** 2;

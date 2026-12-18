@@ -15,6 +15,7 @@
  * and a store nearly full is warned of after a run is kept.
  */
 import { checkStorage, reportMemoryProblem } from "./memoryNotice.js";
+import { DEFAULTS } from "./flamescapes.js";
 
 /** Bump with any change to what the solver computes or how a frame is laid out. */
 // 2 (2026-11-07): frames carry the ceiling detectors (flamescapesRun.js ceilingDetectors).
@@ -51,7 +52,7 @@ import { checkStorage, reportMemoryProblem } from "./memoryNotice.js";
 // 13 (2026-11-12): plan 13's physics, walls conducting through their layers,
 // soot settling on surfaces, a pressure for each sealed region and leakage
 // from it (fire-calibration-plan-2026-11-11.md, 13.8 to 13.13).
-export const RUN_CACHE_VERSION = 13;
+export const RUN_CACHE_VERSION = 14;
 export const BUDGET = 256 * 2 ** 20;
 export const MAX_RUN = 96 * 2 ** 20;
 
@@ -75,8 +76,19 @@ export const MAX_RUN = 96 * 2 ** 20;
  * 16.61) and thickWalls (layered walls Advanced toggle).
  */
 export const KEYED_SWITCHES = Object.freeze(["surfaceRayStart", "surfaceEmitFloor", "surfaceWarmRays", "burnerFlameRays", "flameRadiantOnce", "sourceExpansion", "porousExchange", "burnoutHeat", "porousRate", "timberLinings", "gasRadiation", "oxygenLimit", "twoStepCO", "thickWalls", "flameCapDeterministic"]);
+/**
+ * The run's key part for its solver options: every option set away from the
+ * solver's default (DEFAULTS), sorted by name, so no switch can be left out of
+ * the key (burnerVapour was, before version 14). KEYED_SWITCHES is kept for
+ * reference; an option at its default adds nothing, so the key of a run with
+ * no switches is unchanged in form.
+ */
 export function switchesKey(solverOptions) {
-  return KEYED_SWITCHES.filter((name) => solverOptions?.[name]).map((name) => [name, solverOptions[name]]);
+  if (!solverOptions) return [];
+  return Object.keys(solverOptions)
+    .filter((name) => (name in DEFAULTS || KEYED_SWITCHES.includes(name)) && solverOptions[name] !== undefined && JSON.stringify(solverOptions[name]) !== JSON.stringify(DEFAULTS[name]))
+    .sort()
+    .map((name) => [name, solverOptions[name]]);
 }
 
 const DB_NAME = "topologic-studio-runs";

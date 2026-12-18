@@ -23,6 +23,9 @@
  * Only the scene's up axis "y" is supported, the app's.
  */
 
+/** The solver's default inert solid (flamescapes.js INERT[0]). */
+const INERT_STONE = Object.freeze({ name: "stone", rho: 2700, c: 800, k: 2.5, eps: 0.9 });
+
 /** Local (x, y up, z) to FDS (X, Y, Z), and back. */
 export const toFds = ([x, y, z]) => [x, -z, y];
 export const fromFds = ([X, Y, Z]) => [X, Z, -Y];
@@ -91,7 +94,15 @@ export function fdsInput(scene, { chid = "flamescapes", title = "Flamescapes sce
     const area = base.length * grid.h * grid.h;
     if (peak > 0 && area > 0) {
       add(`&SURF ID='BURNER', HRRPUA=${num(peak / 1000 / area)}, RAMP_Q='fire', COLOR='RED' /`);
-      for (const [t, q] of burner.hrr) add(`&RAMP ID='fire', T=${num(t)}, F=${num(q / peak)} /`);
+      // One row per printed time: FDS needs T strictly increasing, and a
+      // table whose last step lands on its growth time repeated a T.
+      const rows = [];
+      for (const [t, q] of burner.hrr) {
+        const T = num(t);
+        if (rows.length && rows[rows.length - 1][0] === T) rows[rows.length - 1][1] = q;
+        else rows.push([T, q]);
+      }
+      for (const [T, q] of rows) add(`&RAMP ID='fire', T=${T}, F=${num(q / peak)} /`);
       const onSolid = new Uint8Array(grid.nx * grid.ny * grid.nz);
       const floating = new Uint8Array(grid.nx * grid.ny * grid.nz);
       for (const c of base) {
@@ -111,7 +122,14 @@ export function fdsInput(scene, { chid = "flamescapes", title = "Flamescapes sce
       }
     }
   }
-  for (const box of solidBoxes(grid, solid)) add(`&OBST XB=${xb(boxXB(grid, box))} /`);
+  // The solid's material, as the solver's walls conduct it (one cell thick,
+  // its far face exposed): without SURF_ID FDS takes INERT walls held at
+  // ambient, which cool the gas far more. scene.wall overrides the default
+  // stone ({name, rho, c J/(kg K), k, eps}).
+  const wall = scene.wall || INERT_STONE;
+  add(`&MATL ID='${wall.name || "WALL"}', DENSITY=${num(wall.rho)}, SPECIFIC_HEAT=${num(wall.c / 1000)}, CONDUCTIVITY=${num(wall.k)}, EMISSIVITY=${num(wall.eps ?? 0.9)} /`);
+  add(`&SURF ID='WALL', MATL_ID='${wall.name || "WALL"}', THICKNESS=${num(grid.h)}, BACKING='EXPOSED' /`);
+  for (const box of solidBoxes(grid, solid)) add(`&OBST XB=${xb(boxXB(grid, box))}, SURF_ID='WALL' /`);
   for (const side of ["XMIN", "XMAX", "YMIN", "YMAX", "ZMAX"]) add(`&VENT MB='${side}', SURF_ID='OPEN' /`);
   for (const d of devices) add(`&DEVC ID='${d.id}', XYZ=${xb(toFds(d.xyz))}, QUANTITY='${d.quantity || "TEMPERATURE"}' /`);
   add("&TAIL /");

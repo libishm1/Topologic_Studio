@@ -262,7 +262,7 @@ test("fireClasses.js pure helpers (co2FromCarbon, waterResponse, fuelsFor, desig
 });
 
 test("runCache.js pure helpers and graceful no-IndexedDB async fallbacks", async () => {
-  assert.equal(RUN_CACHE_VERSION, 13);
+  assert.equal(RUN_CACHE_VERSION, 14);
   assert.ok(BUDGET > MAX_RUN);
   assert.ok(KEYED_SWITCHES.includes("thickWalls"));
 

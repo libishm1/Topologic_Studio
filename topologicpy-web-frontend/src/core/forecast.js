@@ -189,7 +189,7 @@ function unwind(parent, end) {
  *          exit can be reached safely. truncated: the label budget ran out, so
  *          the front may be incomplete.
  */
-export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1.2, blocked = null, maxLabels = 3_000_000 }) {
+export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1.2, blocked = null, maxLabels = 3_000_000, standFrom = null }) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
   const len = edgeLengths(graph);
   const closes = forecast.closes;
@@ -227,7 +227,10 @@ export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1
     const best = new Float64Array(n).fill(Infinity);
     let bestExit = Infinity;
     const heap = new Heap();
-    heap.push(depart, add(start, depart, 0, -1));
+    // The dose taken standing at the start before leaving (from standFrom,
+    // the fire's start by default; null for none, the earlier behaviour).
+    const stood = standFrom !== null && depart > standFrom ? linkDose(forecast, start, start, standFrom, depart) : 0;
+    heap.push(depart, add(start, depart, stood, -1));
     while (heap.size) {
       const L = heap.pop();
       const v = node[L], D = dose[L];

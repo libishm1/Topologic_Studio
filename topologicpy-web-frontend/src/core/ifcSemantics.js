@@ -85,7 +85,8 @@ export function ifcSemantics(api, modelID, W) {
   for (const r of ids(W.IFCRELSPACEBOUNDARY)) {
     const rel = line(r);
     const element = val(rel.RelatedBuildingElement);
-    if (element && /EXTERNAL/.test(String(val(rel.InternalOrExternalBoundary) ?? ""))) external.add(element);
+    // EXTERNAL only: not EXTERNAL_FIRE (a party wall), _EARTH or _WATER.
+    if (element && /^\.?EXTERNAL\.?$/.test(String(val(rel.InternalOrExternalBoundary) ?? "").trim())) external.add(element);
   }
 
   // OverallWidth and OverallHeight are in the file's length unit; widthM and
@@ -111,7 +112,11 @@ export function ifcSemantics(api, modelID, W) {
       operation: val(door.OperationType) ?? null,
       width,
       height,
-      widthM: metres(width),
+      // OverallWidth is the frame's; the clear width (code checks, door flow)
+      // takes off a 50 mm lining each side and, for swinging leaves, 40 mm per
+      // leaf standing open. An estimate: the file gives no lining data here.
+      ...clearWidth(metres(width), val(door.OperationType)),
+      overallWidthM: metres(width),
       heightM: metres(height),
       exit,
       external: truthy(doorProp(id, "IsExternal")) || external.has(id),
@@ -603,10 +608,23 @@ export function exitDoors(graphDoors, semantics, graph = null) {
   if (external.length && graph?.nodes) {
     const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"];
     const height = (v) => graph.nodes[v * 3 + up];
-    const ground = Math.min(...external.map((d) => height(d.node)));
+    const lowest = Math.min(...external.map((d) => height(d.node)));
+    // Street level: the storey nearest elevation 0, placed on the graph by the
+    // lowest storey sitting at the graph's lowest node. A basement or lightwell
+    // door below street no longer removes every street door. Without storeys,
+    // or with no external door near that level, the lowest external door.
+    let atStreet = (h) => h <= lowest + STREET_BAND;
+    const levels = (semantics?.storeys || []).map((s) => s.declared ?? s.elevation).filter(Number.isFinite);
+    if (levels.length > 1) {
+      let floorMin = Infinity;
+      for (let v = 0; v < graph.nodes.length / 3; v += 1) floorMin = Math.min(floorMin, height(v));
+      const datum = levels.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+      const street = floorMin + (datum - Math.min(...levels));
+      if (external.some((d) => Math.abs(height(d.node) - street) <= STREET_BAND)) atStreet = (h) => Math.abs(h - street) <= STREET_BAND;
+    }
     const openAir = (d) => d.sides?.[0] === 0 || d.sides?.[1] === 0;
     const out = external.filter(
-      (d) => height(d.node) <= ground + STREET_BAND || (openAir(d) && /FireExit/.test(String(marked.get(d.itemId)?.exit))),
+      (d) => atStreet(height(d.node)) || (openAir(d) && /FireExit/.test(String(marked.get(d.itemId)?.exit))),
     );
     const leave = [...new Set(out.map((d) => d.node))];
     final = [...leave, ...exitsPerPart(graph, leave, nodes)];
@@ -957,4 +975,22 @@ function smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }) {
   }
 
   return { fans, smokeDampers, smokeTerminals };
+}
+
+/** Lining each side and a leaf open at 90 degrees, m (estimates, see clearWidth). */
+export const DOOR_LINING = 0.05;
+export const DOOR_LEAF = 0.04;
+
+/**
+ * A door's estimated clear width from its OverallWidth (m) and OperationType:
+ * {widthM, leafM, leaves, widthEstimated}. Double doors also give the clear
+ * width of one leaf (leafM), which the codes check (IBC and SBC 1010.1.1).
+ */
+export function clearWidth(overall, operation) {
+  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, widthEstimated: false };
+  const op = String(operation || "").toUpperCase();
+  const leaves = /DOUBLE/.test(op) ? 2 : 1;
+  const swing = !/SLIDING|FOLDING|ROLLING|REVOLVING/.test(op);
+  const clear = Math.max(0, overall - 2 * DOOR_LINING - (swing ? leaves * DOOR_LEAF : 0));
+  return { widthM: clear, leafM: leaves > 1 ? clear / leaves : clear, leaves, widthEstimated: true };
 }

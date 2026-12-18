@@ -670,7 +670,7 @@ export function passageSections(
  *   people: number, points: Float32Array, segments: Float32Array, first: Int32Array, count: Int32Array,
  *   exitOf: Int32Array, outAt: Float32Array, exits: Array<{node: number, people: number, last: number}>,
  *   unreached: number, trapped: number (the people the unreached places would hold), inside: number, lastOut: number, longestWait: number, capped: boolean,
- *   goneAt: Float32Array, shelter: number, cutOff: number, choice: string, tooLarge: boolean,
+ *   goneAt: Float32Array, shelter: number, cutOff: number, outThroughFire: number (out, but only through places already untenable), choice: string, tooLarge: boolean,
  *   switches: Int32Array, groupOf: Int32Array|null (each person's group), short: number
  *   (people the groups asked for that their places could not hold), released: number,
  *   passages: null | {corridors: number, stairs: number} (with passageFlow: the floor cross-sections
@@ -703,7 +703,7 @@ export function simulateCrowd(graph, opts = {}) {
     dt = 0.1,
     horizon = 900,
     seed = 1,
-    blocked = null,
+    blocked: blockedIn = null,
     stairGap = 0.9,
     shelterArea = Infinity,
     leaveAtExit = false,
@@ -725,6 +725,14 @@ export function simulateCrowd(graph, opts = {}) {
   const cell = (graph.spacing || 0.5) ** 2;
   const { indptr, neighbours, edgeIds } = csr(graph);
   const length = edgeLengths(graph);
+  // No one walks a lift shaft: every edge to a lift stop is closed to the
+  // crowd, so a storey reached only by lift has no way out; the people there count as unreached.
+  let blocked = blockedIn;
+  for (let e = 0; e < graph.edges.length / 2; e += 1) {
+    if (kinds[graph.edges[e * 2]] !== KIND_LIFT && kinds[graph.edges[e * 2 + 1]] !== KIND_LIFT) continue;
+    if (blocked === blockedIn) blocked = blockedIn ? Uint8Array.from(blockedIn) : new Uint8Array(graph.edges.length / 2);
+    blocked[e] = 1;
+  }
   // Metres to the nearest exit, and the next node on the way.
   let { time: dist, next } = walkTree(graph, exits, { speed: 1, blocked });
   // The same with the places the fire has closed by t costing FIRE_PENALTY each.
@@ -1033,6 +1041,7 @@ export function simulateCrowd(graph, opts = {}) {
   const tried = new Float64Array(people).fill(-Infinity);
   const segs = Array.from({ length: people }, () => []);
   const exitOf = new Int32Array(people).fill(-1);
+  const exposed = new Uint8Array(people);
   const outAt = new Float32Array(people).fill(Infinity);
   let longestWait = 0;
   let left = people;
@@ -1430,6 +1439,8 @@ export function simulateCrowd(graph, opts = {}) {
       // The least speed of a step never lifts a walker above their own (someone slow, in smoke).
       const vel = Math.max(Math.min(reading.floor, own), crowd < FREE_DENSITY ? own : Math.min(own, k0 * (1 - SFPE.a * crowd)));
       const arrive = t0 + len / vel;
+      // Leaving or entering a place the fire has closed: through untenable conditions.
+      if (closes !== null && (closedAt(v, t0) || closedAt(u, arrive))) exposed[i] = 1;
       segs[i].push(t0, arrive, v, u);
       if (door) doorFree[u] = Math.max(doorFree[u], t0) + 1 / capOf(u);
       // Up a stair the capacity is STAIR_UP of it, as the speed is.
@@ -1481,8 +1492,12 @@ export function simulateCrowd(graph, opts = {}) {
   let lastOut = 0;
   for (let i = 0; i < people; i += 1) if (Number.isFinite(outAt[i])) lastOut = Math.max(lastOut, outAt[i]);
   // Still inside with no open way out at the end: cut off by the fire.
-  let cutOff = 0;
-  if (closes !== null) for (let i = 0; i < people; i += 1) if (exitOf[i] < 0 && dist[at[i]] >= FIRE_PENALTY) cutOff += 1;
+  let cutOff = 0, outThroughFire = 0;
+  if (closes !== null) for (let i = 0; i < people; i += 1) {
+    if (exitOf[i] < 0 && dist[at[i]] >= FIRE_PENALTY) cutOff += 1;
+    // Out, but only by passing through places already untenable: not out safely.
+    if (exitOf[i] >= 0 && exposed[i]) outThroughFire += 1;
+  }
   return {
     people,
     points,
@@ -1502,6 +1517,7 @@ export function simulateCrowd(graph, opts = {}) {
     goneAt,
     shelter,
     cutOff,
+    outThroughFire,
     choice: weighing ? "quickest" : "nearest",
     tooLarge: choice === "quickest" && exitList.length > 1 && !weighing,
     groupOf,

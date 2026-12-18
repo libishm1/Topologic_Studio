@@ -158,6 +158,8 @@ export function buildScene(geometry, {
   maxCell = 0.35,
   reach = null,
   storeyHeight = 3,
+  // Audit C.1 (off): the design-fire burner radiates FDS's default radiant fraction, 0.35.
+  fdsRadiantFraction = 0,
   fireLoad = 780e6,
   contentsFuel,
   ignitionFuel = contentsFuel,
@@ -264,7 +266,7 @@ export function buildScene(geometry, {
   // It stands on its own floor area: the room's statistical contents there
   // are the item, so they leave the grid (the burner heated them directly,
   // as if another item stood inside it).
-  const itemFire = designFire && ignitionCell >= 0 ? itemBurner(grid, solid, ignitionCell, { ...designFire, item, fuel: ignitionFuel }) : null;
+  const itemFire = designFire && ignitionCell >= 0 ? itemBurner(grid, solid, ignitionCell, { ...designFire, item, fuel: ignitionFuel, radiantFraction: fdsRadiantFraction > 0 ? 0.35 : 0 }) : null;
   // The contents: the spread fire load (the app's), or the materials study's
   // none or furniture (the `contents` option).
   let pool = { cells, masses: fuel.masses };
@@ -362,7 +364,7 @@ export function furnitureContents(grid, solid, items) {
  * table has a row each second (each 1/400 of the burn, if longer), so its
  * trapezoids hold the curve's energy to within alpha/6 J a second.
  */
-export function itemBurner(grid, solid, cell, { alpha, growth = null, item, fuel }) {
+export function itemBurner(grid, solid, cell, { alpha, growth = null, item, fuel, radiantFraction = 0 }) {
   const { nx, ny, nz, h } = grid;
   const i0 = cell % nx, j0 = Math.floor(cell / nx) % ny, k0 = Math.floor(cell / (nx * ny));
   const radius = Math.sqrt(item.area / Math.PI);
@@ -397,8 +399,9 @@ export function itemBurner(grid, solid, cell, { alpha, growth = null, item, fuel
   return {
     layers,
     hrr,
-    radiantFraction: 0,
-    rays: 0,
+    // 0 by default; buildScene's fdsRadiantFraction (audit C.1, off) gives FDS's 0.35 with 16 rays.
+    radiantFraction,
+    rays: radiantFraction > 0 ? 16 : 0,
     fuel,
     diameter: 2 * radius,
     design: { alpha, growth, mass: item.mass, area: item.area, energy, end: tEnd, peak: a * tGrow * tGrow, pool: Boolean(fuel.liquid), wets: fuel.water?.wets !== false },
@@ -939,7 +942,14 @@ export function itemSuppression(sim, spr, sys, t) {
     if (w >= EVANS_MIN_DENSITY) {
       const tau = evansTau(w);
       if (!b.suppression) b.suppression = { start: t, tau, q: burnerRate(b, t), by: "water" };
-      else b.suppression.tau = Math.min(b.suppression.tau, tau);
+      else if (tau < b.suppression.tau) {
+        // A further head: decay faster from now on, from the rate reached so far.
+        const s = b.suppression;
+        s.first ??= s.start;
+        s.q *= Math.exp(-(t - s.start) / s.tau);
+        s.start = t;
+        s.tau = tau;
+      }
     }
   }
   if (sys) {
@@ -961,7 +971,7 @@ export function itemSuppression(sim, spr, sys, t) {
 export function itemResult(sim) {
   const b = sim.burner;
   if (!b?.design) return null;
-  return { ...b.design, released: b.released, suppressed: b.suppression?.by ?? null, suppressedAt: b.suppression?.start ?? null, stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null };
+  return { ...b.design, released: b.released, suppressed: b.suppression?.by ?? null, suppressedAt: b.suppression?.first ?? b.suppression?.start ?? null, stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null };
 }
 
 /**
