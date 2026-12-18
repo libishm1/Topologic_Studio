@@ -292,6 +292,8 @@ export const SERIES = Object.freeze({
 export const LAB = Object.freeze({ steckler: "NBS/NIST", nbs: "NBS/NIST", nistnrc: "NBS/NIST", wtc: "NBS/NIST", atf: "ATF", fsri: "UL FSRI", ulnist: "NBS/NIST", delco: "NBS/NIST", fse: "NBS/NIST", "fsri-chairs": "UL FSRI", "fm-datacenter": "FM Global", hasenheide: "BCL/VIB", "faa-cargo": "FAA" });
 
 /** Laboratories a "calibrated" needs among its in-band series (2026-12-18; before, series were counted). */
+export const GRID_RULE = process.env.SUITE_GRID_RULE !== "0";
+export const WET_SPECIES = process.env.SUITE_WET_SPECIES === "1";
 export const MIN_LABS = Number(process.env.SUITE_MIN_LABS ?? 2);
 
 /** Which sigma_E (lib/stats.mjs SIGMA_E) each quantity takes. */
@@ -675,6 +677,13 @@ async function runCase(c) {
     inv += Math.max(0, rest) / MN2;
     return sim.Y[c0 * NS + s] / MOLAR[s] / inv;
   };
+  // Audit D.1: gas analysers sample through a dryer, so O2 and CO2 compare on a dry basis,
+  // x / (1 - x_H2O), unless a point is marked wet or SUITE_WET_SPECIES=1 restores the wet reading.
+  const dryFraction = (c0, s, p) => {
+    const x = moleFraction(c0, s);
+    if (p.wet || WET_SPECIES) return x;
+    return x / Math.max(1e-6, 1 - moleFraction(c0, SP.H2O));
+  };
   const x0O2 = (() => {
     const y = 0.232;
     return y / 0.032 / (y / 0.032 + (1 - y) / MN2);
@@ -822,7 +831,7 @@ async function runCase(c) {
         const K = R.SOOT_EXTINCTION * (rs / list.length);
         return pointV[q].push(100 * (1 - Math.exp(-K)));
       }
-      pointV[q].push(p.quantity === "o2" ? moleFraction(cc, SP.O2) : p.quantity === "co2" ? moleFraction(cc, SP.CO2) : p.quantity === "soot" ? sim.Y[cc * NS + SP.SOOT] : sim.T[cc]);
+      pointV[q].push(p.quantity === "o2" ? dryFraction(cc, SP.O2, p) : p.quantity === "co2" ? dryFraction(cc, SP.CO2, p) : p.quantity === "soot" ? sim.Y[cc * NS + SP.SOOT] : sim.T[cc]);
     });
     if (door) doorU.push(Float32Array.from(door.faces, ([a, b]) => 0.5 * (sim.u[a] + sim.u[b])));
     probes.forEach((p, q) => probeV[q].push(p.cell ? +(p.sign * along(p.axis, p.cell)).toFixed(3) : null));
@@ -1123,8 +1132,11 @@ export function summarise(runs, S, measures = {}) {
         const tw = S.tier(sw);
         // A series whose model gave no usable value for over a tenth of its
         // pairs (null or not positive, stats.mjs `dropped`) is not in band.
-        const covered = (s.dropped || 0) <= 0.1 * ((s.n || 0) + (s.dropped || 0));
-        per[d] = { ...s, tier: t, weighted: { delta: sw.delta, sigmaM: sw.sigmaM, sigmaEUsed: sw.sigmaEUsed, tier: tw, inBand: tw === "within the calibrated band" && stopped === 0 && covered }, lab: LAB[d] || d, tests: new Set(ps.map((p) => p.test)).size, runs: rs.length, stopped, covered, inBand: t === "within the calibrated band" && stopped === 0 && covered };
+        // Head-height devices with no model cell (headPairs' missing) count as dropped too (audit D.2).
+        const missing = q === "headTemperature" ? rs.reduce((a, r) => a + (r.head?.missing?.length || 0), 0) : 0;
+        const lost = (s.dropped || 0) + missing;
+        const covered = lost <= 0.1 * ((s.n || 0) + lost);
+        per[d] = { ...s, tier: t, weighted: { delta: sw.delta, sigmaM: sw.sigmaM, sigmaEUsed: sw.sigmaEUsed, tier: tw, inBand: tw === "within the calibrated band" && stopped === 0 && covered }, lab: LAB[d] || d, tests: new Set(ps.map((p) => p.test)).size, runs: rs.length, stopped, covered, missingDevices: missing, inBand: t === "within the calibrated band" && stopped === 0 && covered };
         ((byDataset[d] ||= {})[q] ||= {})[h] = per[d];
       }
       if (!Object.keys(per).length) continue;
@@ -1163,6 +1175,15 @@ export function summarise(runs, S, measures = {}) {
         labs: labs(Object.keys(per)), labsInBand: labs(inBand), labsInBandWeighted: labs(inBandW),
         final, fromOneLab: labs(final === "calibrated" ? inBand : Object.keys(per)).length === 1,
       };
+    }
+    // Grid consistency (audit D.2): calibrated on one grid only where no other grid run finds the
+    // quantity not calibrated; otherwise indicative. SUITE_GRID_RULE=0 leaves each grid alone.
+    if (GRID_RULE) {
+      const finals = Object.values(byQuantity[q]).map((v) => v.final);
+      for (const v of Object.values(byQuantity[q])) {
+        v.finalBeforeGrid = v.final;
+        if (v.final === "calibrated" && finals.includes("not calibrated")) v.final = "indicative";
+      }
     }
   }
   return { byDataset, byQuantity };

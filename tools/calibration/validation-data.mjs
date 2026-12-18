@@ -266,6 +266,9 @@ const ceilingAt = (geo, x, y) => Math.max(...geo.meshes.filter((m) => x >= m[0] 
  * soot yield (0.195 +- 0.052) leaves its CO2 per unit heat too uncertain: its
  * CO2 is not compared.
  */
+/** NIST/NRC: the door-open tests' measured heat release over their fuel-flow fire (audit 2026-12-18 D.4). */
+export const NISTNRC_FLOW_EFFICIENCY = 0.93;
+
 const CO2_PER_J = { methane: 2.744 / 50.0e6, heptane: 3.006 / 44.6e6, propylene: 2.771 / 45.78e6, mixedPolymers: 1.564 / 18.5e6, toluene: null };
 
 /**
@@ -281,6 +284,9 @@ const TEST_FUELS = {
   heptane: { heatOfCombustion: 44.6e6, carbon: (7 * 12.011) / 100.205, co: 0.008 },
   propylene: { heatOfCombustion: 45.78e6, carbon: (3 * 12.011) / 42.081, co: 0.03 },
   mixedPolymers: { heatOfCombustion: 18.5e6, carbon: 12.011 / (12.011 + 3.8 * 1.008 + 0.3 * 15.999 + 0.4 * 14.007), co: 0.095 },
+  // WTC tests 2 and 3 burnt 60/40 heptane-toluene by mass (audit D.5): the heats and carbon mass-weighted,
+  // toluene's lower heat 40.5 MJ/kg (3734 kJ/mol over 92.14 g/mol) and carbon 7 x 12.011 / 92.141.
+  heptaneToluene: { heatOfCombustion: 0.6 * 44.6e6 + 0.4 * 40.5e6, carbon: 0.6 * ((7 * 12.011) / 100.205) + 0.4 * ((7 * 12.011) / 92.141), co: 0.008 },
 };
 /**
  * The burner's radiant fraction (plan section 12.9, amendment 8): the FDS
@@ -442,7 +448,9 @@ async function nistNrc(sources, dataplotText) {
     const Qflow = fuel === "heptane" ? ((flow * 684) / 60000) * 44.6e6 : null;
     // The door-shut tests had no calorimetry (their HRR column reads zero): the FDS input's fuel flow instead.
     const calorimetry = Qcal > 50e3;
-    const Qm = calorimetry ? Qcal : Qflow;
+    // Audit D.4: the door-open tests' calorimetry is 0.93 of their fuel-flow fire (combustion
+    // efficiency); the door-shut tests take the same share of their fuel flow, not all of it.
+    const Qm = calorimetry ? Qcal : Qflow == null ? null : NISTNRC_FLOW_EFFICIENCY * Qflow;
     // The pan (1 m x 2 m) and the pool, a 1 m circle at its centre (the guide's note from the test director).
     const pan = geo.obsts.find((o) => o.surf === "STEEL SHEET FLOOR").xb;
     const centre = [(pan[0] + pan[1]) / 2, (pan[2] + pan[3]) / 2];
@@ -535,7 +543,7 @@ async function nistNrc(sources, dataplotText) {
       ventilation: closed ? "door closed, no fan (the room sealed here; the test's measured leakage, 0.06 to 0.08 m2, is below a cell)" : "door open (2 m x 2 m), no fan",
       ambientC: geo.tmpa,
       fuel,
-      burner: { centre: centre.map(r3), area: r4(Math.PI * 0.25), z0: 0, shape: "circle", peakW: Math.round(Qm), hrrW: ramp.map(([t, fr]) => [t, Math.round(Qm * fr)]), ramp: calorimetry ? `FDS FIRE_RAMP x the measured HRR's mean over ${h0 + 60} to ${h1 - 30} s (${(Qm / 1000).toFixed(0)} kW; the FDS nozzle flow gives ${(Qflow / 1000).toFixed(0)} kW)` : `FDS FIRE_RAMP x the FDS input's fuel flow, ${flow} L/min of heptane at 684 kg/m3 and 44.6 MJ/kg (${(Qm / 1000).toFixed(0)} kW; no calorimetry with the door shut)`, source: calorimetry ? "calorimetry" : "fuel flow", ...radiantOf(geo) },
+      burner: { centre: centre.map(r3), area: r4(Math.PI * 0.25), z0: 0, shape: "circle", peakW: Math.round(Qm), hrrW: ramp.map(([t, fr]) => [t, Math.round(Qm * fr)]), ramp: calorimetry ? `FDS FIRE_RAMP x the measured HRR's mean over ${h0 + 60} to ${h1 - 30} s (${(Qm / 1000).toFixed(0)} kW; the FDS nozzle flow gives ${(Qflow / 1000).toFixed(0)} kW)` : `FDS FIRE_RAMP x the FDS input's fuel flow, ${flow} L/min of heptane at 684 kg/m3 and 44.6 MJ/kg x ${NISTNRC_FLOW_EFFICIENCY}, the open tests' calorimetry over flow (${(Qm / 1000).toFixed(0)} kW; no calorimetry with the door shut)`, source: calorimetry ? "calorimetry" : "fuel flow", ...radiantOf(geo) },
       co2PerJ: CO2_PER_J[fuel],
       fuel: testFuel("heptane", 0.0149, 0.008, "heptane; soot yield 0.0149 as measured in the tests (Hamins et al. 2006, as the FDS Validation Guide quotes it); CO 0.008 from the FDS input's lumped products"),
       // Walls and ceiling: the default 25.4 mm marinite; the floor: 12.7 mm gypsum plaster on 18.3 mm pine (FDS's 'GYPSUM BOARD').
@@ -624,15 +632,18 @@ async function wtc(sources, dataplotText) {
       }
     }
     out.probes = { times: vt.rows.map((r) => r[0]), series: probeSeries, temperatures: Object.fromEntries(["in", "out"].flatMap((side) => Array.from({ length: 10 }, (_, q) => `T${side} ${q + 1}`)).map((c) => [c, vt.head.findIndex((x) => x.replace(/\s+/g, " ") === c)]).filter(([, i]) => i >= 0).map(([c, i]) => [c, vt.rows.map((r) => (Number.isFinite(r[i]) ? r3(r[i]) : null))])) };
+    const blend = n === 2 || n === 3;
     tests.push({
       id: String(n),
       fdsInput: fdsFile,
       geometry: geometryOf(geo),
       ambientC: geo.tmpa,
-      fuel: "heptane",
+      fuel: blend ? "heptaneToluene" : "heptane",
       burner: { centre: [r3((pan[0] + pan[1]) / 2), r3((pan[2] + pan[3]) / 2)], area: r4((pan[1] - pan[0]) * (pan[3] - pan[2])), z0: 0, peakW: Math.round(Qm), hrrW: ramp.map(([t, fr]) => [t, Math.round(Qm * fr)]), ramp: `FDS FIRE_RAMP x the measured HRR's (calHRR) mean over ${h0 + 60} to ${h1 - 30} s (${(Qm / 1000).toFixed(0)} kW; from the FDS nozzle flow ${(Qflow / 1000).toFixed(0)} kW)`, ...radiantOf(geo) },
-      co2PerJ: CO2_PER_J.heptane,
-      fuel: testFuel("heptane", geo.reac?.soot ?? 0.015, geo.reac?.co ?? 0.008, `heptane; soot ${geo.reac?.soot} and CO ${geo.reac?.co} from the FDS input's REAC`),
+      co2PerJ: blend ? null : CO2_PER_J.heptane,
+      fuel: blend
+        ? testFuel("heptaneToluene", geo.reac?.soot ?? 0.015, geo.reac?.co ?? 0.008, `60/40 heptane-toluene by mass, as burnt in tests 2 and 3 (labelled heptane in the input; audit D.5); soot ${geo.reac?.soot} and CO ${geo.reac?.co} from the FDS input's REAC`)
+        : testFuel("heptane", geo.reac?.soot ?? 0.015, geo.reac?.co ?? 0.008, `heptane; soot ${geo.reac?.soot} and CO ${geo.reac?.co} from the FDS input's REAC`),
       // Walls and ceiling: the default 25.4 mm marinite; the floor: 25.4 mm gypsum board.
       materials: materialsOf(geo, [defaultSurface(geo), "GYPSUM BOARD"], [{ slot: 1, floor: true }]),
       windows: { hglTemperature: [0, 10000], hglDepth: [depth?.start ?? 0, depth?.end ?? h1], ceilingJet: [cj?.start ?? 0, cj?.end ?? 10000], o2: [o2?.start ?? 0, o2?.end ?? 10000], co2: [co2?.start ?? 0, co2?.end ?? 10000], doorVelocity: [0, 10000] },

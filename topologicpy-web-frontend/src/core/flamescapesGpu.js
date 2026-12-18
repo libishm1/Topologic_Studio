@@ -462,7 +462,7 @@ class GpuSim {
       sootThDiameter: P.sootThermophoreticDiameter, sootConductivity: P.sootConductivity, depAt: snapAt.dep,
       zonesOn: this.zonesOn ? 1 : 0, redZone: red.zone, zoneSrcAt: red.zoneSrc, zonePartAt: red.zonePart,
       leakTermsAt: io.leakTerms, leakVentN: d.leakVentN, leakVentAt: io.vents, leakDivAt: red.leakDiv,
-      surfaceRayStart: this.surfaceRaysOn ? 1 : 0, redRadOut: red.radOut, radClampAt: this.radClampAt,
+      surfaceRayStart: this.surfaceRaysOn ? 1 : 0, redRadOut: red.radOut, radClampAt: this.radClampAt, depositDither: P.depositDither > 0 ? 1 : 0,
       // Surfaces emit from just above ambient (flamescapes.js surfaceFloorOf, plan 13.26 item 11): theta with the item on, else
       // emitAbove (every comparison as before); and a warm surface's rays, `rays` unless surfaceWarmRays acts.
       surfaceFloor: Math.min(surfaceFloorOf(P), 3e38), surfaceWarmRays: warmRaysOf(P) ?? Math.max(0, P.rays | 0),

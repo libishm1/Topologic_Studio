@@ -1850,7 +1850,11 @@ export default function App() {
       const cloneEnclosure = layeredOn
         ? (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice(), itemId: m.itemId }))
         : clone;
-      const layeredWalls = layeredOn ? resolveWallMaterials(geometry, studio.semantics?.materials) : null;
+      const layeredWalls = layeredOn ? resolveWallMaterials(geometry, studio.semantics?.materials, {
+        seriesK: Boolean(settings.flamescapesSeriesK),
+        unmatched: settings.flamescapesUnmatchedLayers === "neighbour" ? "neighbour" : "stone",
+        roomFace: Boolean(settings.flamescapesRoomFace),
+      }) : null;
       // Openings for the smoke: open windows leave the obstacles (their walls
       // are cut round them), closed doors join the solids.
       const ids = viewerRef.current?.categoryIds || {};

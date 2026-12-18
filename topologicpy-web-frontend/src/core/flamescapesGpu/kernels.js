@@ -192,6 +192,9 @@ export const PARAMS = [
   // share of what the rays carried beyond the grid is (radEmit); and where in
   // `atom` the clamped deposits' count and their J beyond the clamp are.
   ["surfaceRayStart", "u32"], ["redRadOut", "u32"], ["radClampAt", "u32"],
+  // Audit C.1 (flamescapes.js depositDither, off): the deposits round to fixed point
+  // unbiasedly (floor of value plus a hashed uniform), so small far deposits are not lost.
+  ["depositDither", "u32"],
   // Surfaces emit from just above ambient (flamescapes.js surfaceEmitFloor,
   // surfaceFloorOf, plan 13.26 item 11): the floor above which a lumped solid
   // and a one-dimensional wall emit (theta, float32, with the item on; else
@@ -1451,13 +1454,19 @@ fn compactFinish() {
 
 // ------------------------------------------------------------------ radiation (supplement Alg. 1, Eqs. 16, 17)
 
+/** Fixed-point steps for x: rounded, or with depositDither floor(x + u), u uniform from a hash (unbiased). */
+fn depSteps(x: f32, key: u32) -> i32 {
+  if (U.depositDither == 0u) { return i32(round(x)); }
+  let u = f32(pcg(key ^ pcg(bitcast<u32>(x) ^ U.stepNo)) >> 8u) / 16777216.0;
+  return i32(floor(x + u));
+}
 fn deposit(field: u32, c: u32, dT: f32) {
-  let v = i32(round(clamp(dT, -20000.0, 20000.0) * DEP_SCALE));
+  let v = depSteps(clamp(dT, -20000.0, 20000.0) * DEP_SCALE, ix(field, c));
   atomicAdd(&atom[ix(field, c)], bitcast<u32>(v));
 }
 /** A ray's rise into one end of wall w (the CPU's dep.lo and dep.hi), in the deposits' fixed point. */
 fn wallDeposit(w: u32, end: u32, dT: f32) {
-  let v = i32(round(clamp(dT, -20000.0, 20000.0) * DEP_SCALE));
+  let v = depSteps(clamp(dT, -20000.0, 20000.0) * DEP_SCALE, U.wallDepAt + 2u * w + end);
   atomicAdd(&atom[U.wallDepAt + 2u * w + end], bitcast<u32>(v));
 }
 /**
@@ -1473,7 +1482,7 @@ fn depositJ(at: u32, e: f32) {
     atomicAdd(&atom[U.radClampAt], 1u);
     atomicAdd(&atom[U.radClampAt + 1u], u32(round((abs(e) - DEP_CLAMP) * CLAMP_SCALE)));
   }
-  atomicAdd(&atom[at], bitcast<u32>(i32(round(v * DEP_JOULE))));
+  atomicAdd(&atom[at], bitcast<u32>(depSteps(v * DEP_JOULE, at)));
 }
 
 /**

@@ -364,6 +364,8 @@ export const DEFAULTS = Object.freeze({
   porousRate: 0,
   projection: 30, // red-black Gauss-Seidel sweeps at most
   projectionTolerance: 1e-3, // m/s: stop sweeping when a sweep changes the flow less
+  // densityProjection 1 (audit C.2, off, CPU only): weight the projection by 1/rho (project).
+  densityProjection: 0,
   diffusivity: 2e-5, // m^2 / s, species at ambient (Eq. 11), scaled by (T/T0)^1.75
   conductivity: 0.026, // W / (m K), gas at ambient
   emitAbove: 500, // K: surfaces and gas cooler than this do not cast rays
@@ -389,6 +391,23 @@ export const DEFAULTS = Object.freeze({
   // counted. It does nothing while surfaceRayStart is 0. Off until its checks
   // pass and the user agrees (plan 13.26, the coordinator's decision 14).
   surfaceEmitFloor: 0,
+  // Audit 2026-12-18 C.1, each off by default, CPU only, until the suite has run with it:
+  // rayAbsorbEps 1: a ray that meets a surface is absorbed with probability eps (Russian
+  // roulette, unbiased) and otherwise bounces diffusely (cosine) off the face, at most
+  // RAY_BOUNCES times; 0 absorbs every ray in full whatever eps is.
+  rayAbsorbEps: 0,
+  // rayReachEdge 1: a cell's rays run to the domain's edge (nx + ny + nz crossings), not rayReach.
+  rayReachEdge: 0,
+  // sootSelfAbsorb 1: a gas cell's own soot absorbs its rays on the way out (0 skips the emitting cell).
+  sootSelfAbsorb: 0,
+  // layeredSideHit 1: a ray meeting a one-dimensional wall's side lands on its node open to the
+  // gas (the low end first), not spread over every node as a lumped cell would take it.
+  layeredSideHit: 0,
+  // gasEmitFloor 1: soot-laden gas emits above min(emitAbove, ambient + surfaceEmitRise), as
+  // surfaces do with surfaceEmitFloor; 0 keeps the gas's emitAbove.
+  gasEmitFloor: 0,
+  // depositDither 1 (GPU only): radiation deposits round to fixed point unbiasedly, not to nearest.
+  depositDither: 0,
   surfaceEmitRise: 10, // K: theta above ambient, a numerical cut fixed from no data (plan 13.26, point 2)
   // With surfaceEmitFloor, the rays (1 to `rays`) of a surface whose emitting
   // faces are all at or below emitAbove, each carrying its emission over that
@@ -547,6 +566,10 @@ export const DEFAULTS = Object.freeze({
   oxidationA: 1.8e8, // 1 / s
   oxidationE: 9.22e4, // J / mol
   pyrolysisFuel: 0.9, // pyrolysate that is fuel vapour; the rest is residual (soot)
+  // pyrolysisResidue 1 (audit C.3, off, CPU only): the residual share stays in the solid as char, not soot in the gas.
+  pyrolysisResidue: 0,
+  // harmonicK 1 (audit C.4, off, CPU only): solid-solid conduction takes the two cells' k in series.
+  harmonicK: 0,
   latentHeat: 4.07e4 / 0.01802, // J / kg, water (Table 3, 40.7 kJ / mol)
   moisture: 0.1, // kg water per kg contents
   fuelHeatCapacity: 2000, // J / (kg K), wood (Table 4); a fuel's own `heatCapacity` overrides it
@@ -1468,6 +1491,7 @@ function radiation(sim, dt) {
   const fromFaces = P.surfaceRayStart > 0;
   // Item 11 (plan 13.26): the surfaces' floor (emitAbove when off), and with it on the stage's tallies and warm surfaces' rays.
   const theta = surfaceFloorOf(P);
+  const gasFloor = P.gasEmitFloor > 0 && P.emitAbove < 1e4 ? Math.fround(Math.min(P.emitAbove, P.ambient + P.surfaceEmitRise)) : P.emitAbove;
   const tally = fromFaces && P.surfaceEmitFloor > 0 ? { floor: 0, capped: 0, own: 0, deposits: 0, hot: false } : null;
   const warmRays = (tally && warmRaysOf(P)) ?? P.rays;
   const dep = {
@@ -1528,7 +1552,7 @@ function radiation(sim, dt) {
         tally.own += (sim.Ts[c] - meant) * Cs;
       } else sim.Ts[c] -= emitted / solidCapacity(sim, c);
       fromSolid = true;
-    } else if (kc === GAS && sim.T[c] > P.emitAbove) {
+    } else if (kc === GAS && sim.T[c] > gasFloor) {
       // Eq. 17: 4 kappa Y_soot sigma (T^4 - T_amb^4) per unit volume.
       const ys = sim.Y[c * NS + SPECIES.SOOT];
       if (!(ys > 0)) continue;
@@ -1701,7 +1725,7 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null, start = nul
     const pos = [x, y, z];
     const cell0 = [i, j, k];
     tMax = dir.map((d, a) => (d !== 0 ? (d > 0 ? cell0[a] + 1 - pos[a] : pos[a] - cell0[a]) / Math.abs(d) : Infinity));
-    reach = P.rayReach;
+    reach = P.rayReachEdge > 0 ? g.nx + g.ny + g.nz : P.rayReach;
   }
   let left = energy;
   let t = 0;
@@ -1711,7 +1735,7 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null, start = nul
     const length = (tMax[a] - t) * h;
     t = tMax[a];
     const c = at(g, i, j, k);
-    if (sim.kind[c] === GAS && c !== from) {
+    if (sim.kind[c] === GAS && (c !== from || P.sootSelfAbsorb > 0)) {
       // Absorbed by soot along the segment (Section 4.6).
       const tau = P.sootAbsorption * sim.Y[c * NS + SPECIES.SOOT] * length;
       if (tau > 0) {
@@ -1731,8 +1755,38 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null, start = nul
     }
     const next = at(g, i, j, k);
     if (sim.kind[next] !== GAS && !(skipOwn && next === from)) {
+      const bounce = start?.bounce ?? 0;
+      if (P.rayAbsorbEps > 0 && bounce < RAY_BOUNCES && sim.random() >= sim.eps[next]) {
+        // Reflected (audit C.1): off the face it crossed, from the gas cell before it.
+        const cell = [i, j, k];
+        cell[a] -= step[a];
+        const frac = [0.5, 0.5, 0.5];
+        for (let b = 0; b < 3; b += 1) {
+          if (b === a) frac[b] = step[a] > 0 ? 1 - 1e-9 : 1e-9;
+          else if (Number.isFinite(tMax[b])) {
+            const rest = Math.min(1, Math.max(0, (tMax[b] - t) * Math.abs(dir[b])));
+            frac[b] = dir[b] > 0 ? 1 - rest : rest;
+          }
+        }
+        const u1 = sim.random(), u2 = sim.random(), r = Math.sqrt(u1), phi = 2 * Math.PI * u2;
+        const out = [0, 0, 0];
+        out[a] = -step[a] * Math.sqrt(Math.max(1 - u1, 1e-12));
+        out[(a + 1) % 3] = r * Math.cos(phi);
+        out[(a + 2) % 3] = r * Math.sin(phi);
+        return n + 1 + march(sim, 0, 0, 0, out, left, -1, false, dep, { cell, frac, reach: Math.max(1, reach - n - 1), bounce: bounce + 1 });
+      }
       const rise = left / Math.max(solidCapacity(sim, next), 1e-6);
       const w = sim.wall ? sim.wall.index[next] : -1;
+      if (w >= 0 && P.layeredSideHit > 0 && a !== (sim.wall.meta[w] & 3)) {
+        // A side hit on a one-dimensional wall lands on its end open to the gas.
+        const ax = sim.wall.meta[w] & 3;
+        const end = openNeighbour(sim, i, j, k, 2 * ax + 1) >= 0 ? 0 : openNeighbour(sim, i, j, k, 2 * ax) >= 0 ? 1 : -1;
+        if (end >= 0) {
+          if (dep) (end ? dep.hi : dep.lo)[w] += rise;
+          else wallEnd(sim, w, next, end, rise);
+          return n + 1;
+        }
+      }
       if (w >= 0 && a === (sim.wall.meta[w] & 3)) {
         // A one-dimensional wall reached along its normal takes the ray on the
         // face it crossed: its low end when the ray runs up the axis.
@@ -1756,6 +1810,9 @@ function march(sim, x, y, z, dir, energy, from, skipOwn, dep = null, start = nul
 }
 
 // ------------------------------------------- the gas's radiation in bands (item 8, second attempt)
+
+/** At most this many bounces with rayAbsorbEps; the last surface takes the ray in full. */
+export const RAY_BOUNCES = 8;
 
 /** FDS's RADTMP (read.f90), K: the black temperature of the burner's rays (calibration plan 16.43, point 16). */
 export const BURNER_BLACK_TEMPERATURE = 1173.15;
@@ -3638,7 +3695,16 @@ function chemistry(sim, dt) {
         burnt += dOx;
         if (heat >= P.burningFlux * sim.area[c] * dt) sim.burning[c] = 1;
       }
-      if (dPy > 0) {
+      if (dPy > 0 && P.pyrolysisResidue > 0) {
+        // Audit C.3 (off): the residue stays in the solid as char, to burn by oxidation; only the fuel vapour leaves.
+        dPy *= P.pyrolysisFuel;
+        sim.fuelMass[c] -= dPy;
+        if (burnout) Qb -= dPy * P.pyrolysisHeat;
+        else sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
+        addGas(sim, gcell, SPECIES.FUEL, dPy);
+        sim.fuelVapourKind ??= new Uint8Array(sim.N);
+        sim.fuelVapourKind[gcell] = sim.fuelKind[c];
+      } else if (dPy > 0) {
         sim.fuelMass[c] -= dPy;
         if (burnout) Qb -= dPy * P.pyrolysisHeat;
         else sim.Ts[c] -= (dPy * P.pyrolysisHeat) / Math.max(solidCapacity(sim, c), 1e-6);
@@ -4256,7 +4322,9 @@ function conduct(sim, dt) {
           } else if (n > c) {
             const Cn = solidCapacity(sim, n);
             if (!(Cn > 0)) continue; // contents drawn with no mass: nothing to exchange (0 / 0)
-            const kk2 = 0.5 * (Math.max(sim.inertK[c], 0.1) + Math.max(sim.inertK[n], 0.1));
+            const k1 = Math.max(sim.inertK[c], 0.1), k2c = Math.max(sim.inertK[n], 0.1);
+            // Two half cells in series (harmonicK, audit C.4, off): 2 k1 k2 / (k1 + k2); else the arithmetic mean.
+            const kk2 = P.harmonicK > 0 ? (2 * k1 * k2c) / (k1 + k2c) : 0.5 * (k1 + k2c);
             const q = exchange(sim.Ts[c], sim.Ts[n], Cs, Cn, (kk2 * A) / h, dt);
             sim.Ts[c] -= q / Cs;
             sim.Ts[n] += q / Cn;
@@ -5929,7 +5997,13 @@ function project(sim, dt) {
   // With porous cells: each link's weight (the face's), and their sum, open
   // sides counted at the cell's own factor; the ground and solids carry none.
   let beta = null, wsum = null;
-  if (porous) {
+  // Audit C.2 (densityProjection, off, CPU only, not with porous cells): a variable-density
+  // projection, div((1/rho) grad p) = div u*/dt, each link weighted rho0 over its face's density
+  // (the mean of its two cells'; outside the domain is ambient), and the faces corrected the same.
+  const vd = P.densityProjection > 0 && !porous && !rate;
+  const rc = (i, j, k) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? sim.rho0 : sim.rho[at(g, i, j, k)]);
+  const rf = (i0, j0, k0, i1, j1, k1) => (2 * sim.rho0) / Math.max(rc(i0, j0, k0) + rc(i1, j1, k1), 1e-9);
+  if (porous || vd) {
     beta = workArray(sim, "porousBeta", sim.N * 6, Float64Array);
     wsum = workArray(sim, "porousWsum", sim.N, Float64Array);
     for (let c = 0; c < sim.N; c += 1) {
@@ -5942,6 +6016,7 @@ function project(sim, dt) {
         const ii = i + a, jj = j + b, kk = k + e;
         let w = 0;
         if (jj < 0) w = 0;
+        else if (vd) w = ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz || sim.kind[at(g, ii, jj, kk)] !== SOLID ? rf(i, j, k, ii, jj, kk) : 0;
         else if (ii < 0 || kk < 0 || ii >= nx || jj >= ny || kk >= nz) w = rate ? phiT[pn(i, j, k)] : me;
         else if (sim.kind[at(g, ii, jj, kk)] !== SOLID) w = rate ? phiT[pn(i, j, k) + pn(ii, jj, kk)] : me * pf(ii, jj, kk);
         beta[c * 6 + d] = w;
@@ -5956,7 +6031,7 @@ function project(sim, dt) {
       for (let q = 0; q < list.length; q += 1) {
         const c = list[q];
         const mask = topo.mask[c];
-        if (porous) {
+        if (porous || vd) {
           let sum = 0;
           for (let d = 0; d < 6; d += 1) if (mask & (1 << d)) sum += beta[c * 6 + d] * p[c + off[d]];
           const next = (sum - scale * div[c]) / wsum[c];
@@ -6000,7 +6075,7 @@ function project(sim, dt) {
           const n = pn(i - 1, j, k) + pn(i, j, k);
           sim.u[f] = tilde(n, u0a[f], sim.u[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i - 1, j, k)));
         } else if (porous) sim.u[f] = fw(i - 1, j, k, i, j, k) * (sim.u[f] - k2 * (pr(i, j, k) - pr(i - 1, j, k)));
-        else sim.u[f] -= k2 * (pr(i, j, k) - pr(i - 1, j, k));
+        else sim.u[f] -= (vd ? k2 * rf(i - 1, j, k, i, j, k) : k2) * (pr(i, j, k) - pr(i - 1, j, k));
       }
     }
   }
@@ -6013,7 +6088,7 @@ function project(sim, dt) {
           const n = pn(i, j - 1, k) + pn(i, j, k);
           sim.v[f] = tilde(n, v0a[f], sim.v[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j - 1, k)));
         } else if (porous) sim.v[f] = fw(i, j - 1, k, i, j, k) * (sim.v[f] - k2 * (pr(i, j, k) - pr(i, j - 1, k)));
-        else sim.v[f] -= k2 * (pr(i, j, k) - pr(i, j - 1, k));
+        else sim.v[f] -= (vd ? k2 * rf(i, j - 1, k, i, j, k) : k2) * (pr(i, j, k) - pr(i, j - 1, k));
       }
     }
   }
@@ -6026,7 +6101,7 @@ function project(sim, dt) {
           const n = pn(i, j, k - 1) + pn(i, j, k);
           sim.w[f] = tilde(n, w0a[f], sim.w[f]) - phiT[n] * (k2 * (pr(i, j, k) - pr(i, j, k - 1)));
         } else if (porous) sim.w[f] = fw(i, j, k - 1, i, j, k) * (sim.w[f] - k2 * (pr(i, j, k) - pr(i, j, k - 1)));
-        else sim.w[f] -= k2 * (pr(i, j, k) - pr(i, j, k - 1));
+        else sim.w[f] -= (vd ? k2 * rf(i, j, k - 1, i, j, k) : k2) * (pr(i, j, k) - pr(i, j, k - 1));
       }
     }
   }
