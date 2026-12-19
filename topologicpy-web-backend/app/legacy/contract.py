@@ -407,7 +407,19 @@ def upload_topology(payload: Union[List[Any], dict] = Body(...)):
             detail=f"Failed to parse TopologicPy JSON: {exc}",
         )
 
+    # An empty export, or one with no top-level topology, used to reach
+    # json_by_cluster with None and answer 500.
+    if not topologies:
+        raise HTTPException(
+            status_code=400,
+            detail="The TopologicPy JSON export contains no top-level topology.",
+        )
     cluster = Cluster.ByTopologies(topologies)
+    if cluster is None:
+        raise HTTPException(
+            status_code=400,
+            detail="The TopologicPy JSON export could not be combined into one cluster.",
+        )
     contract = json_by_cluster(cluster)
     return contract
 
