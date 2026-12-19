@@ -1,8 +1,8 @@
 # Topologic Studio Next - backend runtime.
 #
-# Pinned deliberately. TopologicPy 0.9 split its native backend into a separate
-# `topologic-core` distribution: installing topologicpy alone imports fine and
-# then fails at the first geometry call, so both must be declared here.
+# Pinned deliberately. The geometry kernel, pythonocc-core, is not on PyPI: it
+# comes from conda-forge through runtime-env.yml, which the Dockerfile installs
+# before this file.
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30
 pydantic>=2.7,<3.0
@@ -12,13 +12,16 @@ python-multipart>=0.0.9
 numpy>=1.26
 scipy>=1.11
 
-# 0.9.86, not the newer 0.9.87: 0.9.87 removed the legacy ``topologicpy.Graph``
-# module that legacy/contract.py imports, so /upload-topology would silently
-# drop out of the API. TGraph.ByMeshData and TGraph.ShortestPath, which the
-# engine uses, are byte-identical from 0.9.71 to 0.9.87. Port contract.py to
-# TGraph before moving past 0.9.86.
-topologicpy==0.9.86
-topologic-core==8.0.4
+# Latest TopologicPy main (0.9.96) plus the Studio fixes on branch
+# perf/tgraph-routing of libishm1/topologicpy (wassimj/topologicpy#114 and the
+# routing speed-up on top): SuperTopologies on a Cluster host, KShortestPaths
+# speed and infinite costs, faster dictionary copies, stairs in Navigation, and
+# TGraph routing with an edgeCosts array. Pinned to a commit so every build is
+# the same. Move to the PyPI release that contains these fixes once it is out.
+# 0.9.87+ dropped topologic-core and runs on pythonocc-core 8.0.1. TGraph routing
+# is pure Python and works without it; /api/ifc/navigation-check and the legacy
+# /upload-* routes need it.
+topologicpy @ git+https://github.com/libishm1/topologicpy@d3c72b694bb78e72c11e6378928986d947627cee
 
 # Server-side IFC parsing for the legacy /upload-ifc route. Present in the
 # Classic Dockerfile but missing from its requirements.txt, so local and
