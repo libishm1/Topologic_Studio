@@ -49,14 +49,14 @@ The log line `WebGPU adapter:` must read vendor nvidia, architecture turing and 
 
 ## 4. Bring the results back
 
-Copy `suite-webgpu-rtx4000.json` and `suite-webgpu-rtx4000.jsonl` to the shared OneDrive folder, together with:
+Commit `suite-webgpu-rtx4000.json` and `suite-webgpu-rtx4000.jsonl` to the PR branch `docs/gpu-runbook-quadro` under `tools/calibration/results/` (gzip any file over 20 MB), and post a PR comment with:
 
 - the commit from step 1;
 - the chrome://gpu driver version line;
 - the `WebGPU adapter:` log line;
 - any cases that reported device lost or stopped.
 
-Do not commit the result files to the repository.
+Keep these result files on the PR branch only; they leave before the PR merges unless the owner decides otherwise.
 
 ## Pass rule (fixed before the run)
 
