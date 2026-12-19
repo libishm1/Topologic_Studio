@@ -97,13 +97,21 @@ def version_info() -> dict:
     except Exception as exc:
         info["error"] = f"topologicpy import failed: {exc}"
         return info
+    # topologicpy 0.9.87+ runs on PythonOCC only and never imports
+    # topologic_core, so its absence is not an error. TGraph itself is pure
+    # Python, so available() below is the real test.
     try:
         import topologic_core
 
         info["topologic_core"] = getattr(topologic_core, "__version__", "installed")
-    except Exception as exc:
-        info["error"] = f"topologic_core import failed: {exc}"
-        return info
+    except ImportError:
+        pass
+    try:
+        from OCC import VERSION as occ_version
+
+        info["pythonocc"] = occ_version
+    except ImportError:
+        info["pythonocc"] = None
     try:
         info["usable"] = available()
         if not info["usable"]:

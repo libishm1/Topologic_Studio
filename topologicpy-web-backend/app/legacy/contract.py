@@ -28,7 +28,6 @@ from topologicpy.Color import Color
 from topologicpy.Dictionary import Dictionary
 from topologicpy.Edge import Edge
 from topologicpy.Face import Face
-from topologicpy.Graph import Graph
 from topologicpy.Shell import Shell
 from topologicpy.Topology import Topology
 from topologicpy.Vertex import Vertex
