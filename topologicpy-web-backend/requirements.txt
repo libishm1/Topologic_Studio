@@ -16,12 +16,12 @@ scipy>=1.11
 # perf/tgraph-routing of libishm1/topologicpy (wassimj/topologicpy#114 and the
 # routing speed-up on top): SuperTopologies on a Cluster host, KShortestPaths
 # speed and infinite costs, faster dictionary copies, stairs in Navigation, and
-# TGraph routing with an edgeCosts array. Pinned to a commit so every build is
+# TGraph routing with an edgeCosts array, a faster ByMeshData. Pinned to a commit so every build is
 # the same. Move to the PyPI release that contains these fixes once it is out.
 # 0.9.87+ dropped topologic-core and runs on pythonocc-core 8.0.1. TGraph routing
 # is pure Python and works without it; /api/ifc/navigation-check and the legacy
 # /upload-* routes need it.
-topologicpy @ git+https://github.com/libishm1/topologicpy@d3c72b694bb78e72c11e6378928986d947627cee
+topologicpy @ git+https://github.com/libishm1/topologicpy@13385859bbea2d83214f5657d4aecd40f05f11e5
 
 # Server-side IFC parsing for the legacy /upload-ifc route. Present in the
 # Classic Dockerfile but missing from its requirements.txt, so local and
