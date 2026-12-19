@@ -21,7 +21,7 @@ scipy>=1.11
 # 0.9.87+ dropped topologic-core and runs on pythonocc-core 8.0.1. TGraph routing
 # is pure Python and works without it; /api/ifc/navigation-check and the legacy
 # /upload-* routes need it.
-topologicpy @ git+https://github.com/libishm1/topologicpy@13385859bbea2d83214f5657d4aecd40f05f11e5
+topologicpy @ git+https://github.com/libishm1/topologicpy@0df72cde3bed37b07951c38b740ef65f9522cccd
 
 # Server-side IFC parsing for the legacy /upload-ifc route. Present in the
 # Classic Dockerfile but missing from its requirements.txt, so local and
