@@ -1,0 +1,15 @@
+# The conda half of the backend's runtime: Python and the geometry kernel.
+# pythonocc-core, which TopologicPy 0.9.87+ needs, is published on conda-forge
+# only, so it cannot come from requirements.txt. Everything else comes from
+# requirements.txt (pip), installed on top of this environment.
+# Used by the Dockerfile and by deploy/modal/studio_modal.py, so both run the same bits.
+name: studio-backend
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - pythonocc-core=8.0.1
+  - numpy
+  - scipy
+  - pandas
+  - shapely>=2.0
+  - pip

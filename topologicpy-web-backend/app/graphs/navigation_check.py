@@ -65,6 +65,8 @@ class NavigationUnavailable(RuntimeError):
 def available() -> bool:
     try:
         from topologicpy.Navigation import Navigation  # noqa: F401
+        # 0.9.87+ builds Navigation's floor faces with PythonOCC.
+        from OCC.Core import TopoDS  # noqa: F401
     except Exception:
         return False
     return True
@@ -130,7 +132,7 @@ def navigation_graph(data: bytes, spacing: float) -> tuple:
                 _models.popitem(last=False)
 
         t0 = time.perf_counter()
-        tgraph = Navigation.Graph(model, spacing=float(spacing), graphType="tgraph")
+        tgraph = Navigation.Graph(model, spacing=float(spacing), **_graph_kwargs(Navigation))
         vertices = TGraph.Vertices(tgraph)
         edges = TGraph.Edges(tgraph)
         graph_ms = (time.perf_counter() - t0) * 1000.0
@@ -158,6 +160,15 @@ def navigation_graph(data: bytes, spacing: float) -> tuple:
         while len(_graphs) > _CACHE:
             _graphs.popitem(last=False)
         return built, False
+
+
+def _graph_kwargs(Navigation) -> dict:
+    """0.9.86 needs ``graphType="tgraph"``; 0.9.87 removed the keyword and
+    always returns a TGraph, so passing it there is a TypeError."""
+    import inspect
+
+    params = inspect.signature(Navigation.Graph).parameters
+    return {"graphType": "tgraph"} if "graphType" in params else {}
 
 
 def _parse(Navigation, data: bytes):

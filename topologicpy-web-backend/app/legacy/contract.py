@@ -28,7 +28,6 @@ from topologicpy.Color import Color
 from topologicpy.Dictionary import Dictionary
 from topologicpy.Edge import Edge
 from topologicpy.Face import Face
-from topologicpy.Graph import Graph
 from topologicpy.Shell import Shell
 from topologicpy.Topology import Topology
 from topologicpy.Vertex import Vertex
@@ -91,6 +90,77 @@ LEVELS = [
     "Vertex",
 ]
 
+_LEVELS = ("vertex", "edge", "wire", "face", "shell", "cell", "cellComplex")
+_KEY_TOLERANCE = 0.0001
+
+
+def _vertex_key(v):
+    """A vertex's coordinates rounded to 1e-4, as TopologicPy keys vertices."""
+    try:
+        coords = (float(v.x), float(v.y), float(v.z))
+    except (AttributeError, TypeError, ValueError):
+        coords = tuple(float(c) for c in Vertex.Coordinates(v, mantissa=15))
+    if not all(math.isfinite(c) for c in coords):
+        return None
+    return tuple(round(c / _KEY_TOLERANCE) * _KEY_TOLERANCE for c in coords)
+
+
+def _parent_uids(members):
+    """For every topology, the uids of the topologies that contain it, by level.
+
+    members maps each level to the cluster's topologies of that level, in
+    cluster order, with uids set. On a cluster, Topology.SuperTopologies
+    counts a container when its vertices include all of the topology's (by
+    coordinates rounded to 1e-4), in cluster order. This applies the same rule
+    to every topology at once, with each topology's vertices read once,
+    instead of one SuperTopologies call per topology and container level.
+    """
+    keys, uids = {}, {}
+    for level in _LEVELS:
+        keys[level] = [{_vertex_key(v) for v in (Topology.Vertices(t) or [])} - {None} for t in members[level]]
+        uids[level] = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in members[level]]
+
+    parents = {low: {high: {} for high in _LEVELS} for low in _LEVELS}
+    for h, high in enumerate(_LEVELS):
+        positions_by_key = {}
+        for position, key_set in enumerate(keys[high]):
+            for key in key_set:
+                positions_by_key.setdefault(key, []).append(position)
+        for low in _LEVELS[:h]:
+            found = parents[low][high]
+            for key_set, low_uid in zip(keys[low], uids[low]):
+                if not key_set:
+                    continue
+                rarest = min((positions_by_key.get(key, []) for key in key_set), key=len)
+                found[low_uid] = [uids[high][p] for p in sorted(rarest) if key_set <= keys[high][p]]
+    return parents
+
+
+def _triangle_coordinates(face):
+    """The vertex coordinates of each triangle of a face.
+
+    Face.Triangulate meshes the face and then builds every triangle as a Face
+    and all of them into a Shell, only for the coordinates to be read back.
+    The backend's triangulation data holds the same triangles, with the same
+    coordinates and winding; only the order of the triangles of a face with
+    more than four vertices can differ. Face.Triangulate remains the fallback.
+    """
+    try:
+        from topologicpy.Core import Core
+
+        data = Core.InstanceCall(face, "TriangulateDataNative", 0.0001)
+        record = data[0] if isinstance(data, list) and len(data) == 1 else None
+        if isinstance(record, dict):
+            if record.get("keep_source"):
+                return [[Vertex.Coordinates(v) for v in Topology.Vertices(face)]]
+            triangles = record.get("triangles") or []
+            if triangles and all(len(t) == 3 for t in triangles):
+                return [[[float(c) for c in point] for point in t] for t in triangles]
+    except Exception:
+        pass
+    return [[Vertex.Coordinates(v) for v in Topology.Vertices(t)] for t in Face.Triangulate(face) or []]
+
+
 def json_by_cluster(cluster):
     import json
     j_vertices = []
@@ -137,6 +207,11 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValueAtKey(t_d, "uid", "x"+str(i))
         t = Topology.SetDictionary(t, t_d)
 
+    parents = _parent_uids({
+        "vertex": vertices, "edge": edges, "wire": wires, "face": faces,
+        "shell": shells, "cell": cells, "cellComplex": cellComplexes,
+    })
+
 
     for i, v in enumerate(vertices):
         uid = "v"+str(i)
@@ -145,18 +220,12 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid"], ["Vertex", uid])
         v = Topology.SetDictionary(v, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="edge")
-        p_edges = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="wire")
-        p_wires = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="face")
-        p_faces = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="shell")
-        p_shells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="cell")
-        p_cells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(v, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_edges = parents["vertex"]["edge"].get(uid, [])
+        p_wires = parents["vertex"]["wire"].get(uid, [])
+        p_faces = parents["vertex"]["face"].get(uid, [])
+        p_shells = parents["vertex"]["shell"].get(uid, [])
+        p_cells = parents["vertex"]["cell"].get(uid, [])
+        p_cellComplexes = parents["vertex"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Vertex",
             "uid": uid,
@@ -181,16 +250,11 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid", "vertices"], ["Edge", uid, v_uids])
         e = Topology.SetDictionary(e, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(e, hostTopology=cluster, topologyType="wire")
-        p_wires = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(e, hostTopology=cluster, topologyType="face")
-        p_faces = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(e, hostTopology=cluster, topologyType="shell")
-        p_shells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(e, hostTopology=cluster, topologyType="cell")
-        p_cells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(e, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_wires = parents["edge"]["wire"].get(uid, [])
+        p_faces = parents["edge"]["face"].get(uid, [])
+        p_shells = parents["edge"]["shell"].get(uid, [])
+        p_cells = parents["edge"]["cell"].get(uid, [])
+        p_cellComplexes = parents["edge"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Edge",
             "uid": uid,
@@ -215,14 +279,10 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid", "edges"], ["Wire", uid, e_uids])
         w = Topology.SetDictionary(w, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(w, hostTopology=cluster, topologyType="face")
-        p_faces = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(w, hostTopology=cluster, topologyType="shell")
-        p_shells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(w, hostTopology=cluster, topologyType="cell")
-        p_cells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(w, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_faces = parents["wire"]["face"].get(uid, [])
+        p_shells = parents["wire"]["shell"].get(uid, [])
+        p_cells = parents["wire"]["cell"].get(uid, [])
+        p_cellComplexes = parents["wire"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Wire",
             "uid": uid,
@@ -240,11 +300,7 @@ def json_by_cluster(cluster):
         }
         j_wires.append(final_dic)
     for i, f in enumerate(faces):
-        triangles = Face.Triangulate(f)
-        tri_coords = []
-        for triangle in triangles:
-            verts = [Vertex.Coordinates(v) for v in Topology.Vertices(triangle)]
-            tri_coords.append(verts)
+        tri_coords = _triangle_coordinates(f)
         uid = "f"+str(i)
         t_d = Topology.Dictionary(f)
         w_uids = [Dictionary.ValueAtKey(Topology.Dictionary(w), "uid") for w in Topology.Wires(f)]
@@ -255,12 +311,9 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid", "color", "wires"], ["Face", uid, color, w_uids])
         f = Topology.SetDictionary(f, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(f, hostTopology=cluster, topologyType="shell")
-        p_shells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(f, hostTopology=cluster, topologyType="cell")
-        p_cells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(f, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_shells = parents["face"]["shell"].get(uid, [])
+        p_cells = parents["face"]["cell"].get(uid, [])
+        p_cellComplexes = parents["face"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Face",
             "uuid": uid,
@@ -288,10 +341,8 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid", "faces"], ["Shell", uid, f_uids])
         s = Topology.SetDictionary(s, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(s, hostTopology=cluster, topologyType="cell")
-        p_cells = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
-        sup_tops = Topology.SuperTopologies(s, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_cells = parents["shell"]["cell"].get(uid, [])
+        p_cellComplexes = parents["shell"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Shell",
             "uid": uid,
@@ -316,8 +367,7 @@ def json_by_cluster(cluster):
         t_d = Dictionary.SetValuesAtKeys(t_d, ["type", "uid", "shells"], ["Cell", uid, s_uids])
         c = Topology.SetDictionary(c, t_d)
         py_d = Dictionary.PythonDictionary(t_d)
-        sup_tops = Topology.SuperTopologies(c, hostTopology=cluster, topologyType="cellComplex")
-        p_cellComplexes = [Dictionary.ValueAtKey(Topology.Dictionary(t), "uid") for t in sup_tops]
+        p_cellComplexes = parents["cell"]["cellComplex"].get(uid, [])
         final_dic = {
             "type": "Cell",
             "uid": uid,
@@ -408,7 +458,19 @@ def upload_topology(payload: Union[List[Any], dict] = Body(...)):
             detail=f"Failed to parse TopologicPy JSON: {exc}",
         )
 
+    # An empty export, or one with no top-level topology, used to reach
+    # json_by_cluster with None and answer 500.
+    if not topologies:
+        raise HTTPException(
+            status_code=400,
+            detail="The TopologicPy JSON export contains no top-level topology.",
+        )
     cluster = Cluster.ByTopologies(topologies)
+    if cluster is None:
+        raise HTTPException(
+            status_code=400,
+            detail="The TopologicPy JSON export could not be combined into one cluster.",
+        )
     contract = json_by_cluster(cluster)
     return contract
 

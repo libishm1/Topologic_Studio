@@ -35,9 +35,14 @@ its ``edgeDictionaries`` are *not* read by ``ShortestPath``, so
 miss on a unit-spaced test grid, where hop count and distance agree.
 ``ByMeshData`` carries the coordinates, so ``Length`` is the real edge length.
 
-Hazard weighting and wall blocking go through ``edgeCostFunc`` / ``edgeFilter``.
-Each receives a dict carrying ``index``, the edge's row in ``NavGraph.edges``,
-so per-edge data is looked up exactly and one cached graph serves every query.
+Hazard weighting and wall blocking go to TGraph as one ``edgeCosts`` array:
+the weights (edge lengths without them), with blocked edges at infinity. TGraph
+then routes on a cached structure and, with SciPy, searches in compiled code:
+on a 2,650-node, 17,018-edge graph a route takes about 1 ms and five Yen
+alternatives about 6 ms, against about 37 ms and 120 ms through per-edge Python
+callbacks. A TopologicPy without ``edgeCosts`` gets the callbacks
+``edgeCostFunc`` / ``edgeFilter``, which receive a dict whose ``index`` is the
+edge's row in ``NavGraph.edges``. Either way one cached graph serves every query.
 """
 from __future__ import annotations
 
@@ -97,13 +102,21 @@ def version_info() -> dict:
     except Exception as exc:
         info["error"] = f"topologicpy import failed: {exc}"
         return info
+    # topologicpy 0.9.87+ runs on PythonOCC only and never imports
+    # topologic_core, so its absence is not an error. TGraph itself is pure
+    # Python, so available() below is the real test.
     try:
         import topologic_core
 
         info["topologic_core"] = getattr(topologic_core, "__version__", "installed")
-    except Exception as exc:
-        info["error"] = f"topologic_core import failed: {exc}"
-        return info
+    except ImportError:
+        pass
+    try:
+        from OCC import VERSION as occ_version
+
+        info["pythonocc"] = occ_version
+    except ImportError:
+        info["pythonocc"] = None
     try:
         info["usable"] = available()
         if not info["usable"]:
@@ -127,9 +140,14 @@ def build_topologic_graph(graph: NavGraph):
         raise TopologicUnavailable("Graph has no vertices or edges.")
 
     TGraph = _tgraph()
+    # Routing never reads the ontology metadata ByMeshData adds by default;
+    # skipping it makes the build about four times faster (448 ms to 89 ms on
+    # a 2,650-node, 17,018-edge graph).
+    options = {"ontology": False} if _accepts(TGraph.ByMeshData, "ontology") else {}
     built = TGraph.ByMeshData(
         graph.points.astype(float).tolist(),
         graph.edges.astype(int).tolist(),
+        **options,
     )
     if built is None:
         raise TopologicUnavailable("TGraph.ByMeshData returned None.")
@@ -173,10 +191,9 @@ def topologic_shortest_path(
             int(start),
             int(end),
             edgeKey=LENGTH_KEY,
-            edgeCostFunc=_cost_func(graph, weights),
-            edgeFilter=_filter_func(graph, blocked),
             returnCost=True,
             silent=True,
+            **_cost_options(graph, topo, weights, blocked),
         )
     except Exception as exc:
         logger.warning("TGraph.ShortestPath failed: %s", exc)
@@ -233,11 +250,10 @@ def topologic_k_shortest_paths(
             int(end),
             k=int(k),
             edgeKey=LENGTH_KEY,
-            edgeCostFunc=_cost_func(graph, weights),
-            edgeFilter=_filter_func(graph, blocked),
             timeLimit=time_limit,
             returnCost=True,
             silent=True,
+            **_cost_options(graph, topo, weights, blocked),
         )
     except Exception as exc:
         logger.warning("TGraph.KShortestPaths failed: %s", exc)
@@ -259,6 +275,62 @@ def topologic_k_shortest_paths(
             )
         )
     return paths
+
+
+def _accepts(function, name: str) -> bool:
+    """Whether a TopologicPy function takes a keyword argument."""
+    try:
+        import inspect
+
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+_EDGE_COSTS_SUPPORTED: Optional[bool] = None
+
+
+def _supports_edge_costs() -> bool:
+    """Whether the installed TGraph routing takes an ``edgeCosts`` array."""
+    global _EDGE_COSTS_SUPPORTED
+    if _EDGE_COSTS_SUPPORTED is None:
+        try:
+            import inspect
+
+            TGraph = _tgraph()
+            _EDGE_COSTS_SUPPORTED = all(
+                "edgeCosts" in inspect.signature(getattr(TGraph, name)).parameters
+                for name in ("ShortestPath", "KShortestPaths")
+            )
+        except Exception:
+            _EDGE_COSTS_SUPPORTED = False
+    return _EDGE_COSTS_SUPPORTED
+
+
+def _cost_options(graph: NavGraph, topo, weights: Optional[np.ndarray], blocked: Optional[np.ndarray]) -> dict:
+    """Routing cost keyword arguments for TGraph: one array when supported."""
+    if _supports_edge_costs() and len(topo._edges) == graph.edge_count:
+        if weights is not None and len(weights) == graph.edge_count:
+            costs = np.asarray(weights, dtype=float)
+        else:
+            costs = _edge_lengths(graph)
+        if blocked is not None and len(blocked) == graph.edge_count and blocked.any():
+            costs = np.where(blocked, np.inf, costs)
+        return {"edgeCosts": costs}
+    return {
+        "edgeCostFunc": _cost_func(graph, weights),
+        "edgeFilter": _filter_func(graph, blocked),
+    }
+
+
+def _edge_lengths(graph: NavGraph) -> np.ndarray:
+    """Euclidean length per edge, cached on the graph."""
+    cached = getattr(graph, "_topologic_lengths", None)
+    if cached is None:
+        points = graph.points.astype(float)
+        cached = np.linalg.norm(points[graph.edges[:, 1]] - points[graph.edges[:, 0]], axis=1)
+        object.__setattr__(graph, "_topologic_lengths", cached)
+    return cached
 
 
 def _cost_func(graph: NavGraph, weights: Optional[np.ndarray]):
