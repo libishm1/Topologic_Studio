@@ -25,14 +25,13 @@ from pathlib import Path
 import modal
 
 HERE = Path(__file__).resolve().parent
-# topologicpy-web-backend: requirements.txt (which pins TopologicPy to a commit) and the app come from here.
+# topologicpy-web-backend: requirements.txt (TopologicPy 0.9.97 from PyPI) and the app come from here.
 BACKEND_DIR = HERE.parent.parent
 
 image = (
     modal.Image.micromamba(python_version="3.12")
     # Same packages as runtime-env.yml, which the Dockerfile uses.
     .micromamba_install("pythonocc-core=8.0.1", "numpy", "scipy", "pandas", "shapely>=2.0", channels=["conda-forge"])
-    .apt_install("git")
     .pip_install_from_requirements(str(BACKEND_DIR / "requirements.txt"))
     .env({"PYTHONUNBUFFERED": "1", "CORS_ORIGINS": os.environ.get("CORS_ORIGINS", "https://libishm1.github.io")})
     # Last step, so a code change does not rebuild the conda layers.

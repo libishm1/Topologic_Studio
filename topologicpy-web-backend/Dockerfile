@@ -10,9 +10,6 @@
 
 FROM mambaorg/micromamba:2.10.0-ubuntu24.04 AS build
 USER root
-# git: requirements.txt pins TopologicPy to a commit.
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
- && rm -rf /var/lib/apt/lists/*
 COPY runtime-env.yml requirements.txt /tmp/
 RUN micromamba create -y -p /opt/env -f /tmp/runtime-env.yml \
  && /opt/env/bin/python -m pip install --no-cache-dir --disable-pip-version-check -r /tmp/requirements.txt \

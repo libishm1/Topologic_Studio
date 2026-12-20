@@ -1,7 +1,6 @@
 # Running the backend on latest TopologicPy
 
-The backend now runs on TopologicPy main (0.9.96) plus the Studio fixes on
-`libishm1/topologicpy`, branch `perf/studio-backend`, pinned to a commit in
+The backend now runs on TopologicPy 0.9.97 from PyPI, pinned exactly in
 `requirements.txt`. Its geometry kernel, pythonocc-core 8.0.1, comes from
 conda-forge through `runtime-env.yml`, because it is not on PyPI.
 
