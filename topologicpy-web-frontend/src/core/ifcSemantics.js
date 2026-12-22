@@ -603,12 +603,15 @@ export function exitDoors(graphDoors, semantics, graph = null) {
   const nodes = unique.map((d) => d.node);
   let final = nodes;
   let finalSource = null;
+  let streetElevation = null;
   const outside = new Set((semantics?.doors || []).filter((d) => d.external).map((d) => d.id));
   const external = doors.filter((d) => d.node >= 0 && outside.has(d.itemId));
   if (external.length && graph?.nodes) {
     const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"];
+    const lift = graph.agentHeight || 0;
     const height = (v) => graph.nodes[v * 3 + up];
     const lowest = Math.min(...external.map((d) => height(d.node)));
+    streetElevation = lowest - lift;
     // Street level: the storey nearest elevation 0, placed on the graph by the
     // lowest storey sitting at the graph's lowest node. A basement or lightwell
     // door below street no longer removes every street door. Without storeys,
@@ -620,7 +623,10 @@ export function exitDoors(graphDoors, semantics, graph = null) {
       for (let v = 0; v < graph.nodes.length / 3; v += 1) floorMin = Math.min(floorMin, height(v));
       const datum = levels.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
       const street = floorMin + (datum - Math.min(...levels));
-      if (external.some((d) => Math.abs(height(d.node) - street) <= STREET_BAND)) atStreet = (h) => Math.abs(h - street) <= STREET_BAND;
+      if (external.some((d) => Math.abs(height(d.node) - street) <= STREET_BAND)) {
+        atStreet = (h) => Math.abs(h - street) <= STREET_BAND;
+        streetElevation = street - lift;
+      }
     }
     const openAir = (d) => d.sides?.[0] === 0 || d.sides?.[1] === 0;
     const out = external.filter(
@@ -636,6 +642,7 @@ export function exitDoors(graphDoors, semantics, graph = null) {
     source,
     final,
     finalSource,
+    streetElevation,
   };
 }
 

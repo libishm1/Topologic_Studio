@@ -38,6 +38,7 @@
 export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.PI) / 180), heightTol = 0.03, minArea = 0.03, minWidth = 0.12, maxTread = 0.6, level = 0.02 }) {
   const tris = [];
   const sloped = [];
+  const landingVerts = [];
   for (const { positions: p, indices: ix } of meshes || []) {
     if (!p || !ix) continue;
     for (let t = 0; t + 2 < ix.length; t += 3) {
@@ -125,16 +126,22 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
     if (narrow < minWidth) continue;
     // A tread is narrow (a going of 0.2 to 0.5 m). Anything wider both ways
     // is a landing or a level part of a ramp, walked anywhere across: it is
-    // sampled with the floors, and the flights' ends join it as a floor.
+    // sampled with the floors (tagged as landing), and the flights' ends join
+    // it as a floor.
     if (narrow > maxTread) {
-      for (const t of g) for (const v of t.v3) sloped.push(...v);
+      for (const t of g) for (const v of t.v3) landingVerts.push(...v);
       continue;
     }
     // Its long side is the stair's width there.
     patches.push({ x, y, h: sh / area, area, width: Math.max(hi1 - lo1, hi2 - lo2), pts, tris: g.map((t) => t.v) });
   }
-  const ramp = { positions: Float32Array.from(sloped), indices: Uint32Array.from(sloped.map((_, i) => i).filter((i) => i % 3 === 0), (i) => i / 3) };
-  return { patches, ramp };
+  const toMesh = (verts) => ({
+    positions: Float32Array.from(verts),
+    indices: Uint32Array.from(verts.map((_, i) => i).filter((i) => i % 3 === 0), (i) => i / 3),
+  });
+  const ramp = toMesh(sloped);
+  const landing = toMesh(landingVerts);
+  return { patches, ramp, landing };
 }
 
 /** Plan distance from point (px, py) to triangle [[ax,ay],[bx,by],[cx,cy]]. */

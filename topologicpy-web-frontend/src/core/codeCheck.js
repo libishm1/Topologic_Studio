@@ -29,10 +29,29 @@
 
 import { csr, edgeLengths } from "./route.js";
 
+const KIND_FLOOR = 0;
 const KIND_STAIR = 1;
 const KIND_DOOR = 2;
+const KIND_ESCALATOR = 4;
 /** Exit entrances closer than this (m) are one exit: double doors, two doors into one lobby. */
 const MERGE_M = 2;
+/** Plan bounding-box gap (m) within which stacked stair flights on a shared floor component belong to one enclosure. */
+const STAIR_ENCLOSURE_GAP = 1.8;
+
+/**
+ * Area weight of a graph node in floor-area and occupant-load sums (1 for
+ * regular floor lattice cells; 0 for wall-face hugWalls nodes and added
+ * door, stair, lift or escalator nodes). Shared with performanceCheck.js and
+ * egressMap.js so floor area and occupant load never double-count added nodes.
+ */
+export function nodeAreaWeight(graph, v) {
+  if (graph.areaWeight) return graph.areaWeight[v];
+  const k = graph.kinds ? graph.kinds[v] : KIND_FLOOR;
+  if (k !== KIND_FLOOR) return 0;
+  if (graph.wallFace && graph.wallFace[v]) return 0;
+  if (graph.landing && graph.landing[v]) return 0;
+  return 1;
+}
 
 /** Group B limits of SBC 801-CR-2018, Chapter 10, with their clauses. */
 export const SBC2018_B = Object.freeze({
@@ -163,10 +182,11 @@ export function storeysOf(graph, levels = []) {
   const up = upIndex(graph.upAxis || "y");
   const lift = graph.agentHeight || 0;
   const kinds = graph.kinds || new Uint8Array(n);
+  const landing = graph.landing || null;
   const floors = sortedFloors(levels);
   const storeyOf = new Int32Array(n).fill(-1);
   for (let v = 0; v < n; v += 1) {
-    if (kinds[v] === KIND_STAIR) continue;
+    if (kinds[v] === KIND_STAIR || kinds[v] === KIND_ESCALATOR || (landing && landing[v])) continue;
     const h = graph.nodes[v * 3 + up] - lift;
     let s = 0;
     for (let i = 0; i < floors.length; i += 1) if (floors[i] <= h + 0.5) s = i;
@@ -176,24 +196,34 @@ export function storeysOf(graph, levels = []) {
 }
 
 /**
- * Where each storey's exits are entered: exit doors on the storeys that have
- * them (the levels of exit discharge), the doors into the stairs on the
- * others, each stair's connected nodes one exit. Shared with the egress map
- * (egressMap.js), which closes exits in turn.
+ * Where each storey's exits are entered: exit doors on the street-level
+ * discharge storey, the doors into stairs on other storeys (alongside any
+ * exterior fire-exit doors those storeys hold), each stacked stair enclosure
+ * one exit. Shared with the egress map (egressMap.js), which closes exits in
+ * turn.
  *
  * @returns {{storeyOf: Int32Array, floors: number[], entrances: Array<Map<number, string>>,
- *            discharge: Set<number>, stairPiece: Int32Array, indptr, neighbours, edgeIds, blocked}}
+ *            discharge: Set<number>, dischargePocket: Uint8Array, stairPiece: Int32Array,
+ *            stairReachesExit: Uint8Array, indptr, neighbours, edgeIds, blocked}}
  *          entrances: per storey, node -> exit id ("door v" or "stair k")
  */
-export function exitEntrances(graph, { exits = [], levels = [], useWalls = true } = {}) {
+export function exitEntrances(graph, { exits = [], levels = [], useWalls = true, streetElevation = null } = {}) {
   const n = graph.nodes.length / 3;
+  const up = upIndex(graph.upAxis || "y");
+  const h0 = up === 0 ? 1 : 0;
+  const h1 = up === 2 ? 1 : 2;
+  const lift = graph.agentHeight || 0;
   const kinds = graph.kinds || new Uint8Array(n);
+  const landing = graph.landing || null;
   const blocked = useWalls ? graph.blocked : null;
   const { indptr, neighbours, edgeIds } = csr(graph);
   const floors = sortedFloors(levels);
   const storeyOf = storeysOf(graph, levels);
 
-  // Stairs as exits: the stair nodes' connected pieces, each one exit.
+  // Stairs as exits: first find connected KIND_STAIR flight pieces (bridging
+  // across intermediate stair landings attached to them), then group
+  // vertically stacked flights of the same stair enclosure across storeys so
+  // arriving and departing flights on an intermediate storey count as one exit.
   const stairPiece = new Int32Array(n).fill(-1);
   let pieces = 0;
   for (let v = 0; v < n; v += 1) {
@@ -203,8 +233,9 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true 
     while (stack.length) {
       const u = stack.pop();
       for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
         const w = neighbours[k];
-        if (kinds[w] === KIND_STAIR && stairPiece[w] < 0) {
+        if ((kinds[w] === KIND_STAIR || (landing && landing[w])) && stairPiece[w] < 0) {
           stairPiece[w] = pieces;
           stack.push(w);
         }
@@ -213,10 +244,101 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true 
     pieces += 1;
   }
 
-  // Exit entrances per storey: exit doors on the storeys that have them,
-  // the doors into the stairs on the others.
+  if (pieces > 1) {
+    // Walkable connected components per storey (respecting walls), so flights
+    // across a party wall never merge into one enclosure.
+    const floorParent = Int32Array.from({ length: n }, (_, i) => i);
+    const findFloor = (x) => {
+      while (floorParent[x] !== x) x = floorParent[x] = floorParent[floorParent[x]];
+      return x;
+    };
+    for (let u = 0; u < n; u += 1) {
+      const su = storeyOf[u];
+      if (su < 0) continue;
+      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        const w = neighbours[k];
+        if (w <= u || storeyOf[w] !== su || (blocked && blocked[edgeIds[k]])) continue;
+        floorParent[findFloor(u)] = findFloor(w);
+      }
+    }
+    const boxes = Array.from({ length: pieces }, () => ({
+      x0: Infinity,
+      x1: -Infinity,
+      z0: Infinity,
+      z1: -Infinity,
+      y0: Infinity,
+      y1: -Infinity,
+      comps: new Set(),
+    }));
+    const P = graph.nodes;
+    for (let v = 0; v < n; v += 1) {
+      const p = stairPiece[v];
+      if (p < 0) continue;
+      const b = boxes[p];
+      const x = P[v * 3 + h0], z = P[v * 3 + h1], y = P[v * 3 + up] - lift;
+      if (x < b.x0) b.x0 = x;
+      if (x > b.x1) b.x1 = x;
+      if (z < b.z0) b.z0 = z;
+      if (z > b.z1) b.z1 = z;
+      if (y < b.y0) b.y0 = y;
+      if (y > b.y1) b.y1 = y;
+      for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
+        const w = neighbours[k];
+        if (storeyOf[w] >= 0 && !(blocked && blocked[edgeIds[k]])) b.comps.add(findFloor(w));
+      }
+    }
+    const pieceParent = Int32Array.from({ length: pieces }, (_, i) => i);
+    const findPiece = (x) => {
+      while (pieceParent[x] !== x) x = pieceParent[x] = pieceParent[pieceParent[x]];
+      return x;
+    };
+    for (let p = 0; p < pieces; p += 1) {
+      const a = boxes[p];
+      if (!a.comps.size) continue;
+      for (let q = p + 1; q < pieces; q += 1) {
+        const b = boxes[q];
+        if (!b.comps.size) continue;
+        let shared = false;
+        for (const c of a.comps) if (b.comps.has(c)) { shared = true; break; }
+        if (!shared) continue;
+        // Vertically stacked flights (rather than parallel flights over the same rise).
+        const vOverlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        const minSpan = Math.min(a.y1 - a.y0, b.y1 - b.y0);
+        if (vOverlap > Math.max(0.35, 0.25 * minSpan)) continue;
+        const dx = Math.max(0, a.x0 - b.x1, b.x0 - a.x1);
+        const dz = Math.max(0, a.z0 - b.z1, b.z0 - a.z1);
+        if (Math.hypot(dx, dz) <= STAIR_ENCLOSURE_GAP) pieceParent[findPiece(p)] = findPiece(q);
+      }
+    }
+    const remap = new Int32Array(pieces).fill(-1);
+    let merged = 0;
+    for (let p = 0; p < pieces; p += 1) {
+      const r = findPiece(p);
+      if (remap[r] < 0) remap[r] = merged++;
+      remap[p] = remap[r];
+    }
+    for (let v = 0; v < n; v += 1) if (stairPiece[v] >= 0) stairPiece[v] = remap[stairPiece[v]];
+  }
+
+  // Exit entrances per storey: only the street-level storey is the level of
+  // exit discharge; other storeys holding exterior fire-exit doors keep both
+  // those doors and their stair entrances.
   const exitSet = new Set(exits);
-  const discharge = new Set([...exitSet].map((v) => storeyOf[v]).filter((s) => s >= 0));
+  const exitStoreys = [...new Set([...exitSet].map((v) => storeyOf[v]).filter((s) => s >= 0))];
+  const discharge = new Set();
+  if (exitStoreys.length) {
+    const datum = Number.isFinite(streetElevation) ? streetElevation : 0;
+    let best = exitStoreys[0];
+    let bestDist = Math.abs(floors[best] - datum);
+    for (const s of exitStoreys) {
+      const d = Math.abs(floors[s] - datum);
+      if (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && s < best)) {
+        best = s;
+        bestDist = d;
+      }
+    }
+    discharge.add(best);
+  }
   const entrances = floors.map(() => new Map()); // node -> exit id
   for (const v of exitSet) if (storeyOf[v] >= 0) entrances[storeyOf[v]].set(v, `door ${v}`);
   for (let v = 0; v < n; v += 1) {
@@ -224,20 +346,71 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true 
     if (s < 0 || discharge.has(s)) continue;
     for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
       const w = neighbours[k];
-      if (kinds[w] === KIND_STAIR && !(blocked && blocked[edgeIds[k]])) entrances[s].set(v, `stair ${stairPiece[w]}`);
+      if (stairPiece[w] >= 0 && !(blocked && blocked[edgeIds[k]])) entrances[s].set(v, `stair ${stairPiece[w]}`);
     }
   }
-  return { storeyOf, floors, entrances, discharge, stairPiece, indptr, neighbours, edgeIds, blocked };
+
+  // Discharge-storey pockets that cannot reach any discharge exit door on
+  // their own storey, and which KIND_STAIR nodes actually lead by floors and
+  // stairs to a final exit door without traversing through those pockets.
+  const reachedByDoor = new Uint8Array(n);
+  const queue = [];
+  for (const s of discharge) {
+    for (const v of entrances[s].keys()) {
+      if (!reachedByDoor[v]) {
+        reachedByDoor[v] = 1;
+        queue.push(v);
+      }
+    }
+  }
+  for (let head = 0; head < queue.length; head += 1) {
+    const u = queue[head];
+    const su = storeyOf[u];
+    for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+      const w = neighbours[k];
+      if (storeyOf[w] !== su || reachedByDoor[w] || (blocked && blocked[edgeIds[k]])) continue;
+      reachedByDoor[w] = 1;
+      queue.push(w);
+    }
+  }
+  const dischargePocket = new Uint8Array(n);
+  for (let v = 0; v < n; v += 1) {
+    if (discharge.has(storeyOf[v]) && !reachedByDoor[v]) dischargePocket[v] = 1;
+  }
+
+  const visited = new Uint8Array(n);
+  const stairReachesExit = new Uint8Array(n);
+  const exitQueue = [];
+  for (const v of exitSet) {
+    if (v >= 0 && v < n && !visited[v]) {
+      visited[v] = 1;
+      exitQueue.push(v);
+    }
+  }
+  for (let head = 0; head < exitQueue.length; head += 1) {
+    const u = exitQueue[head];
+    if (stairPiece[u] >= 0) stairReachesExit[u] = 1;
+    for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+      const w = neighbours[k];
+      if (visited[w] || dischargePocket[w] || (blocked && blocked[edgeIds[k]])) continue;
+      const kw = kinds[w];
+      if (kw !== KIND_FLOOR && kw !== KIND_DOOR && kw !== KIND_STAIR) continue;
+      visited[w] = 1;
+      exitQueue.push(w);
+    }
+  }
+
+  return { storeyOf, floors, entrances, discharge, dischargePocket, stairPiece, stairReachesExit, indptr, neighbours, edgeIds, blocked };
 }
 
-export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true } = {}) {
+export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true, streetElevation = null } = {}) {
   const L = EGRESS_B;
   const n = graph.nodes.length / 3;
   const up = upIndex(graph.upAxis || "y");
   const kinds = graph.kinds || new Uint8Array(n);
   const lengths = edgeLengths(graph);
   const limit = sprinklered ? L.travel.sprinklered : L.travel.unsprinklered;
-  const { storeyOf, floors, entrances, discharge, stairPiece, indptr, neighbours, edgeIds, blocked } = exitEntrances(graph, { exits, levels, useWalls });
+  const { storeyOf, floors, entrances, discharge, dischargePocket, stairPiece, stairReachesExit, indptr, neighbours, edgeIds, blocked } = exitEntrances(graph, { exits, levels, useWalls, streetElevation });
 
   // Walking distance on each storey to its nearest exit entrance (Dijkstra from all of them).
   const travel = new Float64Array(n).fill(Infinity);
@@ -294,15 +467,15 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
   };
   for (const map of entrances) for (const [v, id] of map) seed(v, id);
   spread();
-  // On a storey with exit doors, a part that reaches none of them on the
-  // storey (a lower level the storey also holds, reached by a stair) leaves
-  // by the stair: an exit stair is an exit too (IBC 202).
+  // On the discharge storey, a pocket that reaches no exit door on the storey
+  // leaves by a stair only if that stair leads by stairs and floors to a final
+  // exit door; otherwise the pocket stays unreached ("Cannot tell").
   for (const s of discharge) {
     for (let v = 0; v < n; v += 1) {
-      if (storeyOf[v] !== s || Number.isFinite(travel[v])) continue;
+      if (!dischargePocket[v] || storeyOf[v] !== s || Number.isFinite(travel[v])) continue;
       for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
         const w = neighbours[k];
-        if (kinds[w] === KIND_STAIR && !(blocked && blocked[edgeIds[k]])) {
+        if (stairPiece[w] >= 0 && stairReachesExit[w] && !(blocked && blocked[edgeIds[k]])) {
           entrances[s].set(v, `stair ${stairPiece[w]}`);
           seed(v, `stair ${stairPiece[w]}`);
         }
@@ -311,14 +484,30 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
   }
   spread();
 
-  // Per storey.
+  // Per storey. Rank is counted over non-empty storeys only, so an empty level
+  // in `levels` (such as a roof/footing datum or filtered landing) never shifts
+  // real upper storeys out of single-exit eligibility.
   const cell = (graph.spacing || 0.5) ** 2;
-  const groundIndex = discharge.size ? Math.min(...discharge) : 0;
-  const storeys = floors.map((elevation, s) => {
-    const nodes = [];
-    for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] !== KIND_DOOR) nodes.push(v);
-    if (!nodes.length) return null;
-    const area = nodes.length * cell;
+  const storeyNodes = floors.map(() => []);
+  for (let v = 0; v < n; v += 1) {
+    const s = storeyOf[v];
+    if (s >= 0 && kinds[v] === KIND_FLOOR) storeyNodes[s].push(v);
+  }
+  const activeStoreys = [];
+  for (let s = 0; s < floors.length; s += 1) {
+    if (storeyNodes[s].length) activeStoreys.push(s);
+  }
+  const groundIndex = discharge.size ? Math.min(...discharge) : (activeStoreys[0] ?? 0);
+  let groundActivePos = activeStoreys.indexOf(groundIndex);
+  if (groundActivePos < 0) {
+    groundActivePos = activeStoreys.findIndex((s) => s >= groundIndex);
+    if (groundActivePos < 0) groundActivePos = 0;
+  }
+  const storeys = activeStoreys.map((s, activePos) => {
+    const elevation = floors[s];
+    const nodes = storeyNodes[s];
+    let area = 0;
+    for (const v of nodes) area += nodeAreaWeight(graph, v) * cell;
     const occupants = Math.ceil(area / L.occupantArea.value);
     // Exit entrances, one per exit: a door's nodes, or a stair's, and any
     // within MERGE_M of each other (double doors, two doors into one lobby).
@@ -347,9 +536,10 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
         if (travel[v] > limit) over += 1;
       }
     }
-    // One exit is allowed only low down, for few people, close to it.
-    const rank = s - groundIndex; // 0: the level of exit discharge (first storey); 1: the second
-    const single = rank <= 0 ? L.singleExit.first : rank === 1 ? L.singleExit.second : null;
+    // One exit is allowed only on the discharge storey, first basement, or
+    // second storey above discharge, for few people and short travel.
+    const rank = activePos - groundActivePos; // 0: discharge; -1: first basement; 1: second storey above discharge
+    const single = rank === 0 || rank === -1 ? L.singleExit.first : rank === 1 ? L.singleExit.second : null;
     const oneAllowed = Boolean(single && occupants <= single.occupants && maxTravel <= (sprinklered ? L.singleExit.sprinkleredTravel : single.travel) && !unreached);
     const needed = oneAllowed ? 1 : required;
     // Exit separation: the two exits farthest apart, against the storey's diagonal.
@@ -397,7 +587,7 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
     ];
     return {
       index: s,
-      name: storeyNames[s] || `Storey ${s + 1}`,
+      name: storeyNames[s] || `Storey ${activePos + 1}`,
       elevation,
       discharge: discharge.has(s),
       places: nodes.length,
@@ -408,7 +598,7 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
       unreached,
       checks,
     };
-  }).filter(Boolean);
+  });
 
   // Exit door widths, where the IFC gives them.
   // A double door passes on one leaf's clear width (1010.1.1), not both.

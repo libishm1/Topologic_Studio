@@ -15,7 +15,7 @@
  * worker and node's test runner can both import it.
  */
 
-import { CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf, walkingLine } from "./cores.js";
+import { CORE_ESCALATOR, CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf, walkingLine } from "./cores.js";
 import { stairLinks, stairPatches } from "./stairs.js";
 import {
   DEFAULT_MIN_HEADROOM,
@@ -28,9 +28,11 @@ import {
 export const KIND_FLOOR = 0;
 export const KIND_STAIR = 1;
 export const KIND_DOOR = 2;
-// A lift or escalator stop: a node on the core's centre line at each floor it
-// serves (cores.js). Assumed stair lines are KIND_STAIR.
+// A lift stop: a node on the core's centre line at each floor it serves
+// (cores.js). Assumed stair lines are KIND_STAIR; escalators are KIND_ESCALATOR
+// (walkable when useLifts is on, never counted as an exit stair).
 export const KIND_LIFT = 3;
+export const KIND_ESCALATOR = 4;
 
 const AXIS = { x: 0, y: 1, z: 2 };
 const KEY_OFFSET = 1 << 20;
@@ -194,6 +196,7 @@ function sampleTriangles(meshes, opts, out, requireUpward) {
           out.h.push(w0 * ah + w1 * bh + w2 * ch);
           out.kind.push(kind);
           if (out.exempt) out.exempt.push(opts.exempt || mesh.landing ? 1 : 0);
+          if (out.landing) out.landing.push(opts.landing || mesh.landing ? 1 : 0);
           added += 1;
         }
       }
@@ -208,6 +211,8 @@ function sampleGroup(meshes, opts, out) {
   const mark = out.i.length;
   if (sampleTriangles(meshes, opts, out, true) > 0 || meshes.length === 0) return false;
   out.i.length = out.j.length = out.h.length = out.kind.length = mark;
+  if (out.exempt) out.exempt.length = mark;
+  if (out.landing) out.landing.length = mark;
   return sampleTriangles(meshes, opts, out, false) > 0;
 }
 
@@ -542,7 +547,7 @@ export function buildLatticeGraph({
   let s = Math.max(spacing, 0.05);
   let samples, kept, windingFallback;
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    samples = { i: [], j: [], h: [], kind: [], exempt: [] };
+    samples = { i: [], j: [], h: [], kind: [], exempt: [], landing: [] };
     const base = { up, h0, h1, spacing: s, cos, sin, excludeAbove };
     // Stair treads are not sampled here: each staircase becomes its walking
     // line below (stairs.js). A ramp's sloping surface is sampled as floor.
@@ -554,6 +559,9 @@ export function buildLatticeGraph({
     windingFallback = sampleGroup(walkableFloors, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
     if (stairParts.ramp.indices.length) {
       sampleGroup([stairParts.ramp], { ...base, scale: 2, minUp: Math.cos((15 * Math.PI) / 180), kind: KIND_FLOOR, exempt: true }, samples);
+    }
+    if (stairParts.landing.indices.length) {
+      sampleGroup([stairParts.landing], { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR, exempt: true, landing: true }, samples);
     }
     kept = collapse(samples, columnGap);
     if (kept.length <= maxPoints) break;
@@ -607,6 +615,10 @@ export function buildLatticeGraph({
   const points = new Float32Array(capacity * 3);
   const kinds = new Uint8Array(capacity);
   const heights = new Float64Array(capacity);
+  // 1 on wall-face nodes added by hugWalls (zero floor area weight in codeCheck / performanceCheck).
+  const wallFace = new Uint8Array(capacity);
+  // 1 on stair-landing nodes (walkable for linking flights, excluded from storey floor area and phantom storeys).
+  const landing = new Uint8Array(capacity);
   // A stair node's real width, m (0: none): a tread's long side, an assumed stair's flight.
   // The stair is one file of nodes whatever its width; the crowd's flow reads this (crowd.js passageFlow).
   const widths = new Float32Array(capacity);
@@ -618,6 +630,7 @@ export function buildLatticeGraph({
     points[idx * 3 + up] = samples.h[n] + agentHeight;
     heights[idx] = samples.h[n];
     kinds[idx] = samples.kind[n];
+    landing[idx] = samples.landing[n];
     const k = key(samples.i[n], samples.j[n]);
     let list = cells.get(k);
     if (!list) cells.set(k, (list = []));
@@ -699,6 +712,8 @@ export function buildLatticeGraph({
         points[n * 3 + up] = heights[a] + agentHeight;
         heights[n] = heights[a];
         kinds[n] = KIND_FLOOR;
+        wallFace[n] = 1;
+        landing[n] = landing[a];
         edges.push(a, n);
         hugged += 1;
       }
@@ -1045,9 +1060,10 @@ export function buildLatticeGraph({
       }
       // The flight's width: the core's short side, or half of it where two flights run side by side (cores.js walkingLine).
       const across = Math.min(core.u1 - core.u0, core.v1 - core.v0);
+      const lineKind = core.kind === CORE_ESCALATOR ? KIND_ESCALATOR : KIND_STAIR;
       let prev = a;
       for (const [u, v, h] of line) {
-        const n = addNode(u, v, h, KIND_STAIR);
+        const n = addNode(u, v, h, lineKind);
         widths[n] = across >= 1.2 ? across / 2 : across;
         link(prev, n);
         prev = n;
@@ -1184,6 +1200,8 @@ export function buildLatticeGraph({
         kinds[m] = kinds[n];
         heights[m] = heights[n];
         widths[m] = widths[n];
+        wallFace[m] = wallFace[n];
+        landing[m] = landing[n];
       }
       outEdges = [];
       const keptBlocked = [];
@@ -1227,11 +1245,12 @@ export function buildLatticeGraph({
   }
 
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
-  let stairNodes = 0, doorNodes = 0, liftNodes = 0, blockedCount = 0;
+  let stairNodes = 0, doorNodes = 0, liftNodes = 0, escalatorNodes = 0, blockedCount = 0;
   for (let n = 0; n < total; n += 1) {
     if (kinds[n] === KIND_STAIR) stairNodes += 1;
     else if (kinds[n] === KIND_DOOR) doorNodes += 1;
     else if (kinds[n] === KIND_LIFT) liftNodes += 1;
+    else if (kinds[n] === KIND_ESCALATOR) escalatorNodes += 1;
   }
   for (const b of outBlocked) blockedCount += b;
   return {
@@ -1240,6 +1259,10 @@ export function buildLatticeGraph({
     kinds: kinds.slice(0, total),
     // Each stair node's real width, m (0 elsewhere).
     widths: widths.slice(0, total),
+    // 1 on wall-face nodes added by hugWalls (walkable, zero cell area weight).
+    wallFace: wallFace.slice(0, total),
+    // 1 on stair-landing nodes (IfcSlab LANDING or wide stair landings: walkable, excluded from storey floor area).
+    landing: landing.slice(0, total),
     // 1 on exterior floor nodes (patios, entrance aprons) kept walkable as routes but excluded from crowd start places.
     exterior,
     blocked: outBlocked,
@@ -1267,6 +1290,7 @@ export function buildLatticeGraph({
       stairEndsLinked,
       doorNodes,
       liftNodes,
+      escalatorNodes,
       cores: coreReport.length,
       coreStairsAssumed: coreReport.filter((c) => c.kind === "stair").reduce((sum, c) => sum + c.linked, 0),
       liftLinks: coreReport.filter((c) => c.kind !== "stair").reduce((sum, c) => sum + c.linked, 0),
@@ -1340,18 +1364,115 @@ export function doorWaypoints(meshes, upAxis) {
 }
 
 /**
- * Storey levels: heights of upward-facing floor surfaces. Surfaces are
- * grouped within `step` of each other and weighted by area; groups under
- * `minArea` square metres (landings, steps) are dropped before groups within
- * `gap` are merged, so a landing half way up cannot chain two storeys into
- * one. Ascending.
+ * Padded plan and height boxes of stair cores from stair meshes, so floorLevels
+ * can measure floor area outside stair cores. Nearby stair parts merge into one
+ * core box, covering the space between flights of a dog-leg or U-stair.
  */
-export function floorLevels(meshes, upAxis = "y", { gap = 1.5, step = 0.3, minArea = 4 } = {}) {
+function stairCoreBoxes(stairs, up, h0, h1, pad = 0.5) {
+  const raw = [];
+  for (const m of stairs || []) {
+    const p = m?.positions;
+    if (!p || p.length < 9) continue;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      const u = p[i + h0], v = p[i + h1], z = p[i + up];
+      if (u < u0) u0 = u;
+      if (u > u1) u1 = u;
+      if (v < v0) v0 = v;
+      if (v > v1) v1 = v;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    if (Number.isFinite(u0)) raw.push({ u0, u1, v0, v1, z0, z1, itemId: m.itemId ?? null });
+  }
+  if (!raw.length) return [];
+  const n = raw.length;
+  const parent = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (x) => {
+    while (parent[x] !== x) x = parent[x] = parent[parent[x]];
+    return x;
+  };
+  const mergeGap = 1.5;
+  for (let i = 0; i < n; i += 1) {
+    const a = raw[i];
+    for (let j = i + 1; j < n; j += 1) {
+      const b = raw[j];
+      const sameItem = a.itemId !== null && a.itemId === b.itemId;
+      if (!sameItem) {
+        if (a.u0 > b.u1 + mergeGap || b.u0 > a.u1 + mergeGap) continue;
+        if (a.v0 > b.v1 + mergeGap || b.v0 > a.v1 + mergeGap) continue;
+        if (a.z0 > b.z1 + 1.0 || b.z0 > a.z1 + 1.0) continue;
+      }
+      parent[find(i)] = find(j);
+    }
+  }
+  const merged = new Map();
+  for (let i = 0; i < n; i += 1) {
+    const r = find(i);
+    const a = raw[i];
+    const b = merged.get(r);
+    if (!b) merged.set(r, { ...a });
+    else {
+      if (a.u0 < b.u0) b.u0 = a.u0;
+      if (a.u1 > b.u1) b.u1 = a.u1;
+      if (a.v0 < b.v0) b.v0 = a.v0;
+      if (a.v1 > b.v1) b.v1 = a.v1;
+      if (a.z0 < b.z0) b.z0 = a.z0;
+      if (a.z1 > b.z1) b.z1 = a.z1;
+    }
+  }
+  const out = [];
+  for (const b of merged.values()) {
+    if ((b.u1 - b.u0) * (b.v1 - b.v0) > 120) continue;
+    out.push({
+      u0: b.u0 - pad,
+      u1: b.u1 + pad,
+      v0: b.v0 - pad,
+      v1: b.v1 + pad,
+      z0: b.z0,
+      z1: b.z1,
+    });
+  }
+  return out;
+}
+
+/**
+ * Storey levels: heights of upward-facing floor surfaces. Surfaces are
+ * grouped within `step` of each other and weighted by area; explicitly tagged
+ * stair landings (`IfcSlab LANDING`), mid-flight landing slabs inside or
+ * touching stair cores, and small intermediate landing groups that do not
+ * match a declared `IfcBuildingStorey` elevation are dropped before groups
+ * within `gap` are merged, so a landing half way up cannot create a phantom
+ * storey or chain two storeys into one. Ascending.
+ */
+export function floorLevels(
+  meshes,
+  upAxis = "y",
+  {
+    gap = 1.5,
+    step = 0.3,
+    minArea = 4,
+    stairs = null,
+    stairPad = 0.5,
+    storeys = null,
+    storeyElevations = null,
+    storeyTol = 0.5,
+  } = {},
+) {
   const up = axisIndex(upAxis);
+  const [h0, h1] = horizontalAxes(upAxis);
+  const cores = stairCoreBoxes(stairs, up, h0, h1, stairPad);
   const samples = [];
   for (const mesh of meshes || []) {
+    if (!mesh || mesh.landing) continue;
+    const cls = classifyWalkableElement(mesh);
+    if (!cls.walkable || cls.landing) continue;
     const p = mesh.positions, idx = mesh.indices;
     if (!p || !idx) continue;
+    const meshTris = [];
+    let meshArea = 0;
+    let mu0 = Infinity, mu1 = -Infinity, mv0 = Infinity, mv1 = -Infinity;
+    let mhSum = 0;
     for (let t = 0; t + 2 < idx.length; t += 3) {
       const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
       const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
@@ -1359,25 +1480,91 @@ export function floorLevels(meshes, upAxis = "y", { gap = 1.5, step = 0.3, minAr
       const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
       const twice = Math.hypot(n[0], n[1], n[2]);
       if (!twice || n[up] / twice < 0.9) continue;
-      samples.push([(p[a + up] + p[b + up] + p[c + up]) / 3, twice / 2]);
+      const area = twice / 2;
+      const h = (p[a + up] + p[b + up] + p[c + up]) / 3;
+      const cu = (p[a + h0] + p[b + h0] + p[c + h0]) / 3;
+      const cv = (p[a + h1] + p[b + h1] + p[c + h1]) / 3;
+      meshArea += area;
+      mhSum += h * area;
+      for (const o of [a, b, c]) {
+        const u = p[o + h0], v = p[o + h1];
+        if (u < mu0) mu0 = u;
+        if (u > mu1) mu1 = u;
+        if (v < mv0) mv0 = v;
+        if (v > mv1) mv1 = v;
+      }
+      meshTris.push([h, area, cu, cv]);
+    }
+    if (!meshTris.length) continue;
+    const meshH = mhSum / meshArea;
+    // A small slab (< 25 m2) touching a stair core strictly between the core's
+    // bottom and top is an untagged mid-flight stair landing.
+    let midFlightLanding = false;
+    if (cores.length && meshArea < 25) {
+      for (const box of cores) {
+        if (
+          mu0 <= box.u1 && mu1 >= box.u0 &&
+          mv0 <= box.v1 && mv1 >= box.v0 &&
+          meshH > box.z0 + 0.8 && meshH < box.z1 - 0.8
+        ) {
+          midFlightLanding = true;
+          break;
+        }
+      }
+    }
+    for (const [h, area, cu, cv] of meshTris) {
+      let inCore = midFlightLanding;
+      if (!inCore && cores.length) {
+        for (const box of cores) {
+          if (cu >= box.u0 && cu <= box.u1 && cv >= box.v0 && cv <= box.v1 && h >= box.z0 - 0.5 && h <= box.z1 + 0.5) {
+            inCore = true;
+            break;
+          }
+        }
+      }
+      samples.push([h, area, inCore ? 0 : area]);
     }
   }
   samples.sort((x, y) => x[0] - y[0]);
   // Group by height, then keep the groups big enough to be floors.
   const group = (items, within) => {
     const out = [];
-    for (const [h, w] of items) {
+    for (const [h, w, outW] of items) {
       const g = out[out.length - 1];
       if (g && h - g.top <= within) {
         g.sum += h * w;
         g.area += w;
+        g.outside += outW;
         g.top = h;
       } else {
-        out.push({ sum: h * w, area: w, top: h });
+        out.push({ sum: h * w, area: w, outside: outW, top: h });
       }
     }
-    return out.map((g) => [g.sum / g.area, g.area]);
+    return out.map((g) => [g.sum / g.area, g.area, g.outside]);
   };
-  const floors = group(samples, step).filter(([, area]) => area >= minArea);
+  const bands = group(samples, step);
+  const declared = Array.isArray(storeyElevations) && storeyElevations.length
+    ? storeyElevations.filter(Number.isFinite)
+    : Array.isArray(storeys) && storeys.length
+      ? walkableStoreyElevations(storeys)
+      : [];
+  const matchesDeclared = (h) => declared.some((e) => Math.abs(h - e) <= storeyTol);
+  const anyDeclaredMatch = declared.length > 0 && bands.some(([h, area]) => area >= minArea && matchesDeclared(h));
+  const maxOutside = bands.reduce((m, [, , outside]) => Math.max(m, outside), 0);
+  const relThreshold = Math.max(minArea, Math.min(20, 0.2 * maxOutside));
+  const floors = bands.filter(([h, area, outside]) => {
+    if (area < minArea) return false;
+    if (anyDeclaredMatch) {
+      // Keep every level matching a declared walkable storey, plus large
+      // undeclared floors outside stair cores (>= 25 m2).
+      if (matchesDeclared(h)) return true;
+      return outside >= Math.max(minArea, 25);
+    }
+    if (cores.length) {
+      if (outside < minArea) return false;
+      return outside >= relThreshold;
+    }
+    return area >= relThreshold;
+  });
   return group(floors, gap).map(([h]) => h);
 }

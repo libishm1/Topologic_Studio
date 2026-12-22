@@ -103,7 +103,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
   const n = P.length / 3;
   const kinds = graph.kinds || new Uint8Array(n);
   const storeyOf = storeysOf(graph, opts.levels);
-  const base = prepareEgress(graph, { exits: opts.exits, levels: opts.levels, useWalls: opts.useWalls, rooms: roomList });
+  const base = prepareEgress(graph, { exits: opts.exits, levels: opts.levels, useWalls: opts.useWalls, streetElevation: opts.streetElevation ?? null, rooms: roomList });
   const graphField = exitField(base);
   const floors = base.floors;
   const declared = opts.doorWidth || new Float32Array(n);

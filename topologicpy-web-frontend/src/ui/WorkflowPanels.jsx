@@ -1510,7 +1510,7 @@ export function ResultsPanel({
                 />
                 <Stat label="Hazard arrival" value={summary.hazardLabel} warn={summary.firstUntenableSec !== null} />
                 <Stat
-                  label="Code check (travel)"
+                  label="Code check"
                   value={summary.codeSummary}
                   warn={summary.codePass === false}
                 />
