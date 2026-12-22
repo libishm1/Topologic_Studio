@@ -47,6 +47,10 @@ self.onmessage = (event) => {
       kinds: graph.kinds,
       // Each stair node's real width, m (0 elsewhere): the crowd's stair capacity reads it.
       widths: graph.widths,
+      // 1 on wall-face nodes added by hugWalls (walkable, zero cell area weight).
+      wallFace: graph.wallFace,
+      // 1 on stair-landing nodes (IfcSlab LANDING or wide stair landings: walkable, excluded from storey floor area).
+      landing: graph.landing,
       // 1 on exterior floor nodes (patios, entrance aprons): walkable as routes, excluded from crowd start places.
       exterior: graph.exterior,
       blocked: graph.blocked,
@@ -77,6 +81,8 @@ self.onmessage = (event) => {
       result.points.buffer,
       result.edges.buffer,
       result.kinds.buffer,
+      result.wallFace.buffer,
+      result.landing.buffer,
       result.exterior.buffer,
       result.blocked.buffer,
       ...result.sections.map((section) => section.segs.buffer),

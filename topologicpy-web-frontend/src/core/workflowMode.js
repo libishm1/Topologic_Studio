@@ -447,15 +447,38 @@ export function summarizeResults({
     notSimulated.push("Fire spread not simulated yet");
   }
 
-  // Automatic travel-distance code check summary.
+  // Automatic code check summary across all storey checks and exit door widths.
   let codeSummary = "Not run";
   let codePass = null;
   if (codeResult) {
+    const KIND_LABELS = {
+      travel: "travel",
+      unreached: "unreached",
+      exits: "exits",
+      separation: "separation",
+      doors: "door widths",
+    };
+    const labelOf = (c) => KIND_LABELS[c.id] || c.id || "check";
     const checks = (codeResult.storeys || []).flatMap((s) => s.checks || []);
-    const fails = checks.filter((c) => c.status === "fail").length;
+    if (codeResult.doors && codeResult.doors.status) {
+      checks.push({ id: "doors", ...codeResult.doors });
+    }
+    const failChecks = checks.filter((c) => c.status === "fail");
+    const unknownChecks = checks.filter((c) => c.status === "cannot tell");
     const limit = Number.isFinite(codeResult.limit) ? `${codeResult.limit.toFixed(1)} m` : "";
-    codePass = fails === 0;
-    codeSummary = fails === 0 ? `Pass (limit ${limit})` : `${fails} check${fails === 1 ? "" : "s"} over limit (${limit})`;
+    if (failChecks.length > 0) {
+      const failKinds = [...new Set(failChecks.map(labelOf))];
+      const extra = unknownChecks.length ? `; ${unknownChecks.length} cannot tell` : "";
+      codePass = false;
+      codeSummary = `Fail: ${failKinds.join(", ")} (${failChecks.length} check${failChecks.length === 1 ? "" : "s"}${extra})`;
+    } else if (unknownChecks.length > 0) {
+      const unknownKinds = [...new Set(unknownChecks.map(labelOf))];
+      codePass = false;
+      codeSummary = `Cannot tell: ${unknownKinds.join(", ")}`;
+    } else {
+      codePass = true;
+      codeSummary = limit ? `Pass (limit ${limit})` : "Pass";
+    }
   }
 
   const config = classifyRunConfig({

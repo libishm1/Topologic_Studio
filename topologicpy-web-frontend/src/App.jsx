@@ -611,7 +611,7 @@ export default function App() {
         geometryRef.current = geometry;
         geometryPromiseRef.current = Promise.resolve(geometry);
         studio.setSemantics(geometry.semantics);
-        setLevels(floorLevels(geometry.floors, "y"));
+        setLevels(floorLevels(geometry.floors, "y", { stairs: geometry.stairs }));
         viewer.setOutlines([...geometry.walls, ...geometry.floors, ...geometry.stairs, ...geometry.doors]);
         studio.setModelInfo({
           lod1: model,
@@ -774,12 +774,18 @@ export default function App() {
             const geometry = await geometryPromiseRef.current;
             if (!latest()) return;
             setLevelShift(shift);
-            const fromGeometry = geometry ? floorLevels(geometry.floors, settings.upAxis) : [];
-            const declared = [...new Set((semantics.storeys || []).map((s) => +(s.elevation + shift).toFixed(2)))].sort(
-              (a, b) => a - b,
-            );
+            const shiftedStoreys = (semantics.storeys || []).map((s) => ({
+              ...s,
+              elevation: +(s.elevation + shift).toFixed(2),
+            }));
+            const fromGeometry = geometry
+              ? floorLevels(geometry.floors, settings.upAxis, { stairs: geometry.stairs, storeys: shiftedStoreys })
+              : [];
+            const declared = [...new Set(shiftedStoreys.map((s) => s.elevation))].sort((a, b) => a - b);
             const [low, high] = geometry ? heightRange(geometry, settings.upAxis) : [-Infinity, Infinity];
-            if (fromGeometry.length <= 1 && declared.length >= 2 && declared.every((h) => h >= low - 1 && h <= high + 1)) {
+            if (fromGeometry.length >= 2) {
+              setLevels(fromGeometry);
+            } else if (declared.length >= 2 && declared.every((h) => h >= low - 1 && h <= high + 1)) {
               setLevels(declared);
             }
           })
@@ -806,7 +812,7 @@ export default function App() {
               ...geometry.doors,
               ...(geometry.obstacles || []),
             ]);
-            setLevels(floorLevels(geometry.floors, settings.upAxis));
+            setLevels(floorLevels(geometry.floors, settings.upAxis, { stairs: geometry.stairs }));
             return geometry;
           })
           .catch((error) => {
@@ -1043,6 +1049,10 @@ export default function App() {
         kinds: local.kinds,
         // Each stair node's real width (core/lattice.js), for the crowd's stair capacity (core/crowd.js passageFlow).
         widths: local.widths,
+        // Wall-face nodes added by hugWalls (zero cell area weight in codeCheck and performanceCheck).
+        wallFace: local.wallFace,
+        // Stair-landing nodes (walkable for linking flights, excluded from storey floor area).
+        landing: local.landing,
         // Exterior floor slabs (patios, entrance aprons): walkable as routes, excluded from crowd start places (J2).
         exterior: local.exterior,
         blocked: local.blocked,
@@ -2870,6 +2880,7 @@ export default function App() {
         exitDoors: (studio.semantics?.doors || []).filter((d) => outItems.has(d.id)),
         sprinklered: settings.codeSprinklered,
         useWalls: settings.useWalls,
+        streetElevation: exits?.streetElevation ?? null,
       });
       setCodeState({ result, graph, shown: false });
       markUsed("codeCheck");
@@ -2998,13 +3009,18 @@ export default function App() {
         try {
           const out = new Set(activeExits?.final || []);
           const outItems = new Set((activeGraph.doors || []).filter((d) => out.has(d.node)).map((d) => d.itemId));
-          const activeLevels = levels.length ? levels : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis);
+          const activeLevels = levels.length
+            ? levels
+            : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis, {
+                stairs: geometryRef.current?.stairs,
+              });
           const codeResult = codeCheck(activeGraph, {
             exits: activeExits?.final || [],
             levels: activeLevels,
             exitDoors: (studio.semantics?.doors || []).filter((d) => outItems.has(d.id)),
             sprinklered: Boolean(settings.sprinklers),
             useWalls: settings.useWalls,
+            streetElevation: activeExits?.streetElevation ?? null,
           });
           setCodeState({ result: codeResult, graph: activeGraph, shown: false });
           markUsed("codeCheck");
@@ -3437,8 +3453,8 @@ export default function App() {
   const runEgress = useCallback(
     (kind) => {
       if (!graph) return;
-      const exits = buildingExitNodes();
-      if (!exits.length) {
+      const exitNodes = buildingExitNodes();
+      if (!exitNodes.length) {
         toast("No exit to map towards: the model marks none out of the building, so pick an exit in Run.", { variant: "warning" });
         return;
       }
@@ -3462,11 +3478,22 @@ export default function App() {
       const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice() }));
       const payload = {
         kind,
-        graph: { nodes: graph.nodes.slice(), edges: graph.edges.slice(), kinds: graph.kinds ? graph.kinds.slice() : null, blocked: graph.blocked ? graph.blocked.slice() : null, upAxis: graph.upAxis, spacing: graph.spacing, agentHeight: graph.agentHeight },
+        graph: {
+          nodes: graph.nodes.slice(),
+          edges: graph.edges.slice(),
+          kinds: graph.kinds ? graph.kinds.slice() : null,
+          wallFace: graph.wallFace ? graph.wallFace.slice() : null,
+          landing: graph.landing ? graph.landing.slice() : null,
+          blocked: graph.blocked ? graph.blocked.slice() : null,
+          upAxis: graph.upAxis,
+          spacing: graph.spacing,
+          agentHeight: graph.agentHeight,
+        },
         opts: {
-          exits,
+          exits: exitNodes,
           levels,
           useWalls: settings.useWalls,
+          streetElevation: exits?.streetElevation ?? null,
           limit,
           sprinklered: Boolean(settings.codeSprinklered),
           occupantArea: settings.perfOccupantArea,
@@ -3515,7 +3542,7 @@ export default function App() {
         },
       );
     },
-    [graph, buildingExitNodes, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
+    [graph, buildingExitNodes, exits?.streetElevation, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
   );
   const clearEgress = useCallback(() => setEgressState({ nodes: null, result: null, fine: null, busy: null, error: null }), []);
   // What the map draws, each layer when asked.
@@ -4097,7 +4124,7 @@ export default function App() {
     if (!describeOpen || !graph) return null;
     if (code.result) return code.result;
     try {
-      return codeCheck(graph, { exits: exits?.final || [], levels, sprinklered: settings.codeSprinklered, useWalls: settings.useWalls });
+      return codeCheck(graph, { exits: exits?.final || [], levels, sprinklered: settings.codeSprinklered, useWalls: settings.useWalls, streetElevation: exits?.streetElevation ?? null });
     } catch {
       return null;
     }

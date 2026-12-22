@@ -54,7 +54,7 @@
  */
 
 import { Heap, csr, edgeLengths } from "./route.js";
-import { storeysOf } from "./codeCheck.js";
+import { nodeAreaWeight, storeysOf } from "./codeCheck.js";
 
 const KIND_DOOR = 2;
 /** The 99th percentile of the standard normal distribution. */
@@ -412,7 +412,10 @@ export function performanceCheck(graph, deadlines, opts = {}) {
     capacity = new Float64Array(n);
     for (let v = 0; v < n; v += 1) {
       if (kinds[v] === KIND_DOOR) capacity[v] = doorCapacity(widths?.[v] > 0 ? widths[v] : defaultWidth);
-      else if (storeyOf[v] >= 0 && walk[v] < Infinity) occupants[v] = (respond * cellArea) / occupantArea;
+      else if (storeyOf[v] >= 0 && walk[v] < Infinity) {
+        const w = nodeAreaWeight(graph, v);
+        if (w > 0) occupants[v] = (respond * cellArea * w) / occupantArea;
+      }
     }
   }
   const queuesFor = (dist) => (queues ? doorQueues(tree, { occupants, capacity, cue, cdf: dist.cdf, support: dist.support }) : null);

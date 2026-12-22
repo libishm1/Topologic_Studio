@@ -24,7 +24,7 @@
  * - Values within NEAR_LIMIT of a limit listed for measuring on site (after
  *   Poux 2026: a tape check, not a pass).
  */
-import { exitEntrances } from "./codeCheck.js";
+import { exitEntrances, nodeAreaWeight } from "./codeCheck.js";
 import { edgeLengths } from "./route.js";
 
 const KIND_STAIR = 1;
@@ -190,10 +190,10 @@ export function isCirculation(room, facts = null) {
  * The exits, grouped: exit doors within MERGE_M on one storey are one exit,
  * each stair one. Also the base every solve shares.
  */
-export function prepareEgress(graph, { exits = [], levels = [], useWalls = true, rooms = null, doorNames = null } = {}) {
+export function prepareEgress(graph, { exits = [], levels = [], useWalls = true, streetElevation = null, rooms = null, doorNames = null } = {}) {
   const n = graph.nodes.length / 3;
   const kinds = graph.kinds || new Uint8Array(n);
-  const base = exitEntrances(graph, { exits, levels, useWalls });
+  const base = exitEntrances(graph, { exits, levels, useWalls, streetElevation });
   const { up, h0, h1 } = planOf(graph);
   const P = graph.nodes;
   const lengths = edgeLengths(graph);
@@ -207,7 +207,7 @@ export function prepareEgress(graph, { exits = [], levels = [], useWalls = true,
     }
     return stairGroup.get(piece);
   };
-  for (let v = 0; v < n; v += 1) if (kinds[v] === KIND_STAIR && base.stairPiece[v] >= 0) stairOf(base.stairPiece[v]);
+  for (let v = 0; v < n; v += 1) if (base.stairPiece[v] >= 0) stairOf(base.stairPiece[v]);
   let doors = 0;
   base.entrances.forEach((map, s) => {
     for (const [v, id] of map) {
@@ -269,7 +269,7 @@ export function prepareEgress(graph, { exits = [], levels = [], useWalls = true,
  * them leaves by a stair (an exit stair is an exit, IBC 202), as the code check.
  */
 export function exitField(base, closed = null) {
-  const { n, storeyOf, entrances, discharge, indptr, neighbours, edgeIds, blocked, kinds, lengths, groupOf, stairGroup, stairPiece } = base;
+  const { n, storeyOf, entrances, discharge, dischargePocket, indptr, neighbours, edgeIds, blocked, lengths, groupOf, stairGroup, stairPiece, stairReachesExit } = base;
   const dist = new Float64Array(n).fill(Infinity);
   const exit = new Int32Array(n).fill(-1);
   const parent = new Int32Array(n).fill(-1);
@@ -304,10 +304,12 @@ export function exitField(base, closed = null) {
   spread();
   for (const s of discharge) {
     for (let v = 0; v < n; v += 1) {
-      if (storeyOf[v] !== s || Number.isFinite(dist[v])) continue;
+      if (!dischargePocket[v] || storeyOf[v] !== s || Number.isFinite(dist[v])) continue;
       for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
         const w = neighbours[k];
-        if (kinds[w] === KIND_STAIR && !(blocked && blocked[edgeIds[k]])) seed(v, stairGroup.get(stairPiece[w]));
+        if (stairPiece[w] >= 0 && stairReachesExit[w] && !(blocked && blocked[edgeIds[k]])) {
+          seed(v, stairGroup.get(stairPiece[w]));
+        }
       }
     }
   }
@@ -315,20 +317,20 @@ export function exitField(base, closed = null) {
   return { dist, exit, parent };
 }
 
-/** The floor nodes the readings count: on a storey, not a door. */
+/** The floor nodes the readings count: on a storey, floor cells only. */
 const floorNodes = (base) => {
   const out = [];
-  for (let v = 0; v < base.n; v += 1) if (base.storeyOf[v] >= 0 && base.kinds[v] !== KIND_DOOR) out.push(v);
+  for (let v = 0; v < base.n; v += 1) if (base.storeyOf[v] >= 0 && base.kinds[v] === 0) out.push(v);
   return out;
 };
 
 /** Farthest and mean walk, the share over the limit and the floor reaching no exit. */
 function summary(base, field, nodes, limit, cell) {
-  let far = 0, sum = 0, count = 0, over = 0, none = 0, at = -1;
+  let far = 0, sum = 0, count = 0, over = 0, unreachedArea = 0, at = -1;
   for (const v of nodes) {
     const d = field.dist[v];
     if (!Number.isFinite(d)) {
-      none += 1;
+      unreachedArea += nodeAreaWeight(base.graph, v) * cell;
       continue;
     }
     if (d > far) {
@@ -339,7 +341,7 @@ function summary(base, field, nodes, limit, cell) {
     count += 1;
     if (d > limit) over += 1;
   }
-  return { farthest: far, farthestNode: at, mean: count ? sum / count : 0, overShare: count ? over / count : 0, unreachedArea: none * cell };
+  return { farthest: far, farthestNode: at, mean: count ? sum / count : 0, overShare: count ? over / count : 0, unreachedArea };
 }
 
 /** Each room's worst place, its walk, exit and route (node list, from the place to the exit). */
@@ -718,9 +720,9 @@ export function criticalDoors(base) {
  * route, the catchments, the contours, the near-limit list, the sweep and
  * cascade, the common paths and dead ends, and the critical doors.
  */
-export function egressMap(graph, { exits = [], levels = [], useWalls = true, rooms = null, doorNames = null, limit = Infinity, sprinklered = false, occupantArea = 9, widthAt = null, rounds = 6, contourStep = 5, onProgress = null } = {}) {
+export function egressMap(graph, { exits = [], levels = [], useWalls = true, streetElevation = null, rooms = null, doorNames = null, limit = Infinity, sprinklered = false, occupantArea = 9, widthAt = null, rounds = 6, contourStep = 5, onProgress = null } = {}) {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
-  const base = prepareEgress(graph, { exits, levels, useWalls, rooms, doorNames });
+  const base = prepareEgress(graph, { exits, levels, useWalls, streetElevation, rooms, doorNames });
   const nodes = floorNodes(base);
   const cell = (graph.spacing || 0.5) ** 2;
   const field = exitField(base);
@@ -736,7 +738,7 @@ export function egressMap(graph, { exits = [], levels = [], useWalls = true, roo
   }));
   roomList.sort((a, b) => (Number.isFinite(b.dist) ? b.dist : 1e9) - (Number.isFinite(a.dist) ? a.dist : 1e9));
   const catchment = base.groups.map(() => ({ area: 0, rooms: 0 }));
-  for (const v of nodes) if (field.exit[v] >= 0) catchment[field.exit[v]].area += cell;
+  for (const v of nodes) if (field.exit[v] >= 0) catchment[field.exit[v]].area += nodeAreaWeight(base.graph, v) * cell;
   for (const r of roomList) if (r.exit >= 0) catchment[r.exit].rooms += 1;
   const sweep = exitSweep(base, { limit, rounds, onProgress });
   const common = commonPaths(base);
