@@ -1,15 +1,18 @@
 """Fire simulation, dynamic rerouting and reinforcement learning endpoints."""
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import time
-from typing import Dict, Generator, List, Optional
+from typing import AsyncIterator, Dict, Iterator, List, Optional
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
+from ..config import settings
 from ..graphs import fire as fire_model
 from ..graphs import pathfinding
 from ..graphs.rl import q_learning_path
@@ -18,9 +21,14 @@ from ..store import NavGraph, store
 
 router = APIRouter()
 
+#: Fire streams being sent now. Only touched on the event loop.
+_streams = 0
+#: What a stream yields where it should wait for ``delay_ms``.
+_PAUSE = ""
 
-def _require_graph(graph_id: Optional[str], mode: str) -> NavGraph:
-    graph = store.get(graph_id, mode)
+
+def _require_graph(graph_id: Optional[str]) -> NavGraph:
+    graph = store.get(graph_id)
     if graph is None:
         raise HTTPException(
             status_code=400, detail="No graph available. Build a navigation graph first."
@@ -46,7 +54,7 @@ def _sse(payload: dict) -> str:
 @router.post("/api/fire/timeline", tags=["simulation"])
 def fire_timeline(req: FireSimRequest) -> Dict:
     """Precomputed ignition timeline, returned in one response."""
-    graph = _require_graph(req.graph_id, req.mode)
+    graph = _require_graph(req.graph_id)
     start = _seed(graph, req)
     blocked = pathfinding.blocked_mask(graph, req.use_walls)
 
@@ -91,7 +99,14 @@ def fire_stream(
     path_engine: str = "fast",
 ) -> StreamingResponse:
     """Server-sent events: fire front, temperatures and live rerouting."""
-    graph = _require_graph(graph_id, mode)
+    graph = _require_graph(graph_id)
+    if max_steps * delay_ms / 1000.0 > settings.max_stream_seconds:
+        raise HTTPException(
+            status_code=400,
+            detail=f"max_steps times delay_ms may not pass {settings.max_stream_seconds:g} s.",
+        )
+    if _streams >= settings.max_streams:
+        raise HTTPException(status_code=503, detail="Too many fire streams are running. Try again.")
 
     start_point = _point(start_x, start_y, start_z)
     end_point = _point(end_x, end_y, end_z)
@@ -113,7 +128,7 @@ def fire_stream(
     blocked_walls = pathfinding.blocked_mask(graph, use_walls)
     delay = max(delay_ms, 0) / 1000.0
 
-    def generate() -> Generator[str, None, None]:
+    def generate() -> Iterator[str]:
         yield _sse(
             {
                 "type": "meta",
@@ -184,7 +199,7 @@ def fire_stream(
                     )
 
                 if delay:
-                    time.sleep(delay)
+                    yield _PAUSE
         else:
             timeline = (
                 fire_model.flood_timeline(graph, seed, max_steps, blocked_walls)
@@ -210,20 +225,42 @@ def fire_stream(
                     )
 
                 if delay:
-                    time.sleep(delay)
+                    yield _PAUSE
 
         yield _sse({"type": "done"})
 
     return StreamingResponse(
-        generate(),
+        _paced(generate(), delay),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
+async def _paced(events: Iterator[str], delay: float) -> AsyncIterator[str]:
+    """Send ``events``, waiting on the event loop so a stream holds no thread
+    while it sleeps. Ends early past the longest stream allowed."""
+    global _streams
+    _streams += 1
+    try:
+        deadline = time.monotonic() + settings.max_stream_seconds
+        while True:
+            event = await run_in_threadpool(next, events, None)
+            if event is None:
+                return
+            if event is not _PAUSE:
+                yield event
+            elif time.monotonic() > deadline:
+                yield _sse({"type": "done", "note": "Stopped at the longest stream allowed."})
+                return
+            else:
+                await asyncio.sleep(delay)
+    finally:
+        _streams -= 1
+
+
 @router.post("/api/rl/train", response_model=RLResponse, tags=["simulation"])
 def rl_train(req: RLRequest) -> RLResponse:
-    graph = _require_graph(req.graph_id, req.mode)
+    graph = _require_graph(req.graph_id)
     component = pathfinding.routable_mask(graph)
     start = pathfinding.resolve_endpoint(graph, req.start_point, req.start_id, component)
     exit_node = pathfinding.resolve_endpoint(graph, req.exit_point, req.exit_id, component)
@@ -267,6 +304,7 @@ def rl_train(req: RLRequest) -> RLResponse:
         seed=req.seed,
         blocked=blocked,
         shaping=req.shaping,
+        time_budget=settings.rl_time_budget,
     )
     train_ms = (time.perf_counter() - t0) * 1000.0
     if result.note:
@@ -298,7 +336,7 @@ def rl_train(req: RLRequest) -> RLResponse:
 
 @router.get("/graph-meta", tags=["legacy"])
 def graph_meta(mode: str = "ifc", graph_id: Optional[str] = None) -> Dict:
-    graph = _require_graph(graph_id, mode)
+    graph = _require_graph(graph_id)
     return {
         "mode": mode,
         "graph_id": graph_id,

@@ -125,7 +125,7 @@ def list_graphs() -> Dict:
 
 @router.post("/api/ifc/path", response_model=PathResponse, tags=["ifc"])
 def compute_path(req: PathRequest) -> PathResponse:
-    graph = _require_graph(req.graph_id, req.mode)
+    graph = _require_graph(req.graph_id)
     timer = Timer("api/ifc/path")
 
     start, end = _resolve_endpoints(graph, req)
@@ -172,7 +172,7 @@ def compute_path(req: PathRequest) -> PathResponse:
             result = retry
 
     timer.emit(found=result.found, engine=result.engine, points=len(result.points))
-    return _path_response(result, req.graph_id or store.stats().get("latest", {}).get(req.mode))
+    return _path_response(result, req.graph_id)
 
 
 @router.post("/api/ifc/path/compare", response_model=ComparePathResponse, tags=["ifc"])
@@ -183,7 +183,7 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
     engine, exposed as an endpoint so it can be run against real models
     rather than only in unit tests.
     """
-    graph = _require_graph(req.graph_id, req.mode)
+    graph = _require_graph(req.graph_id)
     start, end = _resolve_endpoints(graph, req)
     temperatures = _temperature_array(graph, req.temperatures)
     weights = pathfinding.hazard_weights(graph, temperatures, req.alpha)
@@ -230,7 +230,7 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
 @router.post("/api/ifc/path/alternatives", response_model=AlternativesResponse, tags=["ifc"])
 def alternative_paths(req: AlternativesRequest) -> AlternativesResponse:
     """Up to ``k`` routes, best first. ``distinct`` by default; see graphs/alternatives."""
-    graph = _require_graph(req.graph_id, req.mode)
+    graph = _require_graph(req.graph_id)
     timer = Timer("api/ifc/path/alternatives")
     start, end = _resolve_endpoints(graph, req)
     temperatures = _temperature_array(graph, req.temperatures)
@@ -300,10 +300,11 @@ async def navigation_check_route(
     graph = _require_graph(graph_id)
     if not (file.filename or "").lower().endswith(".ifc"):
         raise HTTPException(status_code=400, detail="Only .ifc files can be checked.")
-    data = await file.read()
+    limit = settings.max_upload_mib * 1024 * 1024
+    data = await file.read(limit + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file provided.")
-    if len(data) > settings.max_upload_mib * 1024 * 1024:
+    if len(data) > limit:
         raise HTTPException(
             status_code=413, detail=f"IFC larger than {settings.max_upload_mib} MiB."
         )
@@ -387,7 +388,7 @@ def legacy_egress_path(
     engine: Optional[str] = Query(None, description="fast | topologicpy"),
 ) -> Dict:
     """Classic contract, now served by the shared engine layer."""
-    graph = _require_graph(req.graph_id, "ifc")
+    graph = _require_graph(req.graph_id)
     chosen = engine or req.engine or pathfinding.ENGINE_FAST
 
     component = pathfinding.routable_mask(graph)
@@ -412,8 +413,8 @@ def legacy_egress_path(
 # helpers
 
 
-def _require_graph(graph_id: Optional[str], mode: str = "ifc") -> NavGraph:
-    graph = store.get(graph_id, mode)
+def _require_graph(graph_id: Optional[str]) -> NavGraph:
+    graph = store.get(graph_id)
     if graph is None:
         raise HTTPException(
             status_code=400,

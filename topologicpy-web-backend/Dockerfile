@@ -43,6 +43,10 @@ from topologicpy.CellComplex import CellComplex; \
 assert CellComplex.Prism(width=1, length=1, height=1, uSides=1, vSides=1, wSides=1) is not None, 'no geometry'; \
 raise SystemExit(0 if info['usable'] else 'topologicpy backend unusable')"
 
+# The API and the native file parsers it calls do not run as root.
+RUN useradd --system --create-home --shell /usr/sbin/nologin studio
+USER studio
+
 # Render probes healthCheckPath itself and ignores this; it is for local
 # `docker run`. Kept infrequent so it does not compete with requests on a
 # small instance.

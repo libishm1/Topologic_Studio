@@ -24,14 +24,16 @@ class WallField:
         self.segments = list(segments)
         self.up_axis = up_axis
         self._cell = max(float(cell), 0.25)
-        self._bins: Dict[Tuple[int, int], List[int]] = {}
+        # Built by the first blocks() call. Graph builds use edge_block_mask,
+        # which has its own index and never reads these.
+        self._bins: Optional[Dict[Tuple[int, int], List[int]]] = None
         self._count = len(self.segments)
-        self._index()
 
     def __len__(self) -> int:
         return self._count
 
     def _index(self) -> None:
+        self._bins = {}
         inv = 1.0 / self._cell
         for i, wall in enumerate(self.segments):
             (x0, y0), (x1, y1) = wall["segment"]
@@ -42,6 +44,8 @@ class WallField:
                     self._bins.setdefault((bx, by), []).append(i)
 
     def _candidates(self, p: Tuple[float, float], q: Tuple[float, float]) -> Iterable[int]:
+        if self._bins is None:
+            self._index()
         inv = 1.0 / self._cell
         bx0, bx1 = sorted((int(np.floor(p[0] * inv)), int(np.floor(q[0] * inv))))
         by0, by1 = sorted((int(np.floor(p[1] * inv)), int(np.floor(q[1] * inv))))

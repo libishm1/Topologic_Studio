@@ -355,7 +355,8 @@ class TestGraphStore:
         store = GraphStore(capacity=4, ttl=1000)
         gid = store.put(grid_graph)
         assert store.get(gid) is grid_graph
-        assert store.get(None, "ifc") is grid_graph
+        # An id is the only key: there is no default graph.
+        assert store.get(None) is None and store.get("") is None
 
     def test_lru_eviction(self, grid_graph):
         store = GraphStore(capacity=2, ttl=1000)

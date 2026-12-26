@@ -142,7 +142,8 @@ def run_backend(app_dir: Path, payload: dict, label: str, repeats: int = 3) -> N
             for _ in range(5):
                 t0 = time.perf_counter()
                 pr = client.post(
-                    "/ifc-egress-path", json={"start_point": start, "end_point": end}
+                    "/ifc-egress-path",
+                    json={"graph_id": result["graph_id"], "start_point": start, "end_point": end},
                 )
                 path_times.append(time.perf_counter() - t0)
             found = pr.status_code == 200

@@ -170,7 +170,7 @@ Regression tests: `tools/model-race-test.mjs` (new): "the build key pressed duri
 - B8 (confirmed, low, not fixed): a theme change while Turnstile's script loads leaves no human check widget (two mounts of the same element await the script; the first's late cleanup removes the widget the second relied on), so the next cloud description fails with "choose Cloudflare again". Fix when touched: a mount counter in `lib/turnstile.js`, and the cleanup removing only its own widget. Needs a site key to test, which local builds lack.
 - B15 (confirmed, low, not fixed): two tabs overwrite each other's field notes and settings in `localStorage` (each writes its whole object; no `storage` listener). Fix when touched: merge on write and refresh on the `storage` event.
 - Suspected, low: B12 (near the storage quota a failed write also rolls back its eviction, so nothing new is kept); B13 (IndexedDB opens have no timeout or `onblocked`/`onversionchange`; latent until a database version bump with an old tab open); B14 (a cached fragments buffer that fails to load is not dropped); B17 (TopologicPy TGraph builds are not serialised, though Navigation builds are locked as "not known to be thread-safe"); B18 (the Worker's `/rooms` wants a Turnstile action the page never issues, latent; a siteverify outage reads as a failed human check). What would settle each is in the area 2 findings below.
-- The server still answers a request with no graph id on the latest graph of its kind, whoever made it (`store.get(None, mode)`). Next always sends an id; a client that does not would reach another visitor's graph. Not changed: other clients of the API may rely on it.
+- Every server request names its graph by id (backend 0.4.1); a request without one gets 400. There is no default graph.
 - C10 (confirmed, medium to low, not fixed): a second model added before the first model's semantics arrive is placed and checked with none (`addLinkedModel` reads `studio.semantics` at the click), so a pair aligned by map conversions is placed by placements, and nothing places it again. Fix: offer "Add a model" only once the semantics are in, or read them when placing.
 - C11 (confirmed by tracing That Open's code, not run; low to medium): after a WebGL context loss and restore, That Open makes a new renderer without local clipping, so the storey cut stops clipping (and a phone's pixel ratio is lost). Fix: a `webglcontextrestored` listener in `ViewerManager.init` setting `localClippingEnabled` and the pixel ratio again.
 - C12 (suspected, low to medium): a code check run before the IFC's semantics arrive keeps the fallback exits after they arrive. To settle: hold the semantics pass and run the check.
@@ -376,7 +376,7 @@ Invariants: a server request names only the graph on screen; the graph object st
 
 #### N4. Server graph store (`backend/app/store.py GraphStore`)
 
-Per id: absent, live (`_items[gid]`, touched on every `get`), gone (TTL of an hour idle, the oldest beyond eight, `DELETE`, a process restart). Every access holds the lock; a request holding a graph keeps it after eviction; one uvicorn process, so one store. The store is shared by every visitor; the public routes now report counts only *(SM-6, B11)*. Still: `get(None, mode)` answers with the latest graph of a kind whoever made it (Open).
+Per id: absent, live (`_items[gid]`, touched on every `get`), gone (TTL of an hour idle, the oldest beyond eight, `DELETE`, a process restart). Every access holds the lock; a request holding a graph keeps it after eviction; one uvicorn process, so one store. The store is shared by every visitor; the public routes now report counts only *(SM-6, B11)*. `get` answers only to an id (backend 0.4.1).
 
 #### N5. Server answers in `App.jsx` (route, compare, alternatives, Navigation cross-check)
 
@@ -462,7 +462,7 @@ Evidence, as traced (lines at 016a002):
 
 - `request`: every call settles once; an HTTP error carries the server's `detail`; the timer is always cleared; an already-aborted signal aborts at once.
 - The probes: 90 s for the first; the offline loop backs off to a minute, skips while hidden and probes at once on becoming visible.
-- A server request always names the graph on screen; the server's "latest graph" fallback is never reached from Next.
+- A server request always names the graph on screen, and the server has no fallback for one that does not (backend 0.4.1).
 - Server: the store takes its lock on every access and keeps its "latest" map consistent on eviction; the graph's lazy caches are idempotent; `import_graph` validates lengths, ranges and finiteness; CORS lists the Pages origin and the local ports. The fire stream and the server's RL and timeline routes are not used by Next.
 - Topology inspector: its three server actions are disabled while busy.
 - Describer: one run at a time; an abort during a fetch or on-device streaming ends busy without an error; a token is taken before any await, so two callers never share one; an expired token resets the check.

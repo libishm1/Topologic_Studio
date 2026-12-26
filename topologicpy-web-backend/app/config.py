@@ -50,7 +50,7 @@ DEFAULT_ORIGINS = [
 @dataclass(frozen=True)
 class Settings:
     title: str = "Topologic Studio Next API"
-    version: str = "0.4.0"
+    version: str = "0.4.1"
 
     perf_log: bool = field(default_factory=lambda: _env_bool("PERF_LOG", False))
 
@@ -62,7 +62,17 @@ class Settings:
     #: Hard ceiling on nodes in a navigation graph, protects the server from
     #: pathological uploads.
     max_graph_nodes: int = field(default_factory=lambda: _env_int("MAX_GRAPH_NODES", 60000))
-    #: Hard ceiling on the raw upload size accepted by /upload-ifc, in MiB.
+    #: Hard ceiling on the edges of an imported graph. The browser lattice has
+    #: at most about four per node.
+    max_graph_edges: int = field(default_factory=lambda: _env_int("MAX_GRAPH_EDGES", 300000))
+    #: Hard ceiling on a JSON request body under /api/, in MiB.
+    max_json_mib: int = field(default_factory=lambda: _env_int("MAX_JSON_MIB", 64))
+    #: Longest server-sent fire stream, in seconds, and how many run at once.
+    max_stream_seconds: float = field(default_factory=lambda: _env_float("MAX_STREAM_SECONDS", 300.0))
+    max_streams: int = field(default_factory=lambda: _env_int("MAX_STREAMS", 8))
+    #: Longest server-side policy training, in seconds.
+    rl_time_budget: float = field(default_factory=lambda: _env_float("RL_TIME_BUDGET", 10.0))
+    #: Hard ceiling on the raw upload size accepted for an IFC file, in MiB.
     max_upload_mib: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_MIB", 256))
 
     @property
