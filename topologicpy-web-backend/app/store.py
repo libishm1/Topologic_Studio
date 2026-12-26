@@ -197,60 +197,32 @@ class GraphStore:
         self._ttl = ttl if ttl is not None else settings.graph_ttl_seconds
         self._items: "OrderedDict[str, Tuple[float, NavGraph]]" = OrderedDict()
         self._lock = threading.Lock()
-        #: Most recent graph per mode, so clients that predate graph ids still work.
-        self._latest: Dict[str, str] = {}
 
     def put(self, graph: NavGraph, graph_id: Optional[str] = None) -> str:
         gid = graph_id or uuid.uuid4().hex[:16]
         with self._lock:
             self._items[gid] = (time.time(), graph)
             self._items.move_to_end(gid)
-            self._latest[graph.mode] = gid
             self._evict_locked()
         return gid
 
-    def get(self, graph_id: Optional[str], mode: Optional[str] = None) -> Optional[NavGraph]:
+    def get(self, graph_id: Optional[str]) -> Optional[NavGraph]:
+        """The graph with this id, or None. There is no default graph: a request
+        names the graph it built (wiki/architecture/state-machines.md, SM-6)."""
+        if not graph_id:
+            return None
         with self._lock:
             self._evict_locked()
-            gid = graph_id
-            if not gid and mode:
-                gid = self._latest.get(mode)
-            if not gid:
-                return None
-            entry = self._items.get(gid)
+            entry = self._items.get(graph_id)
             if entry is None:
                 return None
-            self._items[gid] = (time.time(), entry[1])
-            self._items.move_to_end(gid)
+            self._items[graph_id] = (time.time(), entry[1])
+            self._items.move_to_end(graph_id)
             return entry[1]
 
     def drop(self, graph_id: str) -> bool:
         with self._lock:
-            existed = self._items.pop(graph_id, None) is not None
-            for mode, gid in list(self._latest.items()):
-                if gid == graph_id:
-                    self._latest.pop(mode, None)
-            return existed
-
-    def stats(self) -> Dict:
-        with self._lock:
-            self._evict_locked()
-            return {
-                "count": len(self._items),
-                "capacity": self._capacity,
-                "ttl_seconds": self._ttl,
-                "latest": dict(self._latest),
-                "graphs": [
-                    {
-                        "graph_id": gid,
-                        "mode": graph.mode,
-                        "nodes": graph.node_count,
-                        "edges": graph.edge_count,
-                        "age_seconds": round(time.time() - touched, 1),
-                    }
-                    for gid, (touched, graph) in self._items.items()
-                ],
-            }
+            return self._items.pop(graph_id, None) is not None
 
     def summary(self) -> Dict:
         """How full the store is, for the public routes. No ids: an id is the
@@ -265,14 +237,8 @@ class GraphStore:
             cutoff = time.time() - self._ttl
             for gid in [g for g, (t, _) in self._items.items() if t < cutoff]:
                 self._items.pop(gid, None)
-                for mode, latest in list(self._latest.items()):
-                    if latest == gid:
-                        self._latest.pop(mode, None)
         while len(self._items) > self._capacity:
-            gid, _ = self._items.popitem(last=False)
-            for mode, latest in list(self._latest.items()):
-                if latest == gid:
-                    self._latest.pop(mode, None)
+            self._items.popitem(last=False)
 
 
 store = GraphStore()

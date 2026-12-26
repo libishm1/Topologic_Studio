@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -48,6 +49,9 @@ EXIT_REWARD = 10.0
 BURN_REWARD = -10.0
 #: Cost of one median-length edge, as in Classic. Longer edges cost more.
 STEP_COST = 0.1
+#: The table holds one value per move tried (and step, with a fire). Training
+#: stops once it passes this many.
+MAX_Q_ENTRIES = 500_000
 #: Training curve resolution returned to the client.
 CURVE_POINTS = 50
 
@@ -151,7 +155,10 @@ def q_learning_path(
     seed: Optional[int] = None,
     blocked: Optional[np.ndarray] = None,
     shaping: bool = True,
+    time_budget: Optional[float] = None,
 ) -> RLResult:
+    """Train, then walk the policy. ``time_budget`` (seconds) and
+    ``MAX_Q_ENTRIES`` end the training early with what it has learned."""
     n = graph.node_count
     if n == 0 or not (0 <= start < n) or not (0 <= exit_node < n):
         return RLResult([], False, 0, 0.0)
@@ -229,7 +236,15 @@ def q_learning_path(
         return rng.choice(winners)
 
     successes: List[int] = []
+    deadline = math.inf if time_budget is None else time.perf_counter() + time_budget
+    stopped = None
     for _ in range(max(1, episodes)):
+        if time.perf_counter() > deadline:
+            stopped = f"after {time_budget:g} s"
+            break
+        if len(q) > MAX_Q_ENTRIES:
+            stopped = "at the table size limit"
+            break
         state = start
         reached = 0
         for t in range(max_steps):
@@ -314,11 +329,15 @@ def q_learning_path(
     elif not reached:
         note = f"An escape exists ({escape} moves) but the policy did not find it; train for more episodes."
 
+    if stopped:
+        cut = f"Training stopped {stopped}, after {len(successes)} of {episodes} episodes."
+        note = f"{cut} {note}" if note else cut
+
     tail = successes[-max(1, len(successes) // 5):]
     return RLResult(
         path=path,
         reached_exit=reached,
-        episodes=episodes,
+        episodes=len(successes) if stopped else episodes,
         reward=round(total, 4),
         burned=burned,
         length=length,

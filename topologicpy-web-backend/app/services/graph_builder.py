@@ -77,8 +77,14 @@ def build_from_points(
         cell = options.grid_cell_size or options.max_edge_floor
         sizes = [cell, cell, cell]
         sizes[up] = min(cell, 0.15)  # a stair tread needs its own vertical cell
+        if options.max_edge_floor > 64 * cell:
+            raise BuildError("The grid cell is too small for the longest floor link.")
         if options.use_walls and wall_segments:
-            blocked_cells = _blocked_cells_from_segments(wall_segments, sizes, options.up_axis)
+            # As snap_to_grid rounds them.
+            cells = np.round(points * (1.0 / np.asarray(sizes))).astype(np.int64)
+            blocked_cells = _blocked_cells_from_segments(
+                wall_segments, sizes, options.up_axis, cells.min(axis=0), cells.max(axis=0)
+            )
         with _phase(timer, "snap"):
             points, kinds, edges = adj.snap_to_grid(
                 points,
@@ -236,6 +242,12 @@ def build_from_ifc_geometry(
 
 def import_graph(req, timer: Optional[Timer] = None) -> Tuple[NavGraph, str]:
     """Store a graph the browser built, after checking it is well formed."""
+    # Sizes first, on the encoded text, so an oversized array is never decoded.
+    nodes, links = settings.max_graph_nodes, settings.max_graph_edges
+    if _b64_bytes(req.nodes_b64) > nodes * 12 or _b64_bytes(req.kinds_b64) > nodes:
+        raise BuildError(f"The graph is above the {nodes} node limit.")
+    if _b64_bytes(req.edges_b64) > links * 8 or _b64_bytes(req.blocked_b64 or "") > links:
+        raise BuildError(f"The graph is above the {links} edge limit.")
     with _phase(timer, "decode"):
         try:
             points = np.frombuffer(base64.b64decode(req.nodes_b64), dtype=np.float32)
@@ -332,6 +344,11 @@ def _b64(array: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(array).tobytes()).decode("ascii")
 
 
+def _b64_bytes(text: str) -> int:
+    """Bytes a base64 text decodes to, without decoding it."""
+    return len(text) // 4 * 3 - text[-2:].count("=")
+
+
 def _as_points(values) -> np.ndarray:
     if not values:
         return np.zeros((0, 3), dtype=np.float32)
@@ -395,30 +412,68 @@ def _decimate_index(points: np.ndarray, cell: float) -> np.ndarray:
     return first
 
 
-def _blocked_cells_from_segments(segments, sizes, up_axis):
-    """Rasterise wall centrelines onto the snap grid."""
+#: Most cells a build may rasterise walls into, over all walls.
+_MAX_BLOCKED_CELLS = 1_000_000
+
+
+def _blocked_cells_from_segments(segments, sizes, up_axis, lo_cell, hi_cell):
+    """Rasterise wall centrelines onto the snap grid.
+
+    Only cells from ``lo_cell`` to ``hi_cell``, the extent of the points, are
+    kept: snapping never looks at a cell outside it. That bounds a wall with
+    the default "full height" and one that runs far past the building.
+    """
     up = axis_index(up_axis)
-    horizontal = [i for i in range(3) if i != up]
+    ha, hb = [i for i in range(3) if i != up]
     inv = [1.0 / s if s > 0 else 1.0 for s in sizes]
     blocked = set()
+    budget = _MAX_BLOCKED_CELLS
     for wall in segments:
+        lo = max(int(round(wall["up_min"] * inv[up])), int(lo_cell[up]))
+        hi = min(int(round(wall["up_max"] * inv[up])), int(hi_cell[up]))
+        if lo > hi:
+            continue
         (x0, y0), (x1, y1) = wall["segment"]
-        steps = int(max(abs(x1 - x0) * inv[horizontal[0]], abs(y1 - y0) * inv[horizontal[1]])) + 1
-        steps = min(steps, 4000)
-        for t in np.linspace(0.0, 1.0, steps + 1):
-            hx = x0 + (x1 - x0) * t
-            hy = y0 + (y1 - y0) * t
-            lo = int(round(wall["up_min"] * inv[up]))
-            hi = int(round(wall["up_max"] * inv[up]))
-            if hi - lo > 4000:
-                hi = lo + 4000
+        # The part of the segment over the extent, with a cell to spare.
+        span = _clip(
+            (x0 * inv[ha], y0 * inv[hb]),
+            (x1 * inv[ha], y1 * inv[hb]),
+            (int(lo_cell[ha]) - 1, int(lo_cell[hb]) - 1),
+            (int(hi_cell[ha]) + 1, int(hi_cell[hb]) + 1),
+        )
+        if span is None:
+            continue
+        t0, t1 = span
+        steps = int((t1 - t0) * max(abs(x1 - x0) * inv[ha], abs(y1 - y0) * inv[hb])) + 1
+        budget -= (steps + 1) * (hi - lo + 1)
+        if budget < 0:
+            raise BuildError(
+                "The walls cover too many grid cells. Use a larger grid cell or fewer walls."
+            )
+        for t in np.linspace(t0, t1, steps + 1):
+            cell = [0, 0, 0]
+            cell[ha] = int(round((x0 + (x1 - x0) * t) * inv[ha]))
+            cell[hb] = int(round((y0 + (y1 - y0) * t) * inv[hb]))
             for iz in range(lo, hi + 1):
-                cell = [0, 0, 0]
-                cell[horizontal[0]] = int(round(hx * inv[horizontal[0]]))
-                cell[horizontal[1]] = int(round(hy * inv[horizontal[1]]))
                 cell[up] = iz
                 blocked.add(tuple(cell))
     return blocked
+
+
+def _clip(p, q, lo, hi) -> Optional[Tuple[float, float]]:
+    """The range of ``t`` for which ``p + t (q - p)`` is inside the box, or None."""
+    t0, t1 = 0.0, 1.0
+    for a, b, low, high in zip(p, q, lo, hi):
+        d = b - a
+        if d == 0:
+            if not low <= a <= high:
+                return None
+            continue
+        u, v = sorted(((low - a) / d, (high - a) / d))
+        t0, t1 = max(t0, u), min(t1, v)
+        if t0 > t1:
+            return None
+    return t0, t1
 
 
 class _NullPhase:

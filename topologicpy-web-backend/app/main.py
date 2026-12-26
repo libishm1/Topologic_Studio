@@ -14,11 +14,14 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 
 from .config import settings
+from .limits import BodyLimitMiddleware
 from .models import HealthResponse
 from .store import store
 
@@ -36,10 +39,13 @@ def create_app() -> FastAPI:
         ),
     )
 
+    # Added first, so it runs inside CORS and its 413 carries the CORS headers.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_credentials=True,
+        # No cookies or authorization headers are used.
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -65,6 +71,13 @@ def create_app() -> FastAPI:
         logger.warning("Legacy topology router unavailable: %s", exc)
         app.state.legacy_available = False
         app.state.legacy_error = str(exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+        """FastAPI's 422 without the rejected value: an infinite number cannot
+        be written back as JSON, and made the answer a 500."""
+        detail = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.get("/health", response_model=HealthResponse, tags=["meta"])
     def health() -> HealthResponse:

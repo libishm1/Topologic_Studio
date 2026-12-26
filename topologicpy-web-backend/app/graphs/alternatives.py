@@ -290,10 +290,18 @@ def _true_cost(graph: NavGraph, nodes: List[int], weights: np.ndarray) -> float:
     return float(weights[_path_edges(graph, nodes, weights)].sum())
 
 
+#: Most samples _samples spreads along a route, besides one per vertex.
+_MAX_SAMPLES = 20000
+
+
 def _samples(points: np.ndarray, step: float) -> np.ndarray:
-    """Points along a polyline, no two consecutive ones more than ``step`` apart."""
+    """Points along a polyline, no two consecutive ones more than ``step`` apart.
+
+    A step that would need more than ``_MAX_SAMPLES`` of them is widened."""
     if len(points) < 2:
         return points.reshape(-1, 3)
+    total = float(np.linalg.norm(np.diff(points, axis=0), axis=1).sum())
+    step = max(step, total / _MAX_SAMPLES, 1e-9)
     out = [points[:1]]
     for a, b in zip(points[:-1], points[1:]):
         n = max(1, int(math.ceil(float(np.linalg.norm(b - a)) / step)))

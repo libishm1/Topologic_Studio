@@ -180,15 +180,41 @@ function json(body, status, headers) {
   return new Response(JSON.stringify(body), { status, headers: { ...headers, "Content-Type": "application/json" } });
 }
 
+/**
+ * The request's JSON, read up to `maxBytes`. The bytes are counted as they
+ * arrive, because Content-Length is optional and set by the caller.
+ * {tooLong: true} past the limit, {invalid: true} when it does not parse.
+ */
+export async function readJson(request, maxBytes) {
+  const declared = request.headers.get("Content-Length");
+  if (declared !== null && !(Number(declared) <= maxBytes)) return { tooLong: true };
+  if (!request.body) return { invalid: true };
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { tooLong: true };
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return { body: JSON.parse(text + decoder.decode()) };
+  } catch {
+    return { invalid: true };
+  }
+}
+
 /** POST /rooms: suggestions for a drafted storey, checked against it. */
 async function suggestRooms(request, env, model, cors) {
-  if (Number(request.headers.get("Content-Length") || 0) > 2 * MAX_SUMMARY) return json({ error: "The summary is too long." }, 413, cors);
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: "Send JSON: {\"summary\": {\"rooms\": [...]}}." }, 400, cors);
-  }
+  const { body, tooLong, invalid } = await readJson(request, 2 * MAX_SUMMARY);
+  if (tooLong) return json({ error: "The summary is too long." }, 413, cors);
+  if (invalid) return json({ error: "Send JSON: {\"summary\": {\"rooms\": [...]}}." }, 400, cors);
   if (!(await passesHumanCheck(body?.turnstile, env, request.headers.get("CF-Connecting-IP"), ACTIONS.rooms))) return json({ error: HUMAN_FAILED }, 403, cors);
   const summary = body?.summary;
   if (!Array.isArray(summary?.rooms) || summary.rooms.length === 0) return json({ error: "No rooms were sent." }, 400, cors);
@@ -235,14 +261,9 @@ export default {
     if (request.method !== "POST" || (pathname !== "/describe" && pathname !== "/rooms")) return json({ error: "Not found." }, 404, cors);
     if (!ok) return json({ error: "This site may not use the describer." }, 403, cors);
     if (pathname === "/rooms") return suggestRooms(request, env, model, cors);
-    if (Number(request.headers.get("Content-Length") || 0) > 4 * MAX_FACTS) return json({ error: "The facts are too long." }, 413, cors);
-
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return json({ error: "Send JSON: {\"facts\": \"...\"}." }, 400, cors);
-    }
+    const { body, tooLong, invalid } = await readJson(request, 4 * MAX_FACTS);
+    if (tooLong) return json({ error: "The facts are too long." }, 413, cors);
+    if (invalid) return json({ error: "Send JSON: {\"facts\": \"...\"}." }, 400, cors);
     if (!(await passesHumanCheck(body?.turnstile, env, request.headers.get("CF-Connecting-IP"), ACTIONS.describe))) return json({ error: HUMAN_FAILED }, 403, cors);
     const facts = typeof body?.facts === "string" ? body.facts.slice(0, MAX_FACTS).trim() : "";
     if (!facts) return json({ error: "No facts were sent." }, 400, cors);

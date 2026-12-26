@@ -196,3 +196,50 @@ test("with a Turnstile secret, a request needs a token Cloudflare accepts, for i
     globalThis.fetch = realFetch;
   }
 });
+
+test("a body past the limit is refused whatever Content-Length says, before the human check and the model", async () => {
+  const never = { ...env(async () => assert.fail("the model must not run")), TURNSTILE_SECRET: "s", TURNSTILE_HOSTNAMES: "libishm1.github.io" };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => assert.fail("Turnstile must not be asked");
+  try {
+    for (const path of ["describe", "rooms"]) {
+      for (const length of [null, "invalid", "10", "900000"]) {
+        let sent = 0;
+        // Ten megabytes on offer, in 16 KB pieces.
+        const body = new ReadableStream({
+          pull(controller) {
+            sent += 1;
+            if (sent > 640) controller.close();
+            else controller.enqueue(new Uint8Array(16384).fill(120));
+          },
+        });
+        const headers = { "Content-Type": "application/json", Origin: SITE, ...(length ? { "Content-Length": length } : {}) };
+        const response = await worker.fetch(new Request(`https://describe.example/${path}`, { method: "POST", headers, body, duplex: "half" }), never);
+        assert.equal(response.status, 413, `${path} with Content-Length ${length}`);
+        assert.ok(sent < 10, `${sent} pieces read`);
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a body in pieces reads as one, with characters split across them", async () => {
+  const bytes = new TextEncoder().encode(JSON.stringify({ facts: "Fläche 12 m²" }));
+  const body = new ReadableStream({
+    start(controller) {
+      for (const b of bytes) controller.enqueue(new Uint8Array([b]));
+      controller.close();
+    },
+  });
+  let seen = "";
+  const response = await worker.fetch(
+    new Request("https://describe.example/describe", { method: "POST", headers: { Origin: SITE }, body, duplex: "half" }),
+    env(async (m, input) => {
+      seen = input.messages[1].content;
+      return { response: "ok" };
+    }),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(seen, "Facts:\nFläche 12 m²");
+});

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat
 
 UpAxis = Literal["x", "y", "z"]
 Engine = Literal["fast", "topologicpy"]
@@ -36,7 +36,7 @@ class GraphOptions(BaseModel):
     use_walls: bool = True
     rectilinear: bool = False
     grid_snap: bool = False
-    grid_cell_size: Optional[float] = Field(None, gt=0.0, le=10.0)
+    grid_cell_size: Optional[float] = Field(None, ge=0.05, le=10.0)
     decimate: float = Field(0.0, ge=0.0, le=5.0)
     #: Neighbour cap per node. Keeps the graph sparse without coarsening
     #: the sampling, which is what keeps doorways navigable.
@@ -47,10 +47,10 @@ class GraphOptions(BaseModel):
 class WallSegment(BaseModel):
     """A wall reduced to a 2D centreline plus its vertical extent."""
 
-    segment: List[List[float]]
-    thickness: float = 0.1
-    up_min: float = -1e9
-    up_max: float = 1e9
+    segment: List[List[FiniteFloat]]
+    thickness: FiniteFloat = 0.1
+    up_min: FiniteFloat = -1e9
+    up_max: FiniteFloat = 1e9
 
 
 class PointCloudRequest(BaseModel):
@@ -190,7 +190,7 @@ class AlternativesRequest(PathRequest):
     #: Longest route kept, as a multiple of the shortest cost (distinct only).
     max_stretch: float = Field(1.5, ge=1.0, le=10.0)
     #: Metres within which two routes count as sharing space.
-    separation: float = Field(1.5, gt=0.0, le=20.0)
+    separation: float = Field(1.5, ge=0.1, le=20.0)
 
 
 class AlternativeRoute(PathResponse):

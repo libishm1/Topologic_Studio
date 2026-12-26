@@ -307,7 +307,11 @@ class TestLegacyRoutes:
 
         path = client.post(
             "/ifc-egress-path",
-            json={"start_point": [0.5, 0.5, 0.0], "end_point": [5.5, 1.0, 0.0]},
+            json={
+                "graph_id": body["graph_id"],
+                "start_point": [0.5, 0.5, 0.0],
+                "end_point": [5.5, 1.0, 0.0],
+            },
         )
         assert path.status_code == 200, path.text
         assert len(path.json()["points"]) >= 2
