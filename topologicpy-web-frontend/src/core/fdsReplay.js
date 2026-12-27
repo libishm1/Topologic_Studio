@@ -193,12 +193,27 @@ export function storedRunFromReplay(replay, nodes = null) {
   }
   const cells = grid.nx * grid.ny * grid.nz;
   const box = replayBox(replay);
+  let inGrid = Number.isFinite(box?.nodesInside) ? box.nodesInside : n;
+  if (nodes && box && Array.isArray(box.origin) && Array.isArray(box.size)) {
+    const axes = grid.axes || [0, 1, 2];
+    const [ox, oy, oz] = box.origin;
+    const [sx, sy, sz] = box.size;
+    let inside = 0;
+    for (let v = 0; v < n; v += 1) {
+      const qx = nodes[v * 3 + axes[0]] - shift[axes[0]];
+      const qy = nodes[v * 3 + axes[1]] - shift[axes[1]];
+      const qz = nodes[v * 3 + axes[2]] - shift[axes[2]];
+      if (qx >= ox && qx <= ox + sx && qy >= oy && qy <= oy + sy && qz >= oz && qz <= oz + sz) inside += 1;
+    }
+    inGrid = inside;
+  }
+  inGrid = Math.max(0, Math.min(n, Math.round(inGrid)));
   const info = {
     backend: { kind: "fds", name: replay.source }, solver: "fds", policy: "imported", budget: cells,
     grid: [grid.nx, grid.ny, grid.nz], cell: grid.h, cells, clipped: Boolean(box?.clipped), box,
     contents: null, designFire: null,
     setupMs: 0, restarted: false, resized: false, openings: null, frames: K, imported: replay.source,
   };
-  const result = { n, K, frameSeconds, horizon: K * frameSeconds, hrr: Float32Array.from(replay.hrr), stats: {}, health: { ok: true }, sprinklers: null, source: replay.source };
+  const result = { n, K, frameSeconds, horizon: K * frameSeconds, hrr: Float32Array.from(replay.hrr), stats: {}, health: { ok: true }, sprinklers: null, source: replay.source, inGrid };
   return { info, frames, result, savedAt: null, matched, shift };
 }

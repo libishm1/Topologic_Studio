@@ -404,7 +404,7 @@ export function itemBurner(grid, solid, cell, { alpha, growth = null, item, fuel
     rays: radiantFraction > 0 ? 16 : 0,
     fuel,
     diameter: 2 * radius,
-    design: { alpha, growth, mass: item.mass, area: item.area, energy, end: tEnd, peak: a * tGrow * tGrow, pool: Boolean(fuel.liquid), wets: fuel.water?.wets !== false },
+    design: { alpha, growth, mass: item.mass, area: item.area, energy, end: tEnd, peak: a * tGrow * tGrow, pool: Boolean(fuel.liquid), wets: fuel.water?.wets !== false, foam: Boolean(fuel.liquid && fuel.water?.foam !== false) },
   };
 }
 
@@ -959,8 +959,17 @@ export function itemSuppression(sim, spr, sys, t) {
       if (rec.system === "clean-agent") {
         // A pool's vapour needs heptane's concentration, as in the solver's flooded().
         const ext = b.design.pool ? rec.extB ?? rec.extA : rec.extA;
-        if (rec.design >= ext) b.stopAt = rec.t0 + (rec.discharge * ext) / rec.design;
-      } else if (!b.suppression && t >= rec.t0) {
+        if (rec.design >= ext) b.stopAt = Math.min(b.stopAt ?? Infinity, rec.t0 + (rec.discharge * ext) / rec.design);
+      } else if (b.design.pool) {
+        // Class B liquid pool under NFPA 11 foam-water sprinklers (6.5 L/(min m^2) per
+        // NFPA 11-2021 6.5.2.2.1; control 1.05 L/m^2, extinguish 3.2 L/m^2 per Back and
+        // Farley 2020): follow the foam blanket curve (blanketAt) rather than Class A
+        // Evans water decay. Class K cooking oil (design.foam === false) is excluded.
+        if (b.design.foam !== false && (!b.foam || rec.t0 < b.foam.t0)) {
+          b.foam = { t0: rec.t0, control: rec.control, extinguish: rec.extinguish, rate: rec.rate, by: "foam" };
+          b.stopAt = Math.min(b.stopAt ?? Infinity, rec.t0 + rec.extinguish);
+        }
+      } else if (b.design.wets !== false && !b.suppression && t >= rec.t0 && rec.rate / 60 >= EVANS_MIN_DENSITY) {
         b.suppression = { start: t, tau: evansTau(rec.rate / 60), q: burnerRate(b, t), by: "foam" };
       }
     }
@@ -971,7 +980,13 @@ export function itemSuppression(sim, spr, sys, t) {
 export function itemResult(sim) {
   const b = sim.burner;
   if (!b?.design) return null;
-  return { ...b.design, released: b.released, suppressed: b.suppression?.by ?? null, suppressedAt: b.suppression?.first ?? b.suppression?.start ?? null, stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null };
+  return {
+    ...b.design,
+    released: b.released,
+    suppressed: b.foam?.by ?? b.suppression?.by ?? null,
+    suppressedAt: b.foam?.t0 ?? b.suppression?.first ?? b.suppression?.start ?? null,
+    stoppedAt: Number.isFinite(b.stopAt) ? b.stopAt : null,
+  };
 }
 
 /**

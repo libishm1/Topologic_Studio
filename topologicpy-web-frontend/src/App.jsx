@@ -22,6 +22,7 @@ import { CONVERTER } from "./lib/fragmentCache.js";
 import { isPhone } from "./lib/hardware.js";
 import { isCancelled, workerClient } from "./lib/workerJob.js";
 import { FORECAST_COLORS, NAV_COLOR, hexToInt, routeColor } from "./lib/routeColors.js";
+import { createViewerGate } from "./core/viewerGate.js";
 import { graphIsSplit, graphStats, reachablePct } from "./core/graph.js";
 import { findRoute, snap } from "./core/route.js";
 import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js";
@@ -227,6 +228,7 @@ const DEFAULT_TOPOLOGY_OPTIONS = {
 export default function App() {
   const studio = useStudio();
   const viewerRef = useRef(null);
+  const [viewerGate] = useState(createViewerGate);
   const samplerRef = useRef(null);
   // The forecast worker's lanes, one worker each: plan, zone, report.
   const forecastRef = useRef({});
@@ -573,6 +575,26 @@ export default function App() {
     [],
   );
 
+  // The viewer, once it has started. The page can be used before that, so a
+  // file opened early waits for it (core/viewerGate.js). Null when another file
+  // was opened meanwhile, or when the viewer could not start.
+  const viewerWhenReady = useCallback(
+    async (name) => {
+      if (viewerRef.current?.ready) return viewerRef.current;
+      const seq = ++loadSeqRef.current;
+      studio.setLoadState({ busy: true, stage: "starting", detail: name });
+      const started = await viewerGate.wait();
+      if (seq !== loadSeqRef.current) return null;
+      if (started && viewerRef.current?.ready) return viewerRef.current;
+      studio.setLoadState({ busy: false, stage: null, detail: null });
+      toast("The 3D viewer could not start, so the file was not opened. Reload the page to try again.", {
+        variant: "warning",
+      });
+      return null;
+    },
+    [studio, toast, viewerGate],
+  );
+
   // ------------------------------------------------------ rooms (LOD1) models
 
   // A rooms model with no IFC behind it (core/lod1.js): a TopologicPy LOD1
@@ -582,11 +604,8 @@ export default function App() {
   // both fire models run on it unchanged, and is drawn as prisms.
   const openLod1 = useCallback(
     async (model, { name, size = 0 }) => {
-      const viewer = viewerRef.current;
-      if (!viewer?.ready) {
-        toast("The 3D viewer is still starting. Try again in a moment.", { variant: "warning" });
-        return;
-      }
+      const viewer = await viewerWhenReady(name);
+      if (!viewer) return;
       // An IFC still loading is dropped, its progress card with it, and a
       // graph build or a fire start for the old model ends (SM-7).
       ++loadSeqRef.current;
@@ -637,7 +656,7 @@ export default function App() {
         reportError(error, "Could not open the rooms model");
       }
     },
-    [colours, dropPlan, reportError, setSettings, settings.modelAppearance, settings.upAxis, studio, toast, endFireStart, setTab],
+    [viewerWhenReady, colours, dropPlan, reportError, setSettings, settings.modelAppearance, settings.upAxis, studio, toast, endFireStart, setTab],
   );
 
   // JSON files chosen or dropped together: the TopologicPy CellComplex with
@@ -704,15 +723,8 @@ export default function App() {
         }
         return;
       }
-      const viewer = viewerRef.current;
-      if (!viewer?.ready) {
-        // An example's "Downloading" card goes too (SM-7).
-        studio.setLoadState({ busy: false, stage: null, detail: null });
-        toast("The 3D viewer is still starting. Try again in a moment.", {
-          variant: "warning",
-        });
-        return;
-      }
+      const viewer = await viewerWhenReady(nextFile.name);
+      if (!viewer) return;
 
       // Another file may be opened while this one loads. Only the latest load
       // may touch the page: an older one's progress, model info, semantics
@@ -843,7 +855,7 @@ export default function App() {
         if (latest()) studio.setLoadState({ busy: false, stage: null, detail: null });
       }
     },
-    [reportError, settings.modelAppearance, settings.upAxis, studio, toast, dropPlan, colours, openLod1Files, endFireStart, setTab],
+    [viewerWhenReady, reportError, settings.modelAppearance, settings.upAxis, studio, toast, dropPlan, colours, openLod1Files, endFireStart, setTab],
   );
 
   // --------------------------------------------------------------- examples
@@ -1379,7 +1391,9 @@ export default function App() {
       toast(
         result.same_route
           ? "Both engines returned the same route."
-          : `Routes differ; cost delta ${result.cost_delta.toFixed(3)}.`,
+          : Number.isFinite(result.cost_delta)
+            ? `Routes differ; cost delta ${result.cost_delta.toFixed(3)}.`
+            : "At least one engine found no route.",
         {
           title: "Engine comparison",
           variant: result.same_route ? "success" : "warning",
@@ -2358,7 +2372,14 @@ export default function App() {
       ]);
       const run = combustionRef.current;
       const flamescapesRun = isFlamescapes(fire.model) && run && run.done && !run.failed && run.graph === graph ? run : null;
-      const shape = { points: graph.nodes, edges: graph.edges, kinds: graph.kinds, upAxis: graph.upAxis, agentHeight: graph.agentHeight };
+      const shape = {
+        points: graph.nodes,
+        edges: graph.edges,
+        blocked: settings.useWalls ? graph.blocked : null,
+        kinds: graph.kinds,
+        upAxis: graph.upAxis,
+        agentHeight: graph.agentHeight,
+      };
       const origin = points.fire ? viewerToIfc(Float32Array.from(points.fire), frameChange(coordination, graph.upAxis || "y", graph.agentHeight || 0)) : null;
       const json = topologicGraph({
         graph: shape,
@@ -2906,6 +2927,7 @@ export default function App() {
   // Fires added in a batch: { done, total } while it runs.
   const [perfBatch, setPerfBatch] = useState(null);
   const perfBatchStopRef = useRef(false);
+  const perfBatchGenRef = useRef(0);
   const planExitNodes = useCallback(
     () => (settings.forecastExits === "model" && exits?.final.length ? exits.final : points.exit && graph ? [snap(graph, points.exit)] : []),
     [settings.forecastExits, exits, points.exit, graph],
@@ -3950,6 +3972,7 @@ export default function App() {
       toast(problem, { title: "Check the plan's settings", variant: "warning" });
       return;
     }
+    let batchGen = null;
     try {
       const [{ performanceCheck, walkToExit }, presets, report] = await loadPerf();
       const storeyOf = storeysOf(graph, levels);
@@ -3970,10 +3993,11 @@ export default function App() {
       }
       const chosen = origins.slice(0, 8);
       if (origins.length > chosen.length) toast(`Eight fires of ${origins.length}: the lowest storeys first.`, { variant: "info", ttl: 4000 });
+      batchGen = ++perfBatchGenRef.current;
       perfBatchStopRef.current = false;
       setPerfBatch({ done: 0, total: chosen.length });
       for (const [i, origin] of chosen.entries()) {
-        if (perfBatchStopRef.current) break;
+        if (perfBatchStopRef.current || perfBatchGenRef.current !== batchGen) break;
         const zone = fireModel === "zone" ? zoneInputs() : null;
         const plan = await forecastJob(
           {
@@ -3997,21 +4021,25 @@ export default function App() {
           zone?.transfers || [],
           "report",
         );
+        if (perfBatchStopRef.current || perfBatchGenRef.current !== batchGen) break;
         const { detectionFrom, ...opts } = perfCase(presets, plan, exitNodes);
         addToReport({ plan, ...fireLabel(origin.node, origin.how), detectionFrom, cases: report.planCases(performanceCheck, graph, plan, opts) });
         setPerfBatch({ done: i + 1, total: chosen.length });
       }
-      markUsed("performanceFires");
+      if (!perfBatchStopRef.current && perfBatchGenRef.current === batchGen) markUsed("performanceFires");
     } catch (error) {
       if (!isCancelled(error)) reportError(error, "Adding fires to the report");
     } finally {
-      setPerfBatch(null);
+      if (perfBatchGenRef.current === batchGen) setPerfBatch(null);
     }
   }, [graph, fireModel, planExitNodes, perfBatch, settings, levels, points.start, zoneInputs, forecastJob, perfCase, fireLabel, addToReport, toast, reportError, markUsed]);
   const stopPerfFires = useCallback(() => {
+    perfBatchGenRef.current += 1;
     perfBatchStopRef.current = true;
     forecastRef.current.report?.cancel();
+    setPerfBatch(null);
   }, []);
+  useEffect(() => () => stopPerfFires(), [graph, fireModel, stopPerfFires]);
   const clearPerfReport = useCallback(() => setPerfReport({ graph: null, entries: [] }), []);
 
   // The report as a standalone HTML page: every fire and case, the inputs
@@ -4745,7 +4773,7 @@ export default function App() {
           visibilityLimit: settings.flamescapesVisibility,
           // What the grid covered, for the plan card (review 3).
           clipped: Boolean(run.info?.clipped),
-          inGrid: done.inGrid / Math.max(1, n),
+          inGrid: Number.isFinite(done.inGrid) ? done.inGrid / Math.max(1, n) : null,
         };
       }
       const result = await forecastJob(
@@ -5338,6 +5366,8 @@ export default function App() {
         {mode === "ifc" ? (
           <Viewport
             viewerRef={viewerRef}
+            onReady={viewerGate.ready}
+            onInitError={viewerGate.fail}
             onPick={handlePick}
             onFile={handleFile}
             theme={theme}

@@ -1785,7 +1785,7 @@ export function ResultsPanel({
               <KeyValue
                 entries={[
                   ["Same route", comparison.same_route ? "yes" : "no"],
-                  ["Cost delta", comparison.cost_delta.toFixed(4)],
+                  ["Cost delta", Number.isFinite(comparison.cost_delta) ? comparison.cost_delta.toFixed(4) : "n/a"],
                   ["Fast", `${comparison.fast_ms.toFixed(1)} ms`],
                   ["TopologicPy", `${comparison.topologicpy_ms.toFixed(1)} ms`],
                 ]}
