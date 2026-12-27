@@ -19,7 +19,7 @@
 import * as S from "./stats.mjs";
 import { MISS_LIMIT, SIGMA_E_TIME, UNRESOLVED_INTERVALS, firstCrossing, readQuantity, seriesAlikeStatistics, strictest } from "./crossing.mjs";
 import { MOLAR_KG, decode, dryFraction, volumeFraction } from "./species.mjs";
-import { summarise } from "../validation-suite.mjs";
+import { MIN_LABS, summarise } from "../validation-suite.mjs";
 import { FED_CRIT, SIGN_CONSTANT, asphyxiantRate } from "../../../topologicpy-web-frontend/src/core/tenability.js";
 import { forecastFromFrames } from "../../../topologicpy-web-frontend/src/core/forecast.js";
 import { KELVIN, SOOT_EXTINCTION, visibility } from "../../../topologicpy-web-frontend/src/core/flamescapesRun.js";
@@ -164,7 +164,7 @@ export function readValues(rows, runs, sigmaE) {
     const mine = rows.filter((r) => String(r.cell) === String(h));
     const alike = seriesAlikeStatistics(mine.map((r) => [r.model, r.measured, r.dataset]), sigmaE);
     const tier = S.tier(alike);
-    const alikeWord = v.datasetsInBand.length >= 3 && tier === IN_BAND ? "calibrated" : tier === IN_BAND || tier === "indicative" ? "indicative" : "not calibrated";
+    const alikeWord = v.datasetsInBand.length >= 3 && (v.labsInBand?.length ?? 0) >= MIN_LABS && tier === IN_BAND ? "calibrated" : tier === IN_BAND || tier === "indicative" ? "indicative" : "not calibrated";
     const series = Object.fromEntries(v.datasets.map((d) => [d, every.byDataset[d].smoke[h]]));
     out[h] = {
       pairs: mine.length, series, seriesInBand: v.datasetsInBand,

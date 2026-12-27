@@ -204,6 +204,7 @@ export const FIRE_CLASSES = {
       ignitionTemperature: 390,
       water: {
         ...NOT_WETTED,
+        foam: false,
         note: "Water on oil above about 210 C turns to steam under it and throws burning oil out (a NIST residential sprinkler on a cooktop fire put out one of two, spreading oil both times). The run credits the water nothing on the pan; the eruption is not modelled.",
       },
     }),

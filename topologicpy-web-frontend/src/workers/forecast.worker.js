@@ -95,7 +95,7 @@ self.onmessage = (event) => {
       if (!frames) throw new Error("Run the PlumeGraph fire first.");
       // The asphyxiant dose's form (core/tenability.js): ISO 13571's unless the page asks for Purser's.
       forecast = forecastFromFrames(frames, { threshold, smoke: frames.smoke, visibilityLimit: frames.visibilityLimit, fedCrit: limit, doseForm });
-      coverage = { clipped: Boolean(frames.clipped), inGrid: frames.inGrid ?? 1 };
+      coverage = { clipped: Boolean(frames.clipped), inGrid: Number.isFinite(frames.inGrid) ? frames.inGrid : null };
       // For the performance check (core/performanceCheck.js): the ceiling
       // detectors when the run read them, else smoke at head height.
       ceiling = ceilingDetection(frames);

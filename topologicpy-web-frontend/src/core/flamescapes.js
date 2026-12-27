@@ -6362,16 +6362,48 @@ export function burnerCells(b, Q) {
   return b.layerStart[Math.min(L, Math.max(1, Math.ceil(flameHeight(Q, b.diameter) / b.h)))];
 }
 
+/** Foam blanket remaining evaporation share at time t: 1 before t0, linear to 0.1 at control, linear to 0 at extinguish. */
+function foamFactorAt(f, t) {
+  if (!(t >= f.t0)) return 1;
+  const s = t - f.t0;
+  if (s < f.control) return 1 - (0.9 * s) / f.control;
+  if (s < f.extinguish) return 0.1 * (1 - (s - f.control) / Math.max(f.extinguish - f.control, 1e-9));
+  return 0;
+}
+
 /**
  * The heat (J) a burner gives off over [t0, t1]: its table's integral; once
- * water reaches the item (b.suppression = {start, tau, q}), the rate decays
- * from q as Evans (1993) measured on wetted furnishings, q exp(-(t -
- * start) / tau), never above the table; once the room's clean agent reaches
- * the class A extinguishing concentration (b.stopAt), nothing.
+ * foam blankets a liquid pool (b.foam = {t0, control, extinguish}), the table
+ * rate is scaled by the piecewise-linear foam blanket (1 to 0.1 at control, to
+ * 0 at extinguish); once water reaches a wettable item (b.suppression =
+ * {start, tau, q}), the rate decays from q as Evans (1993) measured on wetted
+ * furnishings, q exp(-(t - start) / tau), never above the table; once the
+ * room's clean agent or foam reaches extinguishment (b.stopAt), nothing.
  */
 export function burnerHeat(b, t0, t1) {
   const end = Math.min(t1, b.stopAt ?? Infinity);
   if (!(end > t0)) return 0;
+  const f = b.foam;
+  if (f && end > f.t0) {
+    const hi = Math.min(end, f.t0 + f.extinguish);
+    if (!(hi > t0)) return 0;
+    const knots = [t0, hi];
+    for (const kt of [f.t0, f.t0 + f.control]) if (kt > t0 && kt < hi) knots.push(kt);
+    const { times: T } = b;
+    for (let i = 0; i < T.length; i += 1) if (T[i] > t0 && T[i] < hi) knots.push(T[i]);
+    knots.sort((a, c) => a - c);
+    let E = 0;
+    for (let i = 0; i + 1 < knots.length; i += 1) {
+      const a = knots[i], c = knots[i + 1];
+      if (!(c > a)) continue;
+      const m = 0.5 * (a + c);
+      const fa = burnerRate(b, a) * foamFactorAt(f, a);
+      const fm = burnerRate(b, m) * foamFactorAt(f, m);
+      const fc = burnerRate(b, c) * foamFactorAt(f, c);
+      E += ((c - a) / 6) * (fa + 4 * fm + fc);
+    }
+    return Math.max(0, E);
+  }
   const s = b.suppression;
   if (!s || !(end > s.start)) return burnerEnergy(b, end) - burnerEnergy(b, t0);
   const a = Math.max(t0, s.start);

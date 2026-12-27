@@ -2085,7 +2085,7 @@ export function RoutePanel({
           <KeyValue
             entries={[
               ["Same route", comparison.same_route ? "yes" : "no"],
-              ["Cost delta", comparison.cost_delta.toFixed(4)],
+              ["Cost delta", Number.isFinite(comparison.cost_delta) ? comparison.cost_delta.toFixed(4) : "n/a"],
               ["Fast", `${comparison.fast_ms.toFixed(1)} ms`],
               ["TopologicPy", `${comparison.topologicpy_ms.toFixed(1)} ms`],
             ]}
@@ -2521,8 +2521,8 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
       </h3>
       {coverage?.clipped && (
         <Notice tone="warning">
-          The PlumeGraph grid covered only the area round the fire ({Math.round(coverage.inGrid * 100)}% of the graph&apos;s
-          nodes). Outside it this plan reads clear air, so routes and deadlines there are optimistic.
+          The PlumeGraph grid covered only the area round the fire
+          {Number.isFinite(coverage.inGrid) ? ` (${Math.round(coverage.inGrid * 100)}% of the graph's nodes)` : ""}. Outside it this plan reads clear air, so routes and deadlines there are optimistic.
         </Notice>
       )}
       {changed && (

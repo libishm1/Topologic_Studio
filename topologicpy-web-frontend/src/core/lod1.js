@@ -1997,21 +1997,42 @@ export function lod1ToEgressGeometry(model, opts = {}) {
       const sill = d.sill > piece.z0 + slabThickness + 0.3 ? d.sill : piece.z0;
       gaps.push([p, q, sill, d.opening ? piece.z1 : d.sill + doorHeight]);
     }
-    gaps.sort((g, h) => g[0] - h[0]);
-    // The wall between the gaps at full height; over each gap a lintel, and
-    // under one on an upper storey the wall below its sill.
-    const stretches = [];
-    let t = 0;
-    for (const [p, q, sill, head] of gaps) {
-      if (p > t + 0.02) stretches.push([t, p, piece.z0, piece.z1]);
-      const from = Math.max(p, t);
-      if (q > from + 0.02) {
-        if (piece.z1 - head > 0.05) stretches.push([from, q, head, piece.z1]);
-        if (sill - piece.z0 > 0.05) stretches.push([from, q, piece.z0, sill]);
-      }
-      t = Math.max(t, q);
+    // Partition [0, length] at every unique horizontal gap edge [p, q] and
+    // subtract merged vertical [sill, head] intervals inside each strip so
+    // openings stacked across storeys never brick each other up (P5-02).
+    const cuts = [0, length];
+    for (const [p, q] of gaps) cuts.push(p, q);
+    cuts.sort((a, b) => a - b);
+    const xs = [];
+    for (const c of cuts) {
+      if (!xs.length || c - xs[xs.length - 1] > 0.02) xs.push(c);
+      else if (c === length) xs[xs.length - 1] = length;
     }
-    if (length > t + 0.02) stretches.push([t, length, piece.z0, piece.z1]);
+    const stretches = [];
+    for (let i = 0; i + 1 < xs.length; i += 1) {
+      const a = xs[i], b = xs[i + 1];
+      if (b - a <= 0.02) continue;
+      const mid = (a + b) / 2;
+      const vGaps = [];
+      for (const [p, q, sill, head] of gaps) {
+        if (p < mid && q > mid) {
+          const lo = Math.max(piece.z0, sill);
+          const hi = Math.min(piece.z1, head);
+          if (hi > lo + 1e-6) vGaps.push([lo, hi]);
+        }
+      }
+      if (!vGaps.length) {
+        stretches.push([a, b, piece.z0, piece.z1]);
+        continue;
+      }
+      vGaps.sort((u, v) => u[0] - v[0]);
+      let z = piece.z0;
+      for (const [lo, hi] of vGaps) {
+        if (lo - z > 0.05) stretches.push([a, b, z, lo]);
+        if (hi > z) z = hi;
+      }
+      if (piece.z1 - z > 0.05) stretches.push([a, b, z, piece.z1]);
+    }
     for (const [p, q, z0, z1] of stretches) {
       const half = (q - p) / 2;
       const cx = ax + ux * (p + half), cy = ay + uy * (p + half);

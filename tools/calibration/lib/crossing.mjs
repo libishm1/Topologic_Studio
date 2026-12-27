@@ -14,6 +14,7 @@
  */
 import { plumeCheck } from "./head.mjs";
 import * as S from "./stats.mjs";
+import { LAB, MIN_LABS } from "../validation-suite.mjs";
 import { heatRate, FED_CRIT } from "../../../topologicpy-web-frontend/src/core/tenability.js";
 
 export const LEVEL_C = 60;
@@ -229,12 +230,17 @@ export function readQuantity(rows, quantity, stoppedBy = {}) {
   }
   const withPairs = datasets.filter((d) => series[d].n >= 1);
   const all = pairs.map(asPair);
+  const labsOf = (ds) => [...new Set(ds.map((d) => LAB[d] || d))];
+  // Align with validation-suite.mjs (audit 2026-12-18 / P8W-03): "calibrated"
+  // requires at least 3 in-band series from at least MIN_LABS independent
+  // laboratories in addition to majority in-band and miss share <= MISS_LIMIT.
   const word = (pooled, inBand) => {
     if (!crosses) return "no crossing measured";
     if (pooled.n < 2) return "too few pairs";
     const pooledIn = S.tier(pooled) === IN_BAND, missesOk = missShare <= MISS_LIMIT;
     const most = inBand.length > withPairs.length / 2;
-    return pooledIn && most && missesOk ? "calibrated" : pooledIn && missesOk ? "indicative" : "not calibrated";
+    const enough = inBand.length >= 3 && labsOf(inBand).length >= MIN_LABS;
+    return pooledIn && most && enough && missesOk ? "calibrated" : pooledIn && missesOk ? "indicative" : "not calibrated";
   };
   const inU = withPairs.filter((d) => series[d].inBand), inW = withPairs.filter((d) => series[d].weighted.inBand);
   const pooled = S.statistics(all, SIGMA_E_TIME);
@@ -246,6 +252,7 @@ export function readQuantity(rows, quantity, stoppedBy = {}) {
     earlyMisses, missShareResolved: resolved ? +((counts.miss - earlyMisses) / resolved).toFixed(4) : null, modelAtFirst,
     medianRatio: ratios.length ? +ratios[ratios.length >> 1].toFixed(3) : null,
     series, seriesWithPairs: withPairs, seriesInBand: inU, seriesOutOfBand: withPairs.filter((d) => !series[d].inBand), seriesInBandWeighted: inW,
+    labsInBand: labsOf(inU), labsInBandWeighted: labsOf(inW), fromOneLab: labsOf(inU.length ? inU : withPairs).length === 1,
     unweighted: { ...pooled, tier: S.tier(pooled), word: word(pooled, inU) },
     binWeighted: { ...binned, tier: S.tier(binned), word: word(binned, inW) },
     seriesAlike: { ...alike, tier: S.tier(alike), word: word(alike, inU) },

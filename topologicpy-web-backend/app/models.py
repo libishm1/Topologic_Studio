@@ -172,7 +172,7 @@ class ComparePathResponse(BaseModel):
     fast: PathResponse
     topologicpy: PathResponse
     same_route: bool
-    cost_delta: float
+    cost_delta: Optional[float] = None
     fast_ms: float
     topologicpy_ms: float
 

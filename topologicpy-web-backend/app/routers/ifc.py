@@ -210,10 +210,10 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
     topo_ms = (time.perf_counter() - t0) * 1000.0
 
     same = bool(fast.found and topo.found and fast.node_ids == topo.node_ids)
-    delta = (
-        abs(fast.cost - topo.cost)
+    delta: Optional[float] = (
+        float(abs(fast.cost - topo.cost))
         if fast.found and topo.found and np.isfinite(fast.cost) and np.isfinite(topo.cost)
-        else float("inf")
+        else None
     )
 
     return ComparePathResponse(
@@ -221,7 +221,7 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
         fast=_path_response(fast, req.graph_id),
         topologicpy=_path_response(topo, req.graph_id),
         same_route=same,
-        cost_delta=float(delta),
+        cost_delta=delta,
         fast_ms=round(fast_ms, 3),
         topologicpy_ms=round(topo_ms, 3),
     )

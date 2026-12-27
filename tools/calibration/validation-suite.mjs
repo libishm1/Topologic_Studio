@@ -1148,9 +1148,10 @@ export function summarise(runs, S, measures = {}) {
       // three series in band from at least MIN_LABS laboratories (LAB).
       const labCount = (ds) => new Set(ds.map((d) => LAB[d] || d)).size;
       const enough = (ds) => ds.length >= 3 && labCount(ds) >= MIN_LABS;
-      const verdict = enough(inBand) && pooledTier === "within the calibrated band" ? "calibrated" : pooledTier === "within the calibrated band" || pooledTier === "indicative" ? "indicative" : "not calibrated";
-      // The claim protocol's rule (CLAIM).
-      const okIndicative = (v) => v.stopped === 0 && (v.tier === "within the calibrated band" || v.tier === "indicative");
+      const hasCovered = Object.values(per).some((v) => v.covered);
+      const verdict = enough(inBand) && pooledTier === "within the calibrated band" ? "calibrated" : hasCovered && (pooledTier === "within the calibrated band" || pooledTier === "indicative") ? "indicative" : "not calibrated";
+      // The claim protocol's rule (CLAIM), requiring series coverage (audit D.2 / P8W-01).
+      const okIndicative = (v) => v.stopped === 0 && v.covered && (v.tier === "within the calibrated band" || v.tier === "indicative");
       const nIndicative = Object.values(per).filter(okIndicative).length;
       const outside = Object.values(per).filter((v) => !okIndicative(v)).length;
       const n = Object.keys(per).length;
@@ -1161,8 +1162,8 @@ export function summarise(runs, S, measures = {}) {
       const pooledW = S.weightedStatistics(all.map((p) => [p.model, p.measured]), sE);
       const pooledTierW = S.tier(pooledW);
       const inBandW = Object.entries(per).filter(([, v]) => v.weighted.inBand).map(([d]) => d);
-      const verdictW = enough(inBandW) && pooledTierW === "within the calibrated band" ? "calibrated" : pooledTierW === "within the calibrated band" || pooledTierW === "indicative" ? "indicative" : "not calibrated";
-      const okIndicativeW = (v) => v.stopped === 0 && (v.weighted.tier === "within the calibrated band" || v.weighted.tier === "indicative");
+      const verdictW = enough(inBandW) && pooledTierW === "within the calibrated band" ? "calibrated" : hasCovered && (pooledTierW === "within the calibrated band" || pooledTierW === "indicative") ? "indicative" : "not calibrated";
+      const okIndicativeW = (v) => v.stopped === 0 && v.covered && (v.weighted.tier === "within the calibrated band" || v.weighted.tier === "indicative");
       const nIndicativeW = Object.values(per).filter(okIndicativeW).length;
       const outsideW = Object.values(per).filter((v) => !okIndicativeW(v)).length;
       const claimW = n >= 3 && enough(inBandW) && outsideW === 0 ? "calibrated" : n >= 2 && nIndicativeW >= 2 ? "indicative" : "not calibrated";

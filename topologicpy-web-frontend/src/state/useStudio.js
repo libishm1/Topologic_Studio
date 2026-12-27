@@ -364,6 +364,22 @@ export const PLAN_SETTINGS = [
   "flamescapesSmokeExhaustFlow",
   "flamescapesSmokeExhaustStart",
   "flamescapesSmokeExhaustDelay",
+  "flamescapesBackend",
+  "flamescapesMeasures",
+  "flamescapesOverhead",
+  "flamescapesSource",
+  "flamescapesFdsBox",
+  "sprinklers",
+  "sprinklerSource",
+  "sprinklerHazard",
+  "sprinklerResponse",
+  "sprinklerMode",
+  "sprinklerOpenOn",
+  "suppressionSystems",
+  "systemsAgentOnly",
+  "detectorEntryLag",
+  "perfBlockedExit",
+  "perfDetection",
 ];
 
 export const planSettings = (settings) => Object.fromEntries(PLAN_SETTINGS.map((key) => [key, settings[key]]));
@@ -409,6 +425,8 @@ export const RUN_SETTINGS = [
   "suppressionSystems",
   "systemsAgentOnly",
   "detectorEntryLag",
+  "flamescapesSource",
+  "flamescapesFdsBox",
 ];
 
 /** Whether the loaded model has IfcSpace rooms, which the two-zone fire model needs. */

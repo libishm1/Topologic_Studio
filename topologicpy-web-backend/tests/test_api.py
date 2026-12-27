@@ -281,6 +281,23 @@ class TestPointCloudGraph:
         if payload["topologicpy"]["found"]:
             assert payload["cost_delta"] < 1e-3
 
+    def test_engine_comparison_no_route_returns_200(self, client):
+        """P126-10: when either engine finds no route, cost_delta is null (JSON-safe HTTP 200)."""
+        gid = TestGraphImport()._two_halves(client)
+        res = client.post(
+            "/api/ifc/path/compare",
+            json={
+                "graph_id": gid,
+                "start_point": [0.0, 0.0, 0.0],
+                "end_point": [12.5, 2.5, 0.0],
+            },
+        )
+        assert res.status_code == 200, res.text
+        payload = res.json()
+        assert payload["fast"]["found"] is False
+        assert payload["same_route"] is False
+        assert payload["cost_delta"] is None
+
 
 class TestLegacyRoutes:
     def test_classic_contract_still_works(self, client, two_storey_geometry):

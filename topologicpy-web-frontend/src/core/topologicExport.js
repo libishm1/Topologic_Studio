@@ -18,7 +18,7 @@
 
 import { DOSE_PURSER, FED_CRIT, SOOT_EXTINCTION_G, tenabilityTracker } from "./tenability.js";
 
-const KIND_NAMES = ["floor", "stair", "door", "lift"];
+const KIND_NAMES = ["floor", "stair", "door", "lift", "escalator"];
 const TURNS = {
   y: [
     [1, 0, 0],
@@ -165,11 +165,13 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
 
   const edges = {};
   const E = graph.edges.length / 2;
+  let exportedEdges = 0;
   for (let e = 0; e < E; e += 1) {
+    if (graph.blocked?.[e]) continue;
     const a = graph.edges[e * 2], b = graph.edges[e * 2 + 1];
-    const ka = KIND_NAMES[graph.kinds?.[a] ?? 0], kb = KIND_NAMES[graph.kinds?.[b] ?? 0];
+    const ka = KIND_NAMES[graph.kinds?.[a] ?? 0] || "floor", kb = KIND_NAMES[graph.kinds?.[b] ?? 0] || "floor";
     const length = Math.hypot(ifc[a * 3] - ifc[b * 3], ifc[a * 3 + 1] - ifc[b * 3 + 1], ifc[a * 3 + 2] - ifc[b * 3 + 2]);
-    edges[`Edge_${e}`] = {
+    edges[`Edge_${exportedEdges}`] = {
       source: `Vertex_${a}`,
       target: `Vertex_${b}`,
       src: a,
@@ -178,6 +180,7 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
       length_m: round(length, 4),
       on_route: onRoute.has(a) && onRoute.has(b) && Math.abs(onRoute.get(a) - onRoute.get(b)) === 1 ? 1 : 0,
     };
+    exportedEdges += 1;
   }
 
   return {
@@ -188,7 +191,7 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
         : "IFC axes, metres, Z up, at floor level; the model's coordination matrix was not available, so positions are relative to web-ifc's origin, not the IFC world",
       agent_height_m: round(lift, 3),
       vertex_count: n,
-      edge_count: E,
+      edge_count: exportedEdges,
       ...(K
         ? {
             frame_times_s: frames.map((f) => round(f.time, 2)),

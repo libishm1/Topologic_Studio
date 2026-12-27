@@ -147,12 +147,14 @@ All experimental datasets stored under `tools/calibration/data/` and `tools/vali
 
 ## What is proved in Lean 4
 
-[formal/fireegress/README.md](../formal/fireegress/README.md) catalogues 41 Lean 4 modules (Lean 4.34.1 with Mathlib: 38 modules in the 2026-11-08 full build plus `Physarum`, `Sixteen`, and `Transport`) checking Studio's routing, fire dynamics, suppression, and performance-check invariants. All theorems depend only on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`) with no `sorry` (`formal/fireegress/axioms-all-2026-11-08.txt`). Key modules cover:
+[formal/fireegress/README.md](../formal/fireegress/README.md) catalogues the Lean 4 modules (Lean 4.34.1 with Mathlib) checking Studio's routing, fire dynamics, suppression, and performance-check invariants. The latest committed axiom dump, `formal/fireegress/axioms-all-2026-11-08.txt` (547 checked declarations across 16 modules, using only Lean's standard axioms `propext`, `Classical.choice`, `Quot.sound` with no `sorry`), covers `Federation` plus 15 `FireEgress.*` modules:
 
-- **Routing and safe escape:** `AStar.lean` (least-cost optimality under consistent heuristics), `Heuristic.lean`, `Shaping.lean` (potential-based reward shaping with zero terminal potential), `SafeEscape.lean` (shielded earliest escape).
-- **Fire dynamics and numerics:** `Dim.lean` (decidable SI dimensional analysis), `FireDynamics.lean`, `Tenability.lean`, `GraphNumerics.lean`, `FireX.lean`, `Flamescapes.lean`, `FlamescapesPort.lean` (with unit tests mirroring Lean claims for `snapHoles`, `burnerVapour`, and corridor decay).
-- **Suppression and building checks:** `Sprinklers.lean`, `SprinklerActivation.lean`, `Suppression.lean`, `Obstructions.lean`, `Extinguishers.lean`, `Federation.lean`, `Wetting.lean`.
-- **Performance check:** `Performance.lean`, `DoorQueue.lean`, `PreMovement.lean` (99th-percentile coverage, ASET/RSET safety margin, door-queue capacity and monotonicity).
+- **Routing, shaping, and safe escape:** `Temperature.lean`, `Shaping.lean`, `Heuristic.lean`, `SafeEscape.lean`.
+- **Fire dynamics and solver numerics:** `FireX.lean`, `Flamescapes.lean`, `FlamescapesPort.lean`, `DuctMixing.lean`.
+- **Suppression, obstructions, and federation:** `Suppression.lean`, `Wetting.lean`, `SprinklerActivation.lean`, `Obstructions.lean`, `Extinguishers.lean`, `Federation.lean`.
+- **Performance check:** `DoorQueue.lean`, `PreMovement.lean`.
+
+Earlier batches (including `AStar`, `Dim`, `FireDynamics`, `Tenability`, `GraphNumerics`, `Performance`, and earlier `Zone`) were checked in prior axiom logs such as `formal/fireegress/axioms-all-2026-10-28.txt` and `formal/fireegress/axioms-all-2026-11-05.txt`. Modules added after 2026-11-08 (`Physarum`, `Sixteen`, and `Transport`) and post-2026-11-08 edits to `Zone.lean` are not covered by `formal/fireegress/axioms-all-2026-11-08.txt` and await a fresh full-tree axiom run.
 
 ---
 

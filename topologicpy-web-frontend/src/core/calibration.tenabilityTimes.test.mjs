@@ -163,16 +163,21 @@ test("the statistic is lib/stats.mjs's, and the word follows 16.54's rule", () =
   assert.deepEqual(r.seriesInBand, ["a", "b"]);
   // Pooled delta is out of band here (series c reads 2): not calibrated.
   assert.equal(r.unweighted.word, S.tier(want) === "within the calibrated band" ? "calibrated" : "not calibrated");
-  // Two series in band of two, pooled in band, no miss: calibrated.
+  // Two series in band of two: capped at indicative under the >= 3 series, >= 2 labs rule (P8W-03).
   const two = C.readQuantity([...A, ...B], "headCrossing60");
-  assert.equal(two.unweighted.word, "calibrated");
-  assert.equal(two.seriesAlike.word, "calibrated");
+  assert.equal(two.unweighted.word, "indicative");
+  assert.equal(two.seriesAlike.word, "indicative");
+  // Three in-band series across >= 2 independent labs, pooled in band, no miss: calibrated.
+  const F = [[150, 150], [155, 150], [145, 150]].map(([m, e]) => row("f", m, e));
+  const three = C.readQuantity([...A, ...B, ...F], "headCrossing60");
+  assert.equal(three.unweighted.word, "calibrated");
+  assert.equal(three.seriesAlike.word, "calibrated");
   // One miss among 8 crossing devices is 12.5 %: over 5 %, not calibrated whatever the statistic.
   const missed = C.readQuantity([...A, ...B, row("b", null, 120, "miss")], "headCrossing60");
   near(missed.missShare, 0.125);
   assert.equal(missed.unweighted.word, "not calibrated");
   // Early closures do not fail the rule by themselves.
-  const early = C.readQuantity([...A, ...B, row("b", 50, null, "early"), row("b", 60, null, "early")], "headCrossing60");
+  const early = C.readQuantity([...A, ...B, ...F, row("b", 50, null, "early"), row("b", 60, null, "early")], "headCrossing60");
   assert.equal(early.unweighted.word, "calibrated");
   // Pooled in band, but one series of three in band: indicative.
   const D = [[100, 70], [100, 140]].map(([m, e]) => row("d", m, e));
