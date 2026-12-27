@@ -85,6 +85,7 @@ function GuidedCaption({ guided, onStop, onOpenNotes, onHome, onNext, loadState,
 }
 
 const STAGE_LABELS = {
+  starting: "Starting the 3D viewer",
   reading: "Reading file",
   converting: "Converting IFC",
   caching: "Caching fragments",
@@ -143,6 +144,7 @@ export function Viewport({
   viewerRef,
   onPick,
   onReady,
+  onInitError,
   onFile,
   theme,
   pickMode,
@@ -250,6 +252,7 @@ export function Viewport({
         console.error("Viewer init failed", error);
         setBooting(false);
         setInitError(error?.message || "The 3D viewer failed to start.");
+        onInitError?.(error);
       }
     })();
 
