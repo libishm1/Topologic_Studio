@@ -121,25 +121,28 @@ export function runFine(graph, opts, geometry, roomList, names) {
   // When a real stair entrance starts inside the stair's own raster footprint
   // (zero R.body cells within 0.75 m), walk outward on unblocked same-storey
   // graph edges first (never crossing a party wall) to find the nearest
-  // walkable R.body landing point, falling back to raster stair flood.
+  // walkable R.body landing point, falling back to raster stair flood. The
+  // doors passed on the way are kept: the audit must not carry a wheelchair
+  // through one too narrow for it.
   const walkToBody = (R, s, v, x0, y0) => {
-    if (cellsNear(R, x0, y0, 0.75, R.body).cells.length) return { x: x0, y: y0 };
+    if (cellsNear(R, x0, y0, 0.75, R.body).cells.length) return { x: x0, y: y0, viaDoors: [] };
     const seen = new Set([v]);
-    const q = [[v, 0]];
+    const q = [[v, 0, []]];
     for (let head = 0; head < q.length; head += 1) {
-      const [u, d] = q[head];
+      const [u, d, passed] = q[head];
       if (d > 3.0) continue;
+      const viaDoors = kinds[u] === KIND_DOOR ? [...passed, u] : passed;
       if (u !== v) {
         const ux = P[u * 3 + ha], uy = P[u * 3 + hb];
         const i = Math.floor((ux - R.a0) / R.cell), j = Math.floor((uy - R.b0) / R.cell);
-        if (i >= 0 && j >= 0 && i < R.w && j < R.h && R.body[j * R.w + i]) return { x: ux, y: uy };
+        if (i >= 0 && j >= 0 && i < R.w && j < R.h && R.body[j * R.w + i]) return { x: ux, y: uy, viaDoors };
       }
       for (let k = base.indptr[u]; k < base.indptr[u + 1]; k += 1) {
         if (base.blocked && base.blocked[base.edgeIds[k]]) continue;
         const w = base.neighbours[k];
         if (seen.has(w) || base.storeyOf[w] !== s) continue;
         seen.add(w);
-        q.push([w, d + base.lengths[base.edgeIds[k]]]);
+        q.push([w, d + base.lengths[base.edgeIds[k]], viaDoors]);
       }
     }
     return snapStairToBody(R, x0, y0);
@@ -157,7 +160,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
       const kind = base.groups[g].kind === "door" ? "exit" : "stair";
       const rx = P[v * 3 + ha], ry = P[v * 3 + hb];
       const pt = kind === "stair" ? walkToBody(R, s, v, rx, ry) : { x: rx, y: ry };
-      ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind });
+      ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind, viaDoors: pt.viaDoors || [] });
     });
     const sources = ways.map((w) => ({ ...cellsNear(R, w.x, w.y, 0.75, R.body), id: w.g }));
     const field = gridField(R, sources, { passable: R.body, levelChange: 0.35 });

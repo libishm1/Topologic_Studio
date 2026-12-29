@@ -831,6 +831,8 @@ export function egressMap(graph, { exits = [], levels = [], useWalls = true, str
   const roomList = roomWorst(base, field).map((r) => ({
     ...r,
     exitLabel: r.exit >= 0 ? base.groups[r.exit].label : null,
+    // The exit of the room's longest walk, also where part of the room reaches none.
+    reachedLabel: r.reachedExit >= 0 ? base.groups[r.reachedExit].label : null,
     at: where(r.node),
     route: Number.isFinite(r.dist) ? routeOf(field, r.node) : [],
     near: Number.isFinite(limit) && r.dist <= limit && r.dist >= limit * (1 - NEAR_LIMIT),

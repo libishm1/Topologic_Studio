@@ -1540,6 +1540,7 @@ test("exit rules K1..K3: neighbouring doors (K1), per-part separation (K2), outs
         edges: Uint32Array.from(edges),
         kinds: Uint8Array.from(kinds),
         exterior: Uint8Array.from(ext),
+        openAir: Uint8Array.from(ext), // the yards here are open ground
         blocked: new Uint8Array(edges.length / 2),
         spacing: 1,
         upAxis: "y",

@@ -1126,6 +1126,7 @@ export function buildLatticeGraph({
   let pruned = 0;
   let outEdges = edges;
   let outBlocked = blocked;
+  let overheadGrid = null;
   if (minFragment > 1 && total > 0) {
     const parent = Int32Array.from({ length: total }, (_, i) => i);
     const find = (x) => {
@@ -1156,7 +1157,7 @@ export function buildLatticeGraph({
         if (size[r] >= minFragment && !special[r]) candidateRoots.add(r);
       }
       if (candidateRoots.size) {
-        const overheadGrid = new SurfaceHeightGrid([...walkableFloors, ...allRoofs, ...extraCeilings], { up, h0, h1 });
+        overheadGrid = new SurfaceHeightGrid([...walkableFloors, ...allRoofs, ...extraCeilings], { up, h0, h1 });
         const covered = new Map();
         const inSpace = new Map();
         for (const r of candidateRoots) {
@@ -1244,6 +1245,55 @@ export function buildLatticeGraph({
     }
   }
 
+  // "In no IfcSpace" is not proof of outdoors: a corridor whose space was
+  // never drawn is the same. `openAir` is the firmer sign, for the exit rules
+  // (openFloor.js): nothing overhead, on a level where most of the rooms'
+  // floor (with no spaces, most of all floor) does have something overhead.
+  // A model without its roof therefore says nothing; null when no node does
+  // and the model has no spaces.
+  let openAir = null;
+  if (exteriorNodes || (!spaceGrid && total)) {
+    if (!overheadGrid) overheadGrid = new SurfaceHeightGrid([...walkableFloors, ...allRoofs, ...extraCeilings], { up, h0, h1 });
+    const uncovered = new Uint8Array(total);
+    const bands = new Map(); // 0.25 m of height -> [rooms' floor nodes, of them covered]
+    const bandOf = (h) => Math.round(h * 4);
+    for (let n = 0; n < total; n += 1) {
+      if (kinds[n] !== KIND_FLOOR) continue;
+      const covered = Number.isFinite(overheadGrid.minHeightAbove(points[n * 3 + h0], points[n * 3 + h1], heights[n] + 0.5));
+      if (!covered) uncovered[n] = 1;
+      if (exterior[n]) continue;
+      const b = bandOf(heights[n]);
+      let rec = bands.get(b);
+      if (!rec) bands.set(b, (rec = [0, 0]));
+      rec[0] += 1;
+      if (covered) rec[1] += 1;
+    }
+    const trusted = new Map();
+    const trusts = (b) => {
+      if (trusted.has(b)) return trusted.get(b);
+      let all = 0, covered = 0;
+      const add = (rec) => {
+        if (!rec) return;
+        all += rec[0];
+        covered += rec[1];
+      };
+      for (let d = -3; d <= 3; d += 1) add(bands.get(b + d));
+      // Ground below every room: read the lowest rooms above it.
+      if (!all) add(bands.get(Math.min(...[...bands.keys()].filter((x) => x > b))));
+      const yes = all > 0 && covered * 2 >= all;
+      trusted.set(b, yes);
+      return yes;
+    };
+    let any = false;
+    const sky = new Uint8Array(total);
+    for (let n = 0; n < total; n += 1) {
+      if (!uncovered[n] || !(exterior[n] || !spaceGrid) || !trusts(bandOf(heights[n]))) continue;
+      sky[n] = 1;
+      any = true;
+    }
+    if (any || spaceGrid) openAir = sky;
+  }
+
   const t1 = typeof performance !== "undefined" ? performance.now() : Date.now();
   let stairNodes = 0, doorNodes = 0, liftNodes = 0, escalatorNodes = 0, blockedCount = 0;
   for (let n = 0; n < total; n += 1) {
@@ -1265,6 +1315,8 @@ export function buildLatticeGraph({
     landing: landing.slice(0, total),
     // 1 on exterior floor nodes (patios, entrance aprons) kept walkable as routes but excluded from crowd start places.
     exterior,
+    // 1 where such floor is open to the sky (see above), or null; the exit rules read it.
+    openAir,
     blocked: outBlocked,
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of

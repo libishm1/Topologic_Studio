@@ -156,7 +156,7 @@ export function guidedHeadline(run, facts = {}) {
     if (!egress) return null;
     const parts = [`Farthest walk ${egress.farthest.toFixed(1)} m`];
     if (Number.isFinite(egress.deadEnds)) parts.push(`${egress.deadEnds} dead-end corridor${egress.deadEnds === 1 ? "" : "s"}`);
-    if (egress.onFoot > 0) parts.push(`a wheelchair reaches ${egress.byChair} of ${egress.onFoot} rooms`);
+    if (egress.onFoot > 0) parts.push(`a wheelchair reaches ${egress.byChair} of ${egress.onFoot} rooms${egress.cannotTell > 0 ? ` (${egress.cannotTell} cannot tell)` : ""}`);
     return `${parts.join("; ")}.`;
   }
   if (run.plan && plan) {

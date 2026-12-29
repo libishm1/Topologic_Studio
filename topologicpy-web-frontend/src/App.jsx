@@ -1097,6 +1097,8 @@ export default function App() {
         landing: local.landing,
         // Exterior floor slabs (patios, entrance aprons): walkable as routes, excluded from crowd start places (J2).
         exterior: local.exterior,
+        // Of these, open to the sky (core/openFloor.js): the exit rules tell a patio from a corridor with no space.
+        openAir: local.openAir ?? null,
         blocked: local.blocked,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
@@ -3538,6 +3540,7 @@ export default function App() {
           wallFace: graph.wallFace ? graph.wallFace.slice() : null,
           landing: graph.landing ? graph.landing.slice() : null,
           exterior: graph.exterior ? graph.exterior.slice() : null,
+          openAir: graph.openAir ? graph.openAir.slice() : null,
           blocked: graph.blocked ? graph.blocked.slice() : null,
           upAxis: graph.upAxis,
           spacing: graph.spacing,
@@ -4597,6 +4600,7 @@ export default function App() {
             deadEnds: egress.result.deadEnds?.corridors.length,
             byChair: storeys.reduce((n, s) => n + s.audit.rooms.byChair, 0),
             onFoot: storeys.reduce((n, s) => n + s.audit.rooms.onFoot, 0),
+            cannotTell: storeys.reduce((n, s) => n + (s.audit.rooms.cannotTell || 0), 0),
           }
         : null,
     });

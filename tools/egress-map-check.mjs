@@ -49,6 +49,7 @@ for (const file of models) {
     landing: built.landing,
     wallFace: built.wallFace,
     exterior: built.exterior,
+    openAir: built.openAir,
     doors: built.doorReport,
     spacing: 0.5,
     agentHeight: 0.75,

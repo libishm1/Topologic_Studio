@@ -1834,7 +1834,11 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
   const r = egress?.result;
   const fine = egress?.fine;
   const m = (x) => (Number.isFinite(x) ? `${x.toFixed(1)} m` : "none");
-  const worstRoom = r?.rooms?.find((x) => Number.isFinite(x.dist));
+  // The room the farthest walk starts in: a room with a corner cut off from the exits still has its longest walk.
+  const walkOf = (x) => x.maxReachedDist ?? -1;
+  const longest = r?.rooms?.length ? r.rooms.reduce((a, b) => (walkOf(b) > walkOf(a) ? b : a)) : null;
+  const worstRoom = longest && walkOf(longest) >= r.summary.farthest - 0.05 ? longest : null;
+  const cutOff = r ? r.rooms.filter((x) => x.unreached > 0).length : 0;
   const near = r ? r.rooms.filter((x) => x.near).length : 0;
   const singles = r ? [...r.sweep.single].sort((a, b) => b.unreachedArea - a.unreachedArea || b.farthest - a.farthest) : [];
   const cascade = r?.sweep.cascade || [];
@@ -1854,8 +1858,9 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
       {r && (
         <Notice>
           Farthest walk {m(r.summary.farthest)}
-          {worstRoom ? `, from ${worstRoom.name || "an unnamed space"} to ${worstRoom.exitLabel}` : ""}, against {m(r.limit)}; {r.rooms.length} rooms routed
-          {near ? `; ${near} within 5 % of the limit: measure them on site` : ""}.
+          {worstRoom ? `, from ${worstRoom.name || "an unnamed space"} to ${worstRoom.reachedLabel}` : ""}, against {m(r.limit)}; {r.rooms.length} rooms routed
+          {near ? `; ${near} within 5 % of the limit: measure them on site` : ""}
+          {cutOff ? `; ${cutOff} with a place that reaches no exit` : ""}.
           {singles[0]
             ? ` Closing one exit at a time, the worst is ${singles[0].label}: the farthest walk ${m(singles[0].farthest)}, ${singles[0].roomsRerouted} rooms rerouted${singles[0].unreachedArea ? `, ${Math.round(singles[0].unreachedArea)} m² left with no way out` : ""}.`
             : ""}

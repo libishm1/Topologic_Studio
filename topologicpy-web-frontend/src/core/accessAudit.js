@@ -85,6 +85,7 @@ function doorCells(R, doors) {
     // 1.0 m corridor. When the far jamb cannot be found, leave throat empty
     // (no 0.6 m disc fallback) and flag throatFound: false -> "cannot tell".
     let best = null;
+    const ownWidth = Math.max(Number(d.frameWidth) || 0, Number(d.overallWidth) || 0, (Number(d.width) || 0) + 0.14);
     for (let m = 0; m < DIRS; m += 1) {
       const a = (m * Math.PI) / DIRS;
       const ux = Math.cos(a), uy = Math.sin(a);
@@ -136,16 +137,18 @@ function doorCells(R, doors) {
           if (sign > 0) posScore = bestS;
           else negScore = bestS;
         }
-        if (!openBothSides || posScore < 1 || negScore < 1 || posScore + negScore < 3) continue;
+        // A WC hardly wider than its door has its side walls at the jambs, so
+        // each jamb is free on one side only: enough where the opening is the
+        // door's own width.
+        const needed = ownWidth > 0.14 && span <= ownWidth + 0.3 ? 2 : 3;
+        if (!openBothSides || posScore < 1 || negScore < 1 || posScore + negScore < needed) continue;
         const jambScore = posScore + negScore;
-        if (
-          !best ||
-          jambScore > best.jambScore ||
-          (jambScore === best.jambScore && span < best.span)
-        ) {
+        // The doorway is the shortest such line. A longer one with better
+        // jambs runs through the door, from wall to wall of the rooms beside it.
+        if (!best || span < best.span - 1e-9 || (span < best.span + 1e-9 && jambScore > best.jambScore)) {
           best = { ox, oy, ux, uy, vx, vy, pos, neg, span, jambScore };
         }
-        if (shift === 0 && jambScore >= 3) break;
+        if (shift === 0) break;
       }
     }
     const throat = [];
@@ -183,13 +186,32 @@ function doorCells(R, doors) {
     }
     return { declared, measured, width, frame, estimated, fromGeometry, throatFound };
   });
-  return { owner, throatOwner, throatCells, widths };
+  // Two doors in one opening share its throat: each cell belongs to the nearer.
+  const throatNearest = throatCells.map((cells, i) => {
+    const set = new Set(cells);
+    const rivals = doors
+      .map((d, j) => ({ d, j }))
+      .filter(({ d, j }) => j !== i && cellsNear(R, d.x, d.y, 0.15, R.walk).cells.some((k) => set.has(k)));
+    if (!rivals.length) return null;
+    return Int32Array.from(cells, (k) => {
+      let near = i, best = Math.hypot(...cellOffset(R, k, doors[i].x, doors[i].y));
+      for (const { d, j } of rivals) {
+        const dist = Math.hypot(...cellOffset(R, k, d.x, d.y));
+        if (dist < best) {
+          best = dist;
+          near = j;
+        }
+      }
+      return near;
+    });
+  });
+  return { owner, throatOwner, throatCells, throatNearest, widths };
 }
 
 const cellOffset = (R, k, x, y) => [R.a0 + ((k % R.w) + 0.5) * R.cell - x, R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell - y];
 
 /** Where a wheelchair may be: the passage rule away from doors, the door's own width at them, never on a stair. */
-function chairMask(R, profile, owner, doorOK, throatCells = null, { passage = profile.passage } = {}) {
+function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest = null, { passage = profile.passage } = {}) {
   const N = R.w * R.h;
   const out = new Uint8Array(N);
   for (let k = 0; k < N; k += 1) {
@@ -202,7 +224,10 @@ function chairMask(R, profile, owner, doorOK, throatCells = null, { passage = pr
   if (throatCells) {
     for (let i = 0; i < doorOK.length; i += 1) {
       if (doorOK[i]) continue;
-      for (const k of throatCells[i]) out[k] = 0;
+      // A wide enough door in the same opening stays open.
+      throatCells[i].forEach((k, c) => {
+        if (!doorOK[throatNearest?.[i]?.[c] ?? i]) out[k] = 0;
+      });
     }
   }
   return out;
@@ -345,11 +370,12 @@ function stepsOnRoute(R, field, start, profile) {
  * @param {object} opts  profile (PROFILES key or object); rooms (roomsFromSpaces, for names and areas);
  *   doors [{x, y, width (declared, m, or null), label}]; entrances [{x, y, label}] (accessible ways in:
  *   exit doors on this storey, else lifts); ways [{x, y, label, kind: "exit"|"stair"|"lift"}] (every way
- *   out a person on foot uses: exits and stair entrances); required (accessible means of egress needed, 1 or 2)
+ *   out a person on foot uses: exits and stair entrances; viaDoors: graph nodes of the doors passed to reach
+ *   it, matched to doors[].node); required (accessible means of egress needed, 1 or 2)
  */
 export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entrances = [], ways = [], required = 2, actRounds = 4 } = {}) {
   const P = typeof profile === "string" ? PROFILES[profile] : profile;
-  const { owner, throatOwner, throatCells, widths } = doorCells(R, doors);
+  const { owner, throatOwner, throatCells, throatNearest, widths } = doorCells(R, doors);
   // Three-state door classification:
   // - Estimated / geometry-measured doors: frame < limit -> fail; estimated
   //   clear >= limit -> pass (estimated); in between -> "cannot tell".
@@ -375,6 +401,8 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       }
       return "cannot tell";
     }
+    // Nor can an undecided door be shut off without its jambs: the room behind it stays undecided too.
+    if (status === "cannot tell" && !wd.throatFound) wd.unsealed = true;
     return status;
   });
   widths.forEach((wd, i) => {
@@ -383,8 +411,8 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   const hasUncertainDoor = doorStatus.some((s) => s === "cannot tell");
   const doorStrictOK = doorStatus.map((s) => s === "pass");
   const doorOptOK = doorStatus.map((s) => s !== "fail");
-  const mask = chairMask(R, P, owner, doorStrictOK, throatCells);
-  const optMask = hasUncertainDoor ? chairMask(R, P, owner, doorOptOK, throatCells) : mask;
+  const mask = chairMask(R, P, owner, doorStrictOK, throatCells, throatNearest);
+  const optMask = hasUncertainDoor ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest) : mask;
   const rule = { levelChange: P.levelChange, slope: P.slope };
   const chair = gridField(R, sourcesAt(R, entrances, mask), { passable: mask, ...rule });
   const chairOpt = hasUncertainDoor ? gridField(R, sourcesAt(R, entrances, optMask), { passable: optMask, ...rule }) : chair;
@@ -430,8 +458,13 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         }
       }
       if (hit < 0) {
+        // Entered by a door that is wide enough: a narrow cupboard door inside the room does not matter.
+        let byWideDoor = false;
+        for (let c = bestK; c >= 0 && chair.dist[bestK] - chair.dist[c] <= 2 * DOOR_REACH; c = chair.parent[c]) {
+          if (owner[c] >= 0 && doorStatus[owner[c]] === "pass") byWideDoor = true;
+        }
         for (const [i, rSet] of adjRooms) {
-          if (rSet.has(r) && bestK >= 0 && chair.dist[bestK] > 0.5) {
+          if (!byWideDoor && rSet.has(r) && bestK >= 0 && chair.dist[bestK] > 0.5) {
             hit = i;
             break;
           }
@@ -467,8 +500,8 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   // Diagnose: one rule relaxed at a time (starting from optMask so confirmed
   // failures are separated from "cannot tell" estimated doors).
   const allDoors = doors.map(() => true);
-  const relaxedDoorMask = chairMask(R, P, owner, allDoors, throatCells);
-  const relaxedPassageMask = chairMask(R, P, owner, allDoors, throatCells, { passage: 2 * BODY });
+  const relaxedDoorMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest);
+  const relaxedPassageMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest, { passage: 2 * BODY });
   const relaxed = {
     door: gridField(R, sourcesAt(R, entrances, relaxedDoorMask), { passable: relaxedDoorMask, ...rule }),
     level: gridField(R, sourcesAt(R, entrances, optMask), { passable: optMask, levelChange: 0.35 }),
@@ -517,7 +550,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
           name: name(r),
           door: i,
           at: [doors[i].x, doors[i].y],
-          measured: `${wd.width.toFixed(3)} m door; opening jambs not found`,
+          measured: `${wd.width === null ? "door not measured" : `${wd.width.toFixed(3)} m door`}; opening jambs not found`,
           required: `${P.door.toFixed(3)} m`,
         });
         continue;
@@ -594,7 +627,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   const act = [];
   const applied = { doors: doorOptOK.slice(), ramps: [] };
   const reachWith = (state) => {
-    const m = chairMask(R, P, owner, state.doors, throatCells);
+    const m = chairMask(R, P, owner, state.doors, throatCells, throatNearest);
     // A ramp at a step: the level rule waived within a metre of it (the ramp itself is the designer's).
     let waive = null;
     if (state.ramps.length) {
@@ -630,14 +663,19 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   // rather than a false "fail".
   const { label } = components(R, mask, rule);
   const labelOpt = hasUncertainDoor ? components(R, optMask, rule).label : label;
+  // A stair behind a door is a refuge only if a wheelchair gets through that door.
+  const doorAt = new Map(doors.map((d, i) => [d.node, i]));
+  const doorsAllow = (wy, ok) => (wy.viaDoors || []).every((v) => ok(doorStatus[doorAt.get(v)]));
   const reachable = ways.map((wy) => {
     const set = new Set();
+    if (!doorsAllow(wy, (s) => s === "pass")) return set;
     for (const k of cellsNear(R, wy.x, wy.y, 0.75, mask).cells) set.add(label[k]);
     return set;
   });
   const reachableOpt = hasUncertainDoor
     ? ways.map((wy) => {
         const set = new Set();
+        if (!doorsAllow(wy, (s) => s === "pass" || s === "cannot tell")) return set;
         for (const k of cellsNear(R, wy.x, wy.y, 0.75, optMask).cells) set.add(labelOpt[k]);
         return set;
       })
