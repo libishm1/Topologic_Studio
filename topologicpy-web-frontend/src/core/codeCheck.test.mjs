@@ -46,9 +46,10 @@ test("walking distance to the nearest exit entrance: the exit door below, the st
   assert.equal(r.limit, EGRESS_B.travel.unsprinklered);
 });
 
-test("on a storey with an exit door, a part that reaches it only by a stair leaves by the stair", () => {
+test("on a storey with an exit door, a part joined by interior steps walks across them to the exit door", () => {
   // Two corridors on one storey (levels say so) 1.2 m apart in height, joined
-  // only by a stair: the exit door is on the upper one.
+  // by interior steps (no other storey reached): they stay one part and walk
+  // continuously across the steps to the sole exit door.
   const nodes = [], kinds = [], edges = [];
   for (let x = 0; x < 6; x += 1) nodes.push(x, 0.75, 0), kinds.push(0);
   for (let x = 0; x < 6; x += 1) nodes.push(x, 1.95, 4), kinds.push(0);
@@ -59,9 +60,9 @@ test("on a storey with an exit door, a part that reaches it only by a stair leav
   const r = codeCheck(graph, { exits: [6], levels: [0] });
   const [storey] = r.storeys;
   assert.equal(storey.checks.find((c) => c.id === "unreached"), undefined, "every place reaches an exit");
-  assert.equal(r.travel[0], 5, "the lower corridor walks to the stair at x = 5");
+  assert.ok(r.travel[0] > 10 && Number.isFinite(r.travel[0]), "the lower corridor walks across the interior steps to the exit door");
   assert.equal(r.travel[11], 5, "the upper one to the door at x = 0");
-  assert.equal(storey.exits, 2);
+  assert.equal(storey.exits, 1, "interior steps within one storey do not count as a second exit");
 });
 
 test("too far, too few exits and exits too close fail; sprinklers relax the limits", () => {

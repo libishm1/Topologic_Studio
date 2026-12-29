@@ -7,7 +7,7 @@
  */
 import { egressMap, prepareEgress, exitField } from "./egressMap.js";
 import { compareFields, fastMarching, gridField, storeyRaster, widthClasses, WIDTH_CLASSES, cellsNear } from "./floorRaster.js";
-import { auditStorey, stairWidths } from "./accessAudit.js";
+import { auditStorey, snapStairToBody, stairWidths } from "./accessAudit.js";
 import { roomsFromSpaces } from "./sprinklers.js";
 import { storeysOf } from "./codeCheck.js";
 const KIND_DOOR = 2;
@@ -75,15 +75,21 @@ function distanceImage(R, dist, limit) {
   return out;
 }
 
-/** RGBA for the audit: green where a wheelchair goes, darker where it can turn; amber on foot only; red reached by neither. */
+/** RGBA for the audit: green where a wheelchair goes, darker where it can turn; blue where width is estimated (cannot tell); amber on foot only; red reached by neither. */
 function accessImage(R, audit) {
   const N = R.w * R.h;
   const out = new Uint8ClampedArray(N * 4);
-  const chair = audit.fields.chair.dist, foot = audit.fields.foot.dist;
+  const chair = audit.fields.chair.dist;
+  const chairOpt = audit.fields.chairOpt?.dist;
+  const foot = audit.fields.foot.dist;
+  const ctRooms = audit.reached?.cannotTell;
   for (let k = 0; k < N; k += 1) {
     if (!R.walk[k]) continue;
     let c;
-    if (Number.isFinite(chair[k])) c = audit.turn[k] ? [21, 128, 61] : [74, 222, 128];
+    const inCtRoom = ctRooms && R.room[k] >= 0 && ctRooms.has(R.room[k]);
+    if (inCtRoom) c = [14, 165, 233];
+    else if (Number.isFinite(chair[k])) c = audit.turn[k] ? [21, 128, 61] : [74, 222, 128];
+    else if (chairOpt && Number.isFinite(chairOpt[k])) c = [14, 165, 233];
     else if (Number.isFinite(foot[k])) c = [245, 158, 11];
     else if (R.body[k]) c = [220, 38, 38];
     else c = [203, 213, 225];
@@ -107,9 +113,37 @@ export function runFine(graph, opts, geometry, roomList, names) {
   const graphField = exitField(base);
   const floors = base.floors;
   const declared = opts.doorWidth || new Float32Array(n);
+  const frameWidths = opts.doorFrameWidth || null;
+  const estimatedFlags = opts.doorEstimated || null;
   const storeys = [];
   const nodeWidth = new Float32Array(n);
   const images = [];
+  // When a real stair entrance starts inside the stair's own raster footprint
+  // (zero R.body cells within 0.75 m), walk outward on unblocked same-storey
+  // graph edges first (never crossing a party wall) to find the nearest
+  // walkable R.body landing point, falling back to raster stair flood.
+  const walkToBody = (R, s, v, x0, y0) => {
+    if (cellsNear(R, x0, y0, 0.75, R.body).cells.length) return { x: x0, y: y0 };
+    const seen = new Set([v]);
+    const q = [[v, 0]];
+    for (let head = 0; head < q.length; head += 1) {
+      const [u, d] = q[head];
+      if (d > 3.0) continue;
+      if (u !== v) {
+        const ux = P[u * 3 + ha], uy = P[u * 3 + hb];
+        const i = Math.floor((ux - R.a0) / R.cell), j = Math.floor((uy - R.b0) / R.cell);
+        if (i >= 0 && j >= 0 && i < R.w && j < R.h && R.body[j * R.w + i]) return { x: ux, y: uy };
+      }
+      for (let k = base.indptr[u]; k < base.indptr[u + 1]; k += 1) {
+        if (base.blocked && base.blocked[base.edgeIds[k]]) continue;
+        const w = base.neighbours[k];
+        if (seen.has(w) || base.storeyOf[w] !== s) continue;
+        seen.add(w);
+        q.push([w, d + base.lengths[base.edgeIds[k]]]);
+      }
+    }
+    return snapStairToBody(R, x0, y0);
+  };
   for (let s = 0; s < floors.length; s += 1) {
     const level = floors[s];
     const seeds = [];
@@ -119,7 +153,12 @@ export function runFine(graph, opts, geometry, roomList, names) {
     if (!R) continue;
     // Sources: this storey's exit entrances (exit doors, stair entrances), each from the plan point of its nodes.
     const ways = [];
-    base.groupOf[s].forEach((g, v) => ways.push({ x: P[v * 3 + ha], y: P[v * 3 + hb], g, kind: base.groups[g].kind === "door" ? "exit" : "stair" }));
+    base.groupOf[s].forEach((g, v) => {
+      const kind = base.groups[g].kind === "door" ? "exit" : "stair";
+      const rx = P[v * 3 + ha], ry = P[v * 3 + hb];
+      const pt = kind === "stair" ? walkToBody(R, s, v, rx, ry) : { x: rx, y: ry };
+      ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind });
+    });
     const sources = ways.map((w) => ({ ...cellsNear(R, w.x, w.y, 0.75, R.body), id: w.g }));
     const field = gridField(R, sources, { passable: R.body, levelChange: 0.35 });
     let far = 0, farAt = -1, sum = 0, count = 0, none = 0;
@@ -152,7 +191,21 @@ export function runFine(graph, opts, geometry, roomList, names) {
     }
     // The audit.
     const doors = [];
-    for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] === KIND_DOOR) doors.push({ x: P[v * 3 + ha], y: P[v * 3 + hb], width: declared[v] > 0 ? declared[v] : null, label: opts.doorNames?.[v] || null, node: v });
+    for (let v = 0; v < n; v += 1) {
+      if (storeyOf[v] === s && kinds[v] === KIND_DOOR) {
+        const fw = frameWidths && frameWidths[v] > 0 ? frameWidths[v] : null;
+        const est = Boolean(estimatedFlags && estimatedFlags[v]);
+        doors.push({
+          x: P[v * 3 + ha],
+          y: P[v * 3 + hb],
+          width: declared[v] > 0 ? declared[v] : null,
+          frameWidth: fw,
+          widthEstimated: est,
+          label: opts.doorNames?.[v] || null,
+          node: v,
+        });
+      }
+    }
     const stairList = stairWidths(R);
     const lifts = [];
     for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] === KIND_LIFT) lifts.push({ x: P[v * 3 + ha], y: P[v * 3 + hb], kind: "lift" });
@@ -162,8 +215,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
       ...ways.filter((w) => w.kind === "exit"),
       ...ways.filter((w) => w.kind === "stair").map((w) => {
         let width = null, best = Infinity;
+        const sx = w.rawX ?? w.x, sy = w.rawY ?? w.y;
         for (const st of stairList) {
-          const d = Math.hypot(st.x - w.x, st.y - w.y);
+          const d = Math.hypot(st.x - sx, st.y - sy);
           if (d < best && d < 6) {
             best = d;
             width = st.width;

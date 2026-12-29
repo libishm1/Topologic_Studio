@@ -769,15 +769,28 @@ export function simulateCrowd(graph, opts = {}) {
   const isExit = new Uint8Array(n);
   for (const e of exits) if (e >= 0) isExit[e] = 1;
 
-  // Where people are: indoor walkable nodes that reach an exit (not doors,
-  // stairs, lifts or exterior slabs), as many as the floor's area holds at the
-  // occupant area. Exterior slabs stay walkable as routes in the graph.
+  // Where people are: indoor regular floor cells that reach an exit (not doors,
+  // stairs, lifts, escalators, wall-face hugWalls nodes, stair landings, or
+  // exterior slabs), as many as the floor's area holds at the occupant area.
+  // Wall-face, landing, and exterior nodes stay walkable as routes (P3-04).
   const exterior = excludeStart ?? graph.exterior ?? null;
+  const wallFace = graph.wallFace || null;
+  const landing = graph.landing || null;
+  const areaWeight = graph.areaWeight || null;
   const rand = random(seed);
   const places = [];
   let unreached = 0;
   for (let v = 0; v < n; v += 1) {
-    if (kinds[v] === KIND_DOOR || kinds[v] === KIND_STAIR || kinds[v] === KIND_LIFT || isExit[v] || exterior?.[v]) continue;
+    if (
+      kinds[v] !== KIND_FLOOR ||
+      wallFace?.[v] ||
+      landing?.[v] ||
+      (areaWeight && !(areaWeight[v] > 0)) ||
+      isExit[v] ||
+      exterior?.[v]
+    ) {
+      continue;
+    }
     if (Number.isFinite(dist[v])) places.push(v);
     else unreached += 1;
   }
@@ -790,14 +803,30 @@ export function simulateCrowd(graph, opts = {}) {
     const taken = new Uint8Array(n);
     grouped = { at: [], group: [] };
     groups.forEach((g, k) => {
-      const own = [...new Set(g.nodes)].filter((v) => v >= 0 && v < n && usable[v] && !taken[v]);
-      const count = Math.min(g.count ?? own.length, own.length);
-      short += Math.max(0, (g.count ?? own.length) - count);
-      for (let i = 0; i < count; i += 1) {
-        const j = i + Math.floor(rand() * (own.length - i));
-        [own[i], own[j]] = [own[j], own[i]];
-        taken[own[i]] = 1;
-        grouped.at.push(own[i]);
+      const unique = [...new Set(g.nodes)].filter((v) => v >= 0 && v < n && !taken[v]);
+      const primary = unique.filter((v) => usable[v]);
+      // A group placed by the caller keeps its people: prefer ordinary floor
+      // nodes first, then fill any shortfall from the other reachable nodes
+      // it was given (9B, CR-1).
+      const fallback = unique.filter((v) => !usable[v] && Number.isFinite(dist[v]) && !isExit[v] && kinds[v] !== KIND_DOOR);
+      const avail = primary.length + fallback.length;
+      const want = g.count ?? avail;
+      const count = Math.min(want, avail);
+      short += Math.max(0, want - count);
+      const takePrimary = Math.min(count, primary.length);
+      for (let i = 0; i < takePrimary; i += 1) {
+        const j = i + Math.floor(rand() * (primary.length - i));
+        [primary[i], primary[j]] = [primary[j], primary[i]];
+        taken[primary[i]] = 1;
+        grouped.at.push(primary[i]);
+        grouped.group.push(k);
+      }
+      const takeFallback = count - takePrimary;
+      for (let i = 0; i < takeFallback; i += 1) {
+        const j = i + Math.floor(rand() * (fallback.length - i));
+        [fallback[i], fallback[j]] = [fallback[j], fallback[i]];
+        taken[fallback[i]] = 1;
+        grouped.at.push(fallback[i]);
         grouped.group.push(k);
       }
     });
