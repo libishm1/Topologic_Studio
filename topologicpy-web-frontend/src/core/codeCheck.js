@@ -1634,7 +1634,7 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
     if (hasLeafProp && d.leafM !== null && !Number.isFinite(d.leafM)) return { status: "missing", clear: null, frame: null, estimated: false };
     const clear = Number.isFinite(d.leafM) ? d.leafM : Number.isFinite(d.widthM) ? d.widthM : null;
     if (clear === null) return { status: "missing", clear: null, frame: null, estimated: false };
-    const rawFrame = Number.isFinite(d.frameWidthM) ? d.frameWidthM : Number.isFinite(d.overallWidthM) ? d.overallWidthM / leaves : null;
+    const rawFrame = Number.isFinite(d.frameWidthM) ? d.frameWidthM : Number.isFinite(d.overallWidthM) ? d.overallWidthM * (d.leafShare > 0 ? d.leafShare : 1 / leaves) : null;
     const estimated = Boolean(d.widthEstimated);
     if (estimated) {
       if (rawFrame !== null && rawFrame < doorLimit - 1e-6) return { status: "fail", clear, frame: rawFrame, estimated: true };

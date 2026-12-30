@@ -343,3 +343,21 @@ test("one leaf that swings both ways, and a pair that slides open together, are 
   assert.equal(doors("DOUBLE_SWING_LEFT"), doors("SINGLE_SWING_LEFT"));
   assert.notEqual(doors("DOUBLE_SWING_LEFT"), "fail");
 });
+
+test("a door's clear width uses the frame and leaf sizes the file states", () => {
+  const read = (sets, { own = [], width = 1.8, operation = "DOUBLE_DOOR_SINGLE_SWING" } = {}) => {
+    const lines = { 10: { OverallWidth: { value: width } }, 30: { RelatedObjects: [ref(10)], RelatingType: ref(31) }, 31: { OperationType: E(operation), HasPropertySets: sets.map((_, i) => ref(50 + i)) } };
+    sets.forEach((set, i) => (lines[50 + i] = Object.fromEntries(Object.entries(set).map(([k, v]) => [k, { value: v }]))));
+    const d = ifcSemantics(mockApi(lines, { 2: [30], 4: [10] }), 0, W).doors[0];
+    return [+d.leafM.toFixed(3), +d.widthM.toFixed(3), d.sizesStated, d.widthEstimated];
+  };
+  const leaf = (PanelDepth, PanelWidth) => ({ PanelDepth, PanelWidth });
+  // The KIT institute's double doors: 1.80 m, a 50 mm frame, two 40 mm leaves.
+  assert.deepEqual(read([{ LiningThickness: 0.05 }, leaf(0.04, 0.5), leaf(0.04, 0.5)]), [0.81, 1.62, true, true]);
+  assert.deepEqual(read([{ LiningThickness: 0.03 }, leaf(0.035, 0.5), leaf(0.035, 0.5)]), [0.835, 1.67, true, true], "a thinner frame leaves more");
+  assert.deepEqual(read([{ LiningThickness: 0.05 }, leaf(0.04, 0.7), leaf(0.04, 0.3)]), [1.15, 1.62, true, true], "the wider leaf is the one to open");
+  assert.deepEqual(read([{ LiningThickness: 0.05 }]), [0.81, 1.62, false, true], "no leaf given: assumed, and said so");
+  assert.deepEqual(read([{}, {}]), [0.81, 1.62, false, true], "sets with nothing in them");
+  assert.deepEqual(read([{ LiningThickness: 0.9 }, leaf(0.9, 0.5)]), [0.81, 1.62, false, true], "sizes no door has are not used");
+  assert.deepEqual(read([{ LiningThickness: 0.05 }, leaf(0.04, 1)], { width: 0.9, operation: "SINGLE_SWING_LEFT" }), [0.76, 0.76, true, true]);
+});

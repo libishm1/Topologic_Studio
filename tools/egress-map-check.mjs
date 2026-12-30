@@ -16,6 +16,7 @@ import { buildLatticeGraph, floorLevels } from "../topologicpy-web-frontend/src/
 import { exitDoors } from "../topologicpy-web-frontend/src/core/ifcSemantics.js";
 import { outdoorSpaces } from "../topologicpy-web-frontend/src/core/outdoorSpaces.js";
 import { EGRESS_B } from "../topologicpy-web-frontend/src/core/codeCheck.js";
+import { accessDoorWidthMeta } from "../topologicpy-web-frontend/src/core/doorMeta.js";
 import { rooms, runFine, runMap } from "../topologicpy-web-frontend/src/core/egressRun.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -83,26 +84,8 @@ for (const file of models) {
     levels = groups.filter((g) => g.n >= 50).map((g) => g.best);
   }
   const names = new Map((geo.semantics?.spaces || []).map((s) => [s.id, s.longName || s.name]));
-  const semById = new Map((geo.semantics?.doors || []).map((d) => [d.id, d]));
-  const doorWidth = new Float32Array(n);
-  const doorFrameWidth = new Float32Array(n);
-  const doorEstimated = new Uint8Array(n);
-  for (const d of graph.doors || []) {
-    if (!(d.node >= 0)) continue;
-    const sem = semById.get(d.itemId);
-    const semClear = sem && (sem.leafM > 0 ? sem.leafM : sem.widthM > 0 ? sem.widthM : 0);
-    if (semClear > 0) {
-      const leaves = sem.leaves > 1 ? sem.leaves : 1;
-      doorWidth[d.node] = semClear;
-      if (sem.overallWidthM > 0) doorFrameWidth[d.node] = sem.overallWidthM / leaves;
-      if (sem.widthEstimated) doorEstimated[d.node] = 1;
-    } else if (d.width > 0) {
-      doorFrameWidth[d.node] = d.width;
-      doorWidth[d.node] = Math.max(0, d.width - 0.14);
-      doorEstimated[d.node] = 1;
-    }
-  }
-  const opts = { exits: exitNodes, levels, useWalls: true, limit: EGRESS_B.travel.unsprinklered, sprinklered: false, occupantArea: EGRESS_B.occupantArea.value, doorWidth, doorFrameWidth, doorEstimated, profile, cell, fastMarching: true };
+  const doorMeta = accessDoorWidthMeta(graph, geo.semantics);
+  const opts = { exits: exitNodes, levels, useWalls: true, limit: EGRESS_B.travel.unsprinklered, sprinklered: false, occupantArea: EGRESS_B.occupantArea.value, ...doorMeta, profile, cell, fastMarching: true };
   console.log(`\n${name}: ${n} nodes, ${exitNodes.length} exit nodes, ${levels.length} storeys, ${geo.spaces.length} spaces`);
   const t0 = performance.now();
   const roomList = rooms(geo, names, "y");

@@ -106,6 +106,20 @@ export function ifcSemantics(api, modelID, W) {
     return word && word !== "NOTDEFINED" && word !== "USERDEFINED" ? word : null;
   };
   const operationOf = (id, door) => said(door.OperationType) ?? (typeOf.has(id) ? said(line(typeOf.get(id))?.OperationType) : null);
+  // The frame and leaf sizes, where the file states them: IfcDoorLiningProperties
+  // and IfcDoorPanelProperties on the door's type (or, rarely, on the door).
+  const partsOf = (id) => {
+    const lining = [], leaf = [], share = [];
+    for (const p of [...(ownSets.get(id) || []), ...(typeOf.has(id) ? line(typeOf.get(id))?.HasPropertySets || [] : []).map(val)]) {
+      const set = line(p);
+      if (val(set?.LiningThickness) > 0) lining.push(metres(val(set.LiningThickness)));
+      if (val(set?.PanelDepth) > 0) leaf.push(metres(val(set.PanelDepth)));
+      if (val(set?.PanelWidth) > 0) share.push(val(set.PanelWidth));
+    }
+    // Two leaves that make up the door: the wider one is the one to open.
+    const whole = share.length === 2 && Math.abs(share[0] + share[1] - 1) < 0.05;
+    return { lining: lining[0] ?? null, leaf: leaf.length ? Math.max(...leaf) : null, share: whole ? Math.max(...share) : null };
+  };
   const doors = ids(W.IFCDOOR).map((id) => {
     const door = line(id);
     const operation = operationOf(id, door);
@@ -122,9 +136,9 @@ export function ifcSemantics(api, modelID, W) {
       width,
       height,
       // OverallWidth is the frame's; the clear width (code checks, door flow)
-      // takes off a 50 mm lining each side and, for swinging leaves, 40 mm per
-      // leaf standing open. An estimate: the file gives no lining data here.
-      ...clearWidth(metres(width), operation),
+      // takes off the lining each side and, for swinging leaves, the thickness
+      // of each leaf standing open: the file's sizes, else 50 and 40 mm.
+      ...clearWidth(metres(width), operation, partsOf(id)),
       overallWidthM: metres(width),
       heightM: metres(height),
       exit,
@@ -1021,15 +1035,30 @@ export function pairOfLeaves(operation) {
 }
 
 /**
- * A door's estimated clear width from its OverallWidth (m) and OperationType:
- * {widthM, leafM, leaves, widthEstimated}. Double doors also give the clear
- * width of one leaf (leafM), which the codes check (IBC and SBC 1010.1.1).
+ * A door's clear width from its OverallWidth (m) and OperationType: {widthM,
+ * leafM, leaves, leafShare, widthEstimated, sizesStated}. Double doors also give
+ * the clear width of one leaf (leafM), which the codes check (IBC and SBC
+ * 1010.1.1). `parts` holds the frame's and the leaf's thickness (m) and the wider
+ * leaf's share of the door, where the file states them. The width stays an
+ * estimate even then: where the open leaf stops, and its hinges, are not given.
  */
-export function clearWidth(overall, operation) {
-  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, widthEstimated: false };
+export function clearWidth(overall, operation, { lining = null, leaf = null, share = null } = {}) {
+  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, leafShare: 1, widthEstimated: false, sizesStated: false };
   const op = String(operation || "").toUpperCase();
   const leaves = pairOfLeaves(op) ? 2 : 1;
   const swing = !/SLIDING|FOLDING|ROLLING|REVOLVING/.test(op);
-  const clear = Math.max(0, overall - 2 * DOOR_LINING - (swing ? leaves * DOOR_LEAF : 0));
-  return { widthM: clear, leafM: leaves > 1 ? clear / leaves : clear, leaves, widthEstimated: true };
+  // A frame or a leaf thicker than these is a slip in the file, not a door.
+  const frame = lining > 0 && lining <= 0.25 ? lining : null;
+  const thick = leaf > 0 && leaf <= 0.15 ? leaf : null;
+  const inner = overall - 2 * (frame ?? DOOR_LINING);
+  const open = swing ? (thick ?? DOOR_LEAF) : 0;
+  const leafShare = leaves > 1 ? (share >= 0.5 && share < 1 ? share : 0.5) : 1;
+  return {
+    widthM: Math.max(0, inner - leaves * open),
+    leafM: Math.max(0, inner * leafShare - open),
+    leaves,
+    leafShare,
+    widthEstimated: true,
+    sizesStated: frame !== null && (!swing || thick !== null),
+  };
 }
