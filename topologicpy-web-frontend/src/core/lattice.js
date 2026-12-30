@@ -699,9 +699,11 @@ export function buildLatticeGraph({
     const h = samples.h[n];
     if (sectionFor(h).inside(x, y)) return false;
     // Standing headroom under roof shells (drops sealed attic/eave crawlspaces
-    // whose roof sits below minHeadroom, e.g. KIT Dachboden-1/2).
+    // whose roof sits below minHeadroom, e.g. KIT Dachboden-1/2). Searched from
+    // just above the feet: from below them, the roof slab under a terrace's own
+    // paving was taken for its ceiling and the terrace lost its floor.
     if (roofGrid && !samples.exempt[n]) {
-      const ry = roofGrid.minHeightAbove(x, y, h - 0.3);
+      const ry = roofGrid.minHeightAbove(x, y, h + 0.05);
       if (Number.isFinite(ry) && ry - h < minHeadroom) return false;
     }
     // Storey-level check: when declared storeys are present, non-landing /
@@ -1648,7 +1650,9 @@ function stairCoreBoxes(stairs, up, h0, h1, pad = 0.5) {
  * touching stair cores, and small intermediate landing groups that do not
  * match a declared `IfcBuildingStorey` elevation are dropped before groups
  * within `gap` are merged, so a landing half way up cannot create a phantom
- * storey or chain two storeys into one. Ascending.
+ * storey or chain two storeys into one. Two floors the file declares as
+ * storeys of their own, at least `apart` from each other, are never merged: a
+ * split-level building's half storeys chained into one. Ascending.
  */
 export function floorLevels(
   meshes,
@@ -1662,6 +1666,7 @@ export function floorLevels(
     storeys = null,
     storeyElevations = null,
     storeyTol = 0.5,
+    apart = 1.0,
   } = {},
 ) {
   const up = axisIndex(upAxis);
@@ -1732,11 +1737,11 @@ export function floorLevels(
   }
   samples.sort((x, y) => x[0] - y[0]);
   // Group by height, then keep the groups big enough to be floors.
-  const group = (items, within) => {
+  const group = (items, within, separate = null) => {
     const out = [];
     for (const [h, w, outW] of items) {
       const g = out[out.length - 1];
-      if (g && h - g.top <= within) {
+      if (g && h - g.top <= within && !separate?.(g.top, h)) {
         g.sum += h * w;
         g.area += w;
         g.outside += outW;
@@ -1771,5 +1776,14 @@ export function floorLevels(
     }
     return area >= relThreshold;
   });
-  return group(floors, gap).map(([h]) => h);
+  const declaredAs = (h) => {
+    let best = null;
+    for (const e of declared) if (Math.abs(h - e) <= storeyTol && (best === null || Math.abs(h - e) < Math.abs(h - best))) best = e;
+    return best;
+  };
+  const ownStoreys = (a, b) => {
+    const p = declaredAs(a), q = declaredAs(b);
+    return p !== null && q !== null && p !== q && b - a >= apart;
+  };
+  return group(floors, gap, declared.length > 1 ? ownStoreys : null).map(([h]) => h);
 }

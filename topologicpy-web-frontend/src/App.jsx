@@ -4629,6 +4629,7 @@ export default function App() {
             byChair: storeys.reduce((n, s) => n + s.audit.rooms.byChair, 0),
             onFoot: storeys.reduce((n, s) => n + s.audit.rooms.onFoot, 0),
             cannotTell: storeys.reduce((n, s) => n + (s.audit.rooms.cannotTell || 0), 0),
+            notMeasured: storeys.reduce((n, s) => n + (s.audit.notMeasured?.length || 0), 0),
           }
         : null,
     });

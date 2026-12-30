@@ -144,6 +144,39 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
   return { patches, ramp, landing };
 }
 
+const RAMPS = new WeakMap();
+
+/**
+ * A stairs mesh that is really a ramp (an IfcRamp is extracted with the
+ * stairs): its sloping and level walking surfaces, or null for a staircase.
+ * A ramp has more sloping surface than treads. Kept per mesh, as each storey's
+ * measuring grid asks again.
+ *
+ * @returns {{ramp: object, landing: object}|null}  meshes, as stairPatches gives them
+ */
+export function rampOf(mesh, { up, h0, h1, minUp = Math.cos((15 * Math.PI) / 180), level = 0.02, minArea = 0.5 }) {
+  if (!mesh?.positions || !mesh?.indices) return null;
+  const known = RAMPS.get(mesh);
+  if (known && known.up === up) return known.found;
+  const p = mesh.positions, ix = mesh.indices;
+  let sloping = 0;
+  for (let t = 0; t + 2 < ix.length; t += 3) {
+    const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
+    if (Math.max(p[a + up], p[b + up], p[c + up]) - Math.min(p[a + up], p[b + up], p[c + up]) <= level) continue;
+    const u = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], v = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const len = Math.hypot(n[0], n[1], n[2]);
+    if (len && n[up] / len >= minUp) sloping += len / 2;
+  }
+  let found = null;
+  if (sloping >= minArea) {
+    const { patches, ramp, landing } = stairPatches([mesh], { up, h0, h1, minUp, level });
+    if (sloping > patches.reduce((s, q) => s + q.area, 0)) found = { ramp, landing };
+  }
+  RAMPS.set(mesh, { up, found });
+  return found;
+}
+
 /** Plan distance from point (px, py) to triangle [[ax,ay],[bx,by],[cx,cy]]. */
 function pointTriangle(px, py, [[ax, ay], [bx, by], [cx, cy]]) {
   const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);

@@ -1913,10 +1913,18 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
   );
 }
 
+/** The rooms a storey's one measuring grid could not take in, in words: their floor is too far off its height. */
+function notMeasuredText(rooms) {
+  if (!rooms?.length) return "";
+  const names = rooms.map((r) => r.name).filter(Boolean);
+  const which = names.length ? ` (${names.slice(0, 4).join(", ")}${names.length > 4 ? ", and others" : ""})` : "";
+  return ` Not measured: ${rooms.length} room${rooms.length === 1 ? "" : "s"}${which} more than 0.35 m above or below this storey's main floor.`;
+}
+
 /** The wheelchair audit and accessible means of egress (core/accessAudit.js), from the fine grid. */
 export function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
   const fine = egress?.fine;
-  const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0);
+  const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0 || s.audit.notMeasured?.length);
   const issues = storeys.flatMap((s) => s.audit.issues.map((i) => ({ ...i, storeyLabel: s.label || "" })));
   const act = storeys.flatMap((s) => s.audit.act);
   const stale = fine && fine.profile !== settings.accessProfile;
@@ -1968,6 +1976,7 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
                 {s.audit.bothLeaves?.byChair > s.audit.rooms.byChair
                   ? ` With both leaves of its double doors open, it reaches ${s.audit.bothLeaves.byChair} rooms; the codes want one leaf to be wide enough on its own.`
                   : ""}
+                {notMeasuredText(s.audit.notMeasured)}
               </p>
             );
           })}
