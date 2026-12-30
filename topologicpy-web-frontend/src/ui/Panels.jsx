@@ -15,6 +15,7 @@ import { RL_MAX_STEPS } from "../core/rl.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowd.js";
+import { afterFireText } from "../core/afterFire.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
 import { DEFAULT_SETTINGS, PLAN_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state/useStudio.js";
 import { FIRE_CLASSES, FIRE_CLASS_KEYS, waterResponse } from "../core/fireClasses.js";
@@ -887,6 +888,11 @@ export function ExtinguisherLayout({ plan, busy, onRedo }) {
           ))}
         </ul>
       )}
+      {(check?.notes || []).filter((n) => /class A rating/.test(n)).map((n) => (
+        <p key={n} className="field__hint">
+          {n[0].toUpperCase() + n.slice(1)}.
+        </p>
+      ))}
       <Button size="sm" onClick={onRedo}>
         Place again
       </Button>
@@ -914,7 +920,11 @@ export function ExtinguisherAttempt({ attempt }) {
       {attempt.attempted !== false && Number.isFinite(t.tS) && (
         <p className="field__hint">
           Sets off at {s(attempt.tGo)} ({cue}), reaches the extinguisher at {s(attempt.tGo + (t.toExtinguisher || 0))}, readies it, and starts at {s(t.tS)}
-          {Number.isFinite(attempt.hrr) ? ` against ${kwText(attempt.hrr)}` : ""}
+          {attempt.capacity?.units === "m²" && Number.isFinite(attempt.burningArea)
+            ? ` against ${attempt.burningArea.toFixed(2)} m² of burning liquid`
+            : Number.isFinite(attempt.hrr)
+              ? ` against ${kwText(attempt.hrr)}`
+              : ""}
           {attempt.capacity?.units === "kW"
             ? `; the unit puts out up to ${kwText(attempt.capacity.low)} for sure and nothing above ${kwText(attempt.capacity.high)}`
             : attempt.capacity?.units === "m²"
@@ -927,11 +937,12 @@ export function ExtinguisherAttempt({ attempt }) {
       {attempt.late && <p className="field__hint">The run ended at {s(attempt.horizon)}, before the attack: its last heat release is used.</p>}
       <ul className="code-list">
         {(attempt.reasons || []).map((r, i) => (
-          <li key={i} data-tone={r.status === "pass" ? "ok" : r.status === "fail" ? "warn" : "plan"}>
+          <li key={i} data-tone={r.status === "failure" ? "warn" : "plan"}>
             {r.text.replace(/ at t_s\b/g, " when the attack starts").replace(/\bt_s\b/g, "the attack's start")}
           </li>
         ))}
       </ul>
+      {attempt.notes?.length > 0 && <p className="field__hint">Taken for this: {attempt.notes.join("; ")}.</p>}
       <p className="field__hint">The fire: {attempt.source}. Its size a rating can put out is uncertain (0.2 to 0.45 MW per A unit, and the operator), so the answer is put out, not put out, or cannot tell between.</p>
     </div>
   );
@@ -1634,7 +1645,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {swatch("out", "out")}
                 {result.inside > 0 && swatch("inside", "still inside")}
               </p>
-              <Notice tone={result.cutOff > 0 || result.outThroughFire > 0 ? "warning" : "neutral"}>
+              <Notice tone={result.cutOff > 0 || result.outThroughFire > 0 || result.afterFire > 0 ? "warning" : "neutral"}>
                 {result.people.toLocaleString()} people, one per {settings.perfOccupantArea} m² of walkable floor
                 {result.capped ? " (capped)" : ""}: the last is out at {Math.round(result.lastOut)} s
                 {result.inside > 0 ? `, ${result.inside} still inside when the walk stopped` : ""}, by{" "}
@@ -1649,6 +1660,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {Number.isFinite(result.shelter) ? ` Each gathering place holds ${result.shelter}; ${Array.from(result.goneAt).filter(Number.isFinite).length} leave a full one.` : ""}
                 {result.cutOff > 0 ? ` ${result.cutOff} cut off by the fire stay where they are.` : ""}
                 {result.outThroughFire > 0 ? ` ${result.outThroughFire} got out only through places the fire had already made untenable: not safely out.` : ""}
+                {result.afterFire > 0 ? ` ${afterFireText(result)}` : ""}
               </Notice>
               {crowd.runs && <RunsRange runs={crowd.runs} />}
               {crowd.gpu && <p className="field__hint">Moved and drawn on the GPU: {crowd.gpu}.</p>}

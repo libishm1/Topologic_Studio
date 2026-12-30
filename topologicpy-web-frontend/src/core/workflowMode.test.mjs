@@ -206,3 +206,10 @@ test("the Results card says how many got out only through untenable places, with
   assert.equal(summarizeResults({ crowdResult: { ...crowd, outThroughFire: 0 } }).peopleCutOffLabel, "0 of 41 (0%)");
   assert.equal(summarizeResults({}).outThroughFireCount, 0);
 });
+
+test("the Results card says when people were still walking as the fire run ended", () => {
+  const crowd = { lastOut: 96, people: 143, cutOff: 0, inside: 0, trapped: 0, outThroughFire: 0, fireEnds: 60, afterFire: 59 };
+  assert.match(summarizeResults({ crowdResult: crowd }).afterFireNote, /^The fire run ended at 60 s, with 59 people still on the way out/);
+  assert.equal(summarizeResults({ crowdResult: { ...crowd, afterFire: 0 } }).afterFireNote, "");
+  assert.equal(summarizeResults({}).afterFireNote, "");
+});
