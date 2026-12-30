@@ -623,9 +623,10 @@ export function trainSafeRl(graph, {
   let shortest = Infinity;
   for (const x of exits) shortest = Math.min(shortest, fireFree[x]);
   if (!exact) {
-    const reachable = exitHops(graph, { exits, blocked })[start] < NEVER;
-    if (!reachable) notes.push("The exit cannot be reached from the start without crossing a wall.");
-    else if (!ig) notes.push(`The exit is more than ${H} moves away; raise the step limit.`);
+    const hops = exitHops(graph, { exits, blocked })[start];
+    if (!(hops < NEVER)) notes.push("The exit cannot be reached from the start without crossing a wall.");
+    // Too far even with no fire: the step limit is what stops it, not the fire.
+    else if (!ig || hops > H) notes.push(`The exit is more than ${H} moves away; raise the step limit.`);
     else notes.push("No route escapes this fire within the step limit: it reaches or cuts off every exit before any path can.");
   } else if (!r.reachedExit) {
     notes.push(`An escape exists (${exact.moves} moves) but the policy did not find it; train for more episodes.`);

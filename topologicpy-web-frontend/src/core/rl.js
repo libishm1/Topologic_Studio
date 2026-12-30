@@ -304,7 +304,8 @@ export function qLearningPath(graph, start, exit, {
   }
   const escapeSteps = earliestEscape(graph, start, exit, ignite, maxSteps, blocked);
   let note = null;
-  if (escapeSteps === null && !timed) note = `The exit is more than ${maxSteps} moves away; raise the step limit.`;
+  // Too far even with no fire: the step limit is what stops it, not the fire.
+  if (escapeSteps === null && (!timed || earliestEscape(graph, start, exit, null, maxSteps, blocked) === null)) note = `The exit is more than ${maxSteps} moves away; raise the step limit.`;
   else if (escapeSteps === null) note = "No route escapes this fire within the step limit: it reaches or cuts off the exit before any path can.";
   else if (!reachedExit) note = `An escape exists (${escapeSteps} moves) but the policy did not find it; train for more episodes.`;
 
