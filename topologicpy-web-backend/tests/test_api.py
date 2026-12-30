@@ -109,6 +109,42 @@ class TestGraphImport:
         assert not route["found"]
         assert "separate parts" in route["note"]
 
+    def test_dwellings_with_a_wall_between_them_are_separate_parts(self, client):
+        """The links a wall blocks are uploaded too; they do not join the parts."""
+        n = 6
+        pts = [[ox + i * 0.5, j * 0.5, 0.0] for ox in (0.0, 3.0) for j in range(n) for i in range(n)]
+        edges, blocked = [], []
+        for base in (0, n * n):
+            for j in range(n):
+                for i in range(n):
+                    k = base + j * n + i
+                    if i < n - 1:
+                        edges.append([k, k + 1])
+                    if j < n - 1:
+                        edges.append([k, k + n])
+        blocked = [0] * len(edges)
+        for j in range(n):
+            edges.append([j * n + n - 1, n * n + j * n])
+            blocked.append(1)
+        enc = lambda a: base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
+        body = client.post(
+            "/api/ifc/graph/import",
+            json={
+                "nodes_b64": enc(np.array(pts, np.float32)),
+                "edges_b64": enc(np.array(edges, np.uint32)),
+                "kinds_b64": enc(np.zeros(len(pts), np.uint8)),
+                "blocked_b64": enc(np.array(blocked, np.uint8)),
+                "up_axis": "z",
+                "agent_height": 0.0,
+            },
+        ).json()
+        assert body["stats"]["components"] == 2
+        ask = {"graph_id": body["graph_id"], "start_point": [0.0, 0.0, 0.0], "end_point": [5.5, 2.5, 0.0]}
+        apart = client.post("/api/ifc/path", json=ask).json()
+        assert not apart["found"] and "separate parts" in apart["note"]
+        # With the walls off, the same links are open.
+        assert client.post("/api/ifc/path", json={**ask, "use_walls": False}).json()["found"]
+
     def test_rejects_an_edge_to_a_missing_node(self, client):
         bad = base64.b64encode(np.array([[0, 99]], np.uint32).tobytes()).decode()
         res = client.post("/api/ifc/graph/import", json=self._payload(edges_b64=bad, blocked_b64=None))

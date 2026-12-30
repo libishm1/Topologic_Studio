@@ -108,7 +108,11 @@ class NavGraph:
         return result
 
     def components(self) -> Tuple[int, np.ndarray, np.ndarray]:
-        """``(count, labels, largest_mask)`` of the connected components.
+        """``(count, labels, largest_mask)`` of the parts joined by open links.
+
+        Links a wall blocks do not join parts, as in the browser
+        (src/core/route.js, componentLabels): counted as open, a pick beside a
+        sealed shaft snapped into it, and two dwellings looked like one.
 
         Every path, fire and RL request snaps its endpoints into the largest
         component. That used to be a pure-Python BFS per request - about 11 of
@@ -125,9 +129,9 @@ class NavGraph:
             from scipy.sparse import csr_matrix
             from scipy.sparse.csgraph import connected_components
 
-            indptr, neighbours, _ = self.csr()
+            edges = self.edges if self.blocked is None else self.edges[~np.asarray(self.blocked, dtype=bool)]
             matrix = csr_matrix(
-                (np.ones(len(neighbours), dtype=np.int8), neighbours, indptr), shape=(n, n)
+                (np.ones(len(edges), dtype=np.int8), (edges[:, 0], edges[:, 1])), shape=(n, n)
             )
             count, labels = connected_components(matrix, directed=False)
             sizes = np.bincount(labels, minlength=count)

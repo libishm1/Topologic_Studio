@@ -135,7 +135,7 @@ def compute_path(req: PathRequest) -> PathResponse:
         graph, req.use_walls, temperatures, req.lethality_threshold
     )
 
-    if not pathfinding.same_part(graph, start, end):
+    if req.use_walls and not pathfinding.same_part(graph, start, end):
         # Separate dwellings, or a room reached only through a door the model
         # does not contain. Searching would only confirm it more slowly.
         result = pathfinding.PathResult(
