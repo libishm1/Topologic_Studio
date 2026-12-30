@@ -661,6 +661,8 @@ export default function App() {
         geometryRef.current = geometry;
         geometryPromiseRef.current = Promise.resolve(geometry);
         studio.setSemantics(geometry.semantics);
+        // Its heights are its own: an IFC opened before must not leave its shift.
+        setLevelShift(0);
         setLevels(floorLevels(geometry.floors, "y", { stairs: geometry.stairs }));
         viewer.setOutlines([...geometry.walls, ...geometry.floors, ...geometry.stairs, ...geometry.doors]);
         studio.setModelInfo({
@@ -1105,6 +1107,8 @@ export default function App() {
         sections: built.sections,
         sectionHeight: built.sectionHeight,
         agentHeight: settings.agentHeight,
+        // What the IFC's heights are raised by here: street level is placed with it (core/ifcSemantics.js exitDoors).
+        levelShift: shift,
         spacing: built.spacing,
         lattice: { angleDeg: built.stats.angleDeg, spacing: built.spacing, ms: built.stats.ms },
         doors: built.doors || [],

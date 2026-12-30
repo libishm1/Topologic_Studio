@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { exitDoors, exitsPerPart, ifcSemantics } from "./ifcSemantics.js";
+import { codeCheck } from "./codeCheck.js";
+import { clearWidth, exitDoors, exitsPerPart, ifcSemantics } from "./ifcSemantics.js";
 
 test("parts no flagged exit reaches get the one-sided doors in them, small pockets do not", () => {
   // Three chains: A (nodes 0..59) and B (60..119) of 60 nodes, C (120..124) of 5.
@@ -269,4 +270,76 @@ test("storey heights follow nested conversion-based units (an inch defined throu
   assert.ok(Math.abs(elevation(storeyAt(10, { 1: { Units: [ref(4)] }, ...foot, ...metre })) - 3.048) < 1e-9);
   const mm = { 1: { Units: [ref(6)] }, 6: { UnitType: E("LENGTHUNIT"), Name: E("METRE"), Prefix: E("MILLI") } };
   assert.ok(Math.abs(elevation(storeyAt(3048, mm)) - 3.048) < 1e-9);
+});
+
+// ---------------------------------------------------------------- street level
+
+/** Two storeys of floor (0 and 3 m in the IFC, `shift` higher in the graph), two street doors and a balcony door. */
+const twoStoreys = (storeys, { shift = 0, known = true } = {}) => {
+  const at = [0, 0, 0, 0, 3, 3, 3, 3].map((h) => h + shift + 0.75);
+  const nodes = Float32Array.from(at.flatMap((h, i) => [i, h, 0]));
+  const graph = { nodes, edges: Uint32Array.from([0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7]), blocked: new Uint8Array(7), agentHeight: 0.75, upAxis: "y", ...(known ? { levelShift: shift } : {}) };
+  const doors = [{ itemId: 1, node: 0, sides: [3, 0] }, { itemId: 2, node: 3, sides: [3, 0] }, { itemId: 3, node: 7, sides: [3, 3] }];
+  const semantics = { doors: [1, 2, 3].map((id) => ({ id, exit: "Pset_DoorCommon.IsExternal", external: true })), storeys };
+  return exitDoors(doors, semantics, graph);
+};
+const storey = (elevation, declared = elevation) => ({ elevation, declared });
+
+test("a footing level below the ground floor does not move the way out to a balcony door", () => {
+  for (const shift of [0, -1.2, 4]) {
+    const plain = twoStoreys([storey(0), storey(3)], { shift });
+    assert.deepEqual(plain.final, [0, 3]);
+    for (const depth of [1, 1.6, 3]) {
+      const footing = twoStoreys([storey(-depth), storey(0), storey(3)], { shift });
+      assert.deepEqual(footing.final, [0, 3], `footing ${depth} m down, shift ${shift}`);
+      assert.ok(Math.abs(footing.streetElevation - shift) < 1e-6, "street level is the ground floor's");
+    }
+  }
+});
+
+test("street level where the file places no storey, or gives them no elevation", () => {
+  // All storeys placed at 0, told apart by their Elevation only.
+  assert.deepEqual(twoStoreys([storey(0, -3), storey(0, 0), storey(0, 3)]).final, [0, 3]);
+  // Placed, with no Elevation: the placement says which is nearest 0.
+  assert.deepEqual(twoStoreys([storey(-3, null), storey(0, null), storey(3, null)]).final, [0, 3]);
+});
+
+test("without the model's shift, street level is still estimated from the lowest floor", () => {
+  assert.deepEqual(twoStoreys([storey(0), storey(3)], { known: false }).final, [0, 3]);
+});
+
+test("a storey's empty Elevation is unknown, not 0 m", () => {
+  const lines = (elevation) => ({ 7: { Name: { value: "UG" }, Elevation: elevation, ObjectPlacement: ref(8) }, 8: { RelativePlacement: ref(9) }, 9: { Location: ref(11) }, 11: { Coordinates: [{ value: 0 }, { value: 0 }, { value: -3 }] } });
+  const read = (elevation) => ifcSemantics(mockApi(lines(elevation), { 7: [7] }), 0, W).storeys[0];
+  assert.deepEqual([read(null).declared, read(undefined).declared, read({ type: 4, value: null }).declared], [null, null, null]);
+  assert.equal(read({ type: 4, value: 0 }).declared, 0);
+  assert.equal(read({ type: 4, value: -2.9 }).declared, -2.9);
+});
+
+// ---------------------------------------------------------------- how a door opens
+
+test("a door's leaves come from its type when the door itself does not say", () => {
+  const read = (own, type) => {
+    const lines = { 10: { Name: { value: "D" }, OverallWidth: { value: 1.8 }, ...(own === undefined ? {} : { OperationType: own }) }, 30: { RelatedObjects: [ref(10)], RelatingType: ref(31) }, 31: { OperationType: type } };
+    const d = ifcSemantics(mockApi(lines, { 2: [30], 4: [10] }), 0, W).doors[0];
+    return [d.operation, d.leaves, +d.leafM.toFixed(3)];
+  };
+  const pair = ["DOUBLE_DOOR_SINGLE_SWING", 2, 0.81], one = ["SINGLE_SWING_LEFT", 1, 1.66];
+  assert.deepEqual(read(undefined, E("DOUBLE_DOOR_SINGLE_SWING")), pair, "IFC2x3: on the door style only");
+  assert.deepEqual(read(E("NOTDEFINED"), E("DOUBLE_DOOR_SINGLE_SWING")), pair, "IFC4: the door's own says nothing");
+  assert.deepEqual(read(null, E("DOUBLE_DOOR_SINGLE_SWING")), pair);
+  assert.deepEqual(read(E("SINGLE_SWING_LEFT"), E("DOUBLE_DOOR_SINGLE_SWING")), one, "the door's own wins");
+  assert.deepEqual(read(undefined, E("NOTDEFINED")), [null, 1, 1.66]);
+});
+
+test("one leaf that swings both ways, and a pair that slides open together, are not halved", () => {
+  assert.deepEqual(clearWidth(0.91, "DOUBLE_SWING_LEFT"), clearWidth(0.91, "SINGLE_SWING_LEFT"));
+  assert.equal(clearWidth(1.16, "DOUBLE_DOOR_SLIDING").leaves, 1);
+  assert.ok(Math.abs(clearWidth(1.16, "DOUBLE_DOOR_SLIDING").leafM - 1.06) < 1e-9);
+  for (const op of ["DOUBLE_DOOR_SINGLE_SWING", "DOUBLE_DOOR_DOUBLE_SWING", "DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_LEFT", "DOUBLE_DOOR_FOLDING", "DOUBLE_PANEL_SINGLE_SWING"]) assert.equal(clearWidth(1.8, op).leaves, 2, op);
+  // The exit door check reads the same: a 0.91 m door is one leaf, never two of 0.45 m.
+  const graph = { nodes: Float32Array.from([0, 0.75, 0, 1, 0.75, 0]), edges: Uint32Array.from([0, 1]), kinds: Uint8Array.from([0, 2]), spacing: 1, agentHeight: 0.75, upAxis: "y" };
+  const doors = (operation) => codeCheck(graph, { exits: [1], levels: [0], exitDoors: [{ operation, overallWidthM: 0.91, ...clearWidth(0.91, operation) }] }).doors.status;
+  assert.equal(doors("DOUBLE_SWING_LEFT"), doors("SINGLE_SWING_LEFT"));
+  assert.notEqual(doors("DOUBLE_SWING_LEFT"), "fail");
 });

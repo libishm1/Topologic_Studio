@@ -99,6 +99,7 @@ async function buildExample(filename) {
     spacing: graph.spacing,
     agentHeight: 0.75,
     upAxis: "y",
+    levelShift: shiftY,
   };
   const exits = exitDoors(graph.doorReport, g.semantics, gr);
   const { labels, sizes } = componentLabels(gr);

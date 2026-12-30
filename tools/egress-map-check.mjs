@@ -54,6 +54,7 @@ for (const file of models) {
     spacing: 0.5,
     agentHeight: 0.75,
     upAxis: "y",
+    levelShift: geo.coordShiftY ?? 0,
   };
   const n = graph.nodes.length / 3;
   const exits = exitDoors(built.doorReport, geo.semantics, graph);

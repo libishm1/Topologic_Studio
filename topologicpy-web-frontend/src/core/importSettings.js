@@ -19,8 +19,10 @@
  * placement, TrueNorth, IfcMapConversion) for federating a second model.
  * 7: wall, slab, roof and covering material layer sets (`semantics.materials`).
  * 8: fans, fire/smoke dampers and smoke-extract air terminals (`semantics.smokeControl`).
+ * 9: how a door opens read from its type, so double doors have two leaves; a storey's
+ * empty Elevation unknown rather than 0 m.
  */
-export const IMPORT_SETTINGS = 8;
+export const IMPORT_SETTINGS = 9;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {

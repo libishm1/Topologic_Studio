@@ -27,6 +27,7 @@
  *   gross area the code divides, so it is a lower bound.
  */
 
+import { pairOfLeaves } from "./ifcSemantics.js";
 import { settleOutdoors } from "./openFloor.js";
 import { csr, edgeLengths } from "./route.js";
 
@@ -1627,7 +1628,7 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
   const doorLimit = L.doorWidth.value;
   const classifyExitDoor = (d) => {
     if (!d) return { status: "missing", clear: null, frame: null, estimated: false };
-    const leaves = d.leaves > 1 || /DOUBLE/i.test(d.operation || "") ? Math.max(2, Number(d.leaves) || 2) : 1;
+    const leaves = d.leaves > 1 || pairOfLeaves(d.operation) ? Math.max(2, Number(d.leaves) || 2) : 1;
     const hasLeafProp = "leafM" in d && d.leafM !== undefined;
     if (leaves > 1 && !Number.isFinite(d.leafM)) return { status: "missing-leaf", clear: null, frame: null, estimated: false };
     if (hasLeafProp && d.leafM !== null && !Number.isFinite(d.leafM)) return { status: "missing", clear: null, frame: null, estimated: false };
