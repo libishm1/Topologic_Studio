@@ -50,28 +50,34 @@ const WASM_PATH =
 const WORKER_PATH = import.meta.env.VITE_FRAGMENTS_WORKER || `${BASE}fragments/worker.mjs`;
 
 /**
- * The height each graph node is drawn at: a floor node (kind 0) within 0.3 m
- * of its storey's most common node height is drawn at that height, so the
- * drawn grid is flat where the walked one follows small steps in the slabs;
- * stairs, doors, lifts and real level changes keep their heights.
+ * The height each graph node is drawn at: a floor or door node (kind 0 or 2)
+ * within 0.3 m of its storey's level is drawn at that level, so the drawn grid
+ * is flat where the walked one follows small steps in the slabs; stairs, lifts
+ * and real level changes keep their heights. A level is a height, to the
+ * centimetre, that at least 5 % as many floor nodes hold as the busiest one,
+ * with no busier level within 0.1 m: rounding to 10 cm drew floors up to 5 cm
+ * off their doors, and floors 1 cm apart as two levels 10 cm apart.
  */
 export function graphDrawHeights(nodes, kinds) {
   const n = nodes.length / 3;
   const count = new Map();
   for (let i = 0; i < n; i += 1) {
     if ((kinds?.[i] ?? 0) !== 0) continue;
-    const y = Math.round(nodes[i * 3 + 1] * 10) / 10;
+    const y = Math.round(nodes[i * 3 + 1] * 100) / 100;
     count.set(y, (count.get(y) || 0) + 1);
   }
-  // Storey levels: the heights holding at least 5 % of the busiest one's floor nodes.
-  const most = Math.max(0, ...count.values());
-  const levels = [...count.keys()].filter((y) => count.get(y) >= 0.05 * most)
-    .sort((a, b) => count.get(b) - count.get(a));
+  const busiest = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const levels = [];
+  for (const [y, c] of busiest) {
+    if (c < 0.05 * busiest[0][1]) break;
+    if (!levels.some((l) => Math.abs(l - y) < 0.1)) levels.push(y);
+  }
   const out = new Float32Array(n);
   for (let i = 0; i < n; i += 1) {
     const y = nodes[i * 3 + 1];
     out[i] = y;
-    if ((kinds?.[i] ?? 0) !== 0) continue;
+    const kind = kinds?.[i] ?? 0;
+    if (kind !== 0 && kind !== 2) continue;
     let best = null;
     for (const l of levels) if (Math.abs(y - l) <= 0.3 && (best === null || Math.abs(y - l) < Math.abs(y - best))) best = l;
     if (best !== null) out[i] = best;

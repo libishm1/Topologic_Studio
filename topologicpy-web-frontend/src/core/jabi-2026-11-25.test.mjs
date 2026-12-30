@@ -110,7 +110,7 @@ async function buildExample(filename) {
   }
   let reachable = 0;
   for (let i = 0; i < n; i += 1) if (Number.isFinite(dist[i])) reachable += 1;
-  const result = { g, out, spaces, graph, gr, storeys, exits, labels, sizes, reachable, n };
+  const result = { g, out, names, spaces, graph, gr, storeys, exits, labels, sizes, reachable, n };
   EXAMPLE_CACHE.set(filename, result);
   return result;
 }
@@ -287,7 +287,7 @@ describe("jabi-2026-11-25", () => {
 
   test('J2 ("the evacuation of the people... half the circle goes inside the building again, which is wrong"): no exterior starters, agents leave at exits, and no post-exit re-entry', async () => {
     const checkModel = async (filename, { minExterior = 0 } = {}) => {
-      const { spaces, graph, gr, exits, reachable, n } = await buildExample(filename);
+      const { names, spaces, graph, gr, exits, reachable, n } = await buildExample(filename);
       const sg = new SurfaceHeightGrid(spaces, { up: 1, h0: 0, h1: 2 });
       const inIndoorSpace = (x, z, h) =>
         sg.containsSpaceFloor(x, z, h) ||
@@ -295,6 +295,9 @@ describe("jabi-2026-11-25", () => {
         sg.containsSpaceFloor(x - 0.2, z, h) ||
         sg.containsSpaceFloor(x, z + 0.2, h) ||
         sg.containsSpaceFloor(x, z - 0.2, h);
+      // Vienna's garage ramp climbs to the top of its own space, too near it for the 0.5 m of
+      // headroom the exterior flag asks for, so its upper part is flagged. It is still the ramp.
+      const outside = (v) => graph.exterior[v] && !sg.containsSpaceFloor(graph.points[v * 3], graph.points[v * 3 + 2], graph.points[v * 3 + 1] - 0.75, { topClear: 0 });
 
       // Exterior slabs stay in the walkable graph for routing, but are flagged so crowd does not start there.
       assert.ok(graph.exterior instanceof Uint8Array && graph.exterior.length === n, `${filename}: graph.exterior must be a Uint8Array(${n})`);
@@ -343,7 +346,7 @@ describe("jabi-2026-11-25", () => {
           }
           if (b === leaving.exitOf[i]) {
             exited = true;
-          } else if (b < n && graph.exterior[b]) {
+          } else if (b < n && outside(b)) {
             steppedExterior = true;
           } else if (steppedExterior && b < n && graph.kinds[b] === KIND_FLOOR && !graph.exterior[b]) {
             reEntered += 1;
@@ -378,6 +381,8 @@ describe("jabi-2026-11-25", () => {
         }
         return false;
       };
+      // A door onto a terrace: the way out crosses the terrace, which is not going back inside.
+      const roofed = new SurfaceHeightGrid(spaces.filter((m) => !/terrasse|balkon|loggia|terrace|balcony/i.test(names.get(m.itemId) || "")), { up: 1, h0: 0, h1: 2 });
       let gatherInside = 0;
       let gatherCrossesIndoor = 0;
       for (let i = 0; i < gathering.people; i += 1) {
@@ -403,7 +408,7 @@ describe("jabi-2026-11-25", () => {
           if (len * frac < minClearR) continue;
           const mx = ux + (px - ux) * frac;
           const mz = uz + (pz - uz) * frac;
-          if (sg.containsSpaceFloor(mx, mz, uy)) {
+          if (roofed.containsSpaceFloor(mx, mz, uy)) {
             gatherCrossesIndoor += 1;
             break;
           }

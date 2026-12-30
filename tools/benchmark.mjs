@@ -601,10 +601,10 @@ async function runModel(model, file, opts) {
 
   // ------------------------------------------- route length vs geodesic
   if (n && (built.sections || []).length) {
-    const sectionKeys = new Map((built.sections || []).map((s) => [s.key, s.segs]));
+    const sectionKeys = new Map((built.sections || []).map((s) => [s.key, s]));
     const planes = new Map();
     const planeFor = (key) => {
-      if (!planes.has(key)) planes.set(key, sectionKeys.has(key) ? new FreePlane(sectionKeys.get(key)) : null);
+      if (!planes.has(key)) planes.set(key, sectionKeys.has(key) ? new FreePlane(sectionKeys.get(key).segs, sectionKeys.get(key).owners) : null);
       return planes.get(key);
     };
     // The section a floor node's links were blocked with (lattice.js sectionFor).

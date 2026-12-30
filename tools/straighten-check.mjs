@@ -47,7 +47,7 @@ const big = sizes.indexOf(Math.max(...sizes));
 const pool = [];
 for (let v = 0; v < n; v += 1) if (labels[v] === big) pool.push(v);
 
-const sections = new Map(g.sections.map(({ key, segs }) => [key, new SegmentIndex(segs)]));
+const sections = new Map(g.sections.map(({ key, segs, owners }) => [key, new SegmentIndex(segs, 1.0, owners || null)]));
 const sectionFor = (floor) => {
   const k = Math.round((floor + g.sectionHeight) * 10);
   return sections.get(k) || sections.get(k - 1) || sections.get(k + 1);

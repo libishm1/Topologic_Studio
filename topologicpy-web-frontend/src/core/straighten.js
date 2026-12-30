@@ -59,7 +59,7 @@ function context(graph) {
     for (let i = x0; i <= x1; i += 1) for (let j = y0; j <= y1; j += 1) add(edgeCells, cellKey(i, j), e);
   }
   const sections = new Map();
-  for (const { key, segs } of graph.sections || []) sections.set(key, { segs, index: null });
+  for (const { key, segs, owners } of graph.sections || []) sections.set(key, { segs, owners, index: null });
   graph._straight = { up, h0, h1, lift, s, nodeCells, edgeCells, sections, hasSections: sections.size > 0 };
   return graph._straight;
 }
@@ -71,7 +71,7 @@ function sectionIndex(ctx, floor, sectionHeight) {
   for (const key of [k, k - 1, k + 1]) {
     const entry = ctx.sections.get(key);
     if (!entry) continue;
-    if (!entry.index) entry.index = new SegmentIndex(entry.segs);
+    if (!entry.index) entry.index = new SegmentIndex(entry.segs, 1.0, entry.owners || null);
     return entry.index;
   }
   return null;

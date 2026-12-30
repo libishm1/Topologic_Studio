@@ -100,11 +100,14 @@ class MinHeap {
 }
 
 export class FreePlane {
-  /** @param {Float64Array} segs  outline segments x0, y0, x1, y1 in plan */
-  constructor(segs) {
+  /**
+   * @param {Float64Array} segs  outline segments x0, y0, x1, y1 in plan
+   * @param {Int32Array|null} owners  each segment's element (SegmentIndex)
+   */
+  constructor(segs, owners = null) {
     this.segs = segs;
     const ns = segs.length / 4;
-    this.index = new SegmentIndex(segs);
+    this.index = new SegmentIndex(segs, 1.0, owners);
     // A grid of its own for segment queries along a line.
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < segs.length; i += 2) {
