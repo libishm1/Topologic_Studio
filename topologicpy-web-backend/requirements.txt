@@ -12,14 +12,14 @@ python-multipart>=0.0.9
 numpy>=1.26
 scipy>=1.11
 
-# TopologicPy 0.9.97 from PyPI. It carries the Studio fixes: SuperTopologies on
+# TopologicPy 0.9.98 from PyPI. It carries the Studio fixes: SuperTopologies on
 # a Cluster host, KShortestPaths speed and infinite costs, faster dictionary
 # copies, stairs in Navigation, TGraph routing with an edgeCosts array and a
 # faster ByMeshData. Pinned exactly so every build is the same.
 # 0.9.87+ dropped topologic-core and runs on pythonocc-core 8.0.1. TGraph routing
 # is pure Python and works without it; /api/ifc/navigation-check and the legacy
 # /upload-* routes need it.
-topologicpy==0.9.97
+topologicpy==0.9.98
 
 # Server-side IFC parsing for the legacy /upload-ifc route. Present in the
 # Classic Dockerfile but missing from its requirements.txt, so local and

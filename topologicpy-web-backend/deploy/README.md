@@ -1,12 +1,12 @@
 # Running the backend on latest TopologicPy
 
-The backend now runs on TopologicPy 0.9.97 from PyPI, pinned exactly in
+The backend now runs on TopologicPy 0.9.98 from PyPI, pinned exactly in
 `requirements.txt`. Its geometry kernel, pythonocc-core 8.0.1, comes from
 conda-forge through `runtime-env.yml`, because it is not on PyPI.
 
 ## Hosts
 
-Measured 2026-12-19 with each host's CPU and memory enforced through a Linux
+Measured 2026-12-19 on TopologicPy 0.9.97, with each host's CPU and memory enforced through a Linux
 cgroup. The app is this backend, unchanged. The graph is a 2,652-node,
 5,201-edge lattice, Studio's egress size.
 
