@@ -88,7 +88,7 @@ self.onmessage = (event) => {
       result.exterior.buffer,
       ...(result.openAir ? [result.openAir.buffer] : []),
       result.blocked.buffer,
-      ...result.sections.map((section) => section.segs.buffer),
+      ...result.sections.flatMap((section) => [section.segs.buffer, section.owners.buffer]),
     ]);
   } catch (error) {
     // Typed when it is running out of memory (core/memoryNotice.js), so the page can offer to clear its caches.

@@ -197,6 +197,7 @@ function sampleTriangles(meshes, opts, out, requireUpward) {
           out.kind.push(kind);
           if (out.exempt) out.exempt.push(opts.exempt || mesh.landing ? 1 : 0);
           if (out.landing) out.landing.push(opts.landing || mesh.landing ? 1 : 0);
+          if (out.room) out.room.push(bottomOnly ? 1 : 0);
           added += 1;
         }
       }
@@ -213,6 +214,7 @@ function sampleGroup(meshes, opts, out) {
   out.i.length = out.j.length = out.h.length = out.kind.length = mark;
   if (out.exempt) out.exempt.length = mark;
   if (out.landing) out.landing.length = mark;
+  if (out.room) out.room.length = mark;
   return sampleTriangles(meshes, opts, out, false) > 0;
 }
 
@@ -221,8 +223,12 @@ function sampleGroup(meshes, opts, out) {
  * where the gap exceeds `gap`, keep the top of each cluster. A slab's top and
  * underside, or a ceiling under the floor above, merge into one surface; two
  * storeys stay two.
+ *
+ * `slab`, if given, receives for each kept sample the height of the highest
+ * slab in its cluster (NaN: a room floor alone), and `inRoom` whether a room's
+ * floor is in it.
  */
-function collapse(samples, gap) {
+function collapse(samples, gap, slab = null, inRoom = null) {
   const columns = new Map();
   for (let n = 0; n < samples.i.length; n += 1) {
     const k = key(samples.i[n], samples.j[n]);
@@ -233,14 +239,76 @@ function collapse(samples, gap) {
   const nodes = [];
   for (const list of columns.values()) {
     list.sort((x, y) => samples.h[x] - samples.h[y]);
-    let top = list[0];
-    for (let m = 1; m < list.length; m += 1) {
-      if (samples.h[list[m]] - samples.h[top] > gap) nodes.push(top);
+    let top = list[0], under = NaN, room = 0;
+    const keep = () => {
+      nodes.push(top);
+      if (slab) slab.set(top, under);
+      if (inRoom && room) inRoom.add(top);
+    };
+    for (let m = 0; m < list.length; m += 1) {
+      if (m && samples.h[list[m]] - samples.h[top] > gap) {
+        keep();
+        under = NaN;
+        room = 0;
+      }
       top = list[m];
+      if (samples.room[top]) room = 1;
+      else under = samples.h[top];
     }
-    nodes.push(top);
+    keep();
   }
   return nodes;
+}
+
+/**
+ * One floor level where the model gives two. A slab is often drawn bare while
+ * the rooms on it (IfcSpace) start at the finished floor, a screed higher: 22 cm
+ * on the Vienna model. A grid point inside a room then stands on the finish
+ * and one in a doorway, or at a balcony's edge where the space outline stops
+ * short, on the bare slab, so the grid dips at every door.
+ *
+ * The finish carries on over the same slab: a point in no room takes the
+ * height above the slab of the nearest point that is in one, walking the grid
+ * over that slab and through no wall. A level the model does state is never
+ * changed (a terrace room drawn at slab level keeps its step), nor a slab with
+ * no room on it, a ramp or a stair landing. Changes samples.h; returns how
+ * many points moved.
+ */
+function carryFinish(kept, samples, slab, inRoom, { maxFinish, crosses }) {
+  const sameSlab = 0.03;
+  const at = new Map();
+  for (const n of kept) {
+    const k = key(samples.i[n], samples.j[n]);
+    let list = at.get(k);
+    if (!list) at.set(k, (list = []));
+    list.push(n);
+  }
+  const finish = new Map();
+  const queue = [];
+  for (const n of kept) {
+    if (samples.exempt[n] || !inRoom.has(n) || Number.isNaN(slab.get(n))) continue;
+    const f = samples.h[n] - slab.get(n);
+    if (f > maxFinish) continue;
+    finish.set(n, f);
+    queue.push(n);
+  }
+  let moved = 0;
+  for (let q = 0; q < queue.length; q += 1) {
+    const a = queue[q], f = finish.get(a), base = slab.get(a);
+    for (const [di, dj] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      for (const b of at.get(key(samples.i[a] + di, samples.j[a] + dj)) || []) {
+        if (finish.has(b) || inRoom.has(b) || samples.exempt[b] || !(Math.abs(slab.get(b) - base) <= sameSlab)) continue;
+        if (crosses(a, b, samples.h[a])) continue;
+        finish.set(b, f);
+        queue.push(b);
+        if (f > 1e-3) {
+          samples.h[b] = slab.get(b) + f;
+          moved += 1;
+        }
+      }
+    }
+  }
+  return moved;
 }
 
 // ------------------------------------------------------------- obstacles
@@ -254,11 +322,15 @@ function collapse(samples, gap) {
  * `ranges` (from heightRanges) lets a cut skip the triangles the plane misses
  * without reading their vertices: a model with many floor heights is cut many
  * times, and each cut used to visit every triangle (5 of 8 s on a 70 MB model).
+ *
+ * `owners`, if given, receives for each segment the index in `meshes` of the
+ * mesh it was cut from (SegmentIndex.inside).
  */
-export function sectionAt(meshes, height, up, h0, h1, ranges = null) {
+export function sectionAt(meshes, height, up, h0, h1, ranges = null, owners = null) {
   const segs = [];
   let k = 0;
-  for (const { positions: p, indices: ix } of meshes) {
+  for (let m = 0; m < meshes.length; m += 1) {
+    const { positions: p, indices: ix } = meshes[m];
     if (!p || !ix) continue;
     for (let t = 0; t + 2 < ix.length; t += 3, k += 1) {
       if (ranges && (ranges.lo[k] > height || ranges.hi[k] <= height)) continue;
@@ -274,6 +346,7 @@ export function sectionAt(meshes, height, up, h0, h1, ranges = null) {
       else [a, b, c] = [vc, va, vb];
       const s = (height - p[a + up]) / (p[b + up] - p[a + up]);
       const r = (height - p[a + up]) / (p[c + up] - p[a + up]);
+      if (owners) owners.push(m);
       segs.push(
         p[a + h0] + s * (p[b + h0] - p[a + h0]),
         p[a + h1] + s * (p[b + h1] - p[a + h1]),
@@ -302,10 +375,16 @@ function heightRanges(meshes, up) {
   return { lo, hi };
 }
 
-/** A uniform grid over plan segments, for edge and point queries. */
+/**
+ * A uniform grid over plan segments, for edge and point queries. `owners`
+ * numbers the element each segment belongs to, from 0; without it all segments
+ * count as one element's.
+ */
 export class SegmentIndex {
-  constructor(segs, cell = 1.0) {
+  constructor(segs, cell = 1.0, owners = null) {
     this.segs = segs;
+    this.owners = owners;
+    this.odd = new Uint8Array(owners ? owners.reduce((m, o) => Math.max(m, o + 1), 0) : 1);
     this.cell = cell;
     this.cells = new Map();
     this.stamp = new Int32Array(segs.length / 4);
@@ -374,9 +453,15 @@ export class SegmentIndex {
   }
 
   /**
-   * Whether (x, y) is inside a closed outline: parity of crossings on a ray
-   * along +x. Only trusted within `reach` of an outline segment, so an open
-   * (non-watertight) mesh cannot swallow a whole floor.
+   * Whether (x, y) is inside a closed outline: one element's outline crossed
+   * an odd number of times on the ray along +x and on the ray along -x. Only
+   * trusted within `reach` of an outline segment.
+   *
+   * Each element is counted by itself, and both ways: counted together, one
+   * window drawn as an open surface turned every place west of it in the same
+   * rows odd, and floor beside any wall there was dropped, up to 12 m away on
+   * the Vienna model. An open outline is crossed oddly on one side only, and
+   * two walls that overlap are still solid where they do.
    */
   inside(x, y, reach = 0.6) {
     let near = false;
@@ -385,16 +470,30 @@ export class SegmentIndex {
       if (!near && distanceToSegment(x, y, [[g[s * 4], g[s * 4 + 1]], [g[s * 4 + 2], g[s * 4 + 3]]]) <= reach) near = true;
     });
     if (!near) return false;
-    let parity = 0;
-    const c = this.cell;
-    const end = (this.cx1 + 1) * c;
-    this.near(x, y, Math.max(x, end), y, (s) => {
-      const x0 = g[s * 4], y0 = g[s * 4 + 1], x1 = g[s * 4 + 2], y1 = g[s * 4 + 3];
-      if (y0 > y === y1 > y) return;
-      const xi = x0 + ((y - y0) * (x1 - x0)) / (y1 - y0);
-      if (xi > x) parity ^= 1;
-    });
-    return parity === 1;
+    const { cell: c, owners, odd } = this;
+    // Elements crossed oddly to one side: few, and mostly none, so the far
+    // ray is rarely needed.
+    const oddTo = (east) => {
+      const met = [];
+      this.near(east ? x : Math.min(x, this.cx0 * c), y, east ? Math.max(x, (this.cx1 + 1) * c) : x, y, (s) => {
+        const x0 = g[s * 4], y0 = g[s * 4 + 1], x1 = g[s * 4 + 2], y1 = g[s * 4 + 3];
+        if (y0 > y === y1 > y) return;
+        const xi = x0 + ((y - y0) * (x1 - x0)) / (y1 - y0);
+        if (xi > x !== east) return;
+        const o = owners ? owners[s] : 0;
+        met.push(o);
+        odd[o] ^= 1;
+      });
+      return met.filter((o) => {
+        const was = odd[o];
+        odd[o] = 0;
+        return was;
+      });
+    };
+    const east = oddTo(true);
+    if (!east.length) return false;
+    const west = oddTo(false);
+    return west.some((o) => east.includes(o));
   }
 }
 
@@ -465,6 +564,9 @@ export function buildLatticeGraph({
   // margin, and a staircase's ends link to floors within it.
   stairRiser = 0.3,
   minFragment = 8,
+  // Carry a room's floor finish over the bare slab in its doorways and at its
+  // edges (carryFinish).
+  levelFloor = true,
   columnGap = 0.9,
   rectilinear = false,
   maxPoints = 40000,
@@ -483,6 +585,13 @@ export function buildLatticeGraph({
   // (HouseZ: rooms that plainly connect stayed apart). Sections are cached per
   // 10 cm of floor height.
   const solid = [...walls, ...obstacles];
+  // An element's number for each of its meshes (SegmentIndex.inside counts by element).
+  const elements = new Map();
+  const elementOf = solid.map((m) => {
+    const id = m.itemId ?? m;
+    if (!elements.has(id)) elements.set(id, elements.size);
+    return elements.get(id);
+  });
   const sections = new Map();
   let ranges = null;
   const sectionFor = (floorHeight) => {
@@ -490,7 +599,9 @@ export function buildLatticeGraph({
     let index = sections.get(k);
     if (!index) {
       ranges ||= heightRanges(solid, up);
-      sections.set(k, (index = new SegmentIndex(sectionAt(solid, k / 10, up, h0, h1, ranges))));
+      const from = [];
+      const segs = sectionAt(solid, k / 10, up, h0, h1, ranges, from);
+      sections.set(k, (index = new SegmentIndex(segs, 1.0, Int32Array.from(from, (m) => elementOf[m]))));
     }
     return index;
   };
@@ -545,9 +656,11 @@ export function buildLatticeGraph({
 
   // Coarsen until the lattice fits the point budget.
   let s = Math.max(spacing, 0.05);
-  let samples, kept, windingFallback;
+  let samples, kept, windingFallback, slabUnder, inRoom;
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    samples = { i: [], j: [], h: [], kind: [], exempt: [], landing: [] };
+    samples = { i: [], j: [], h: [], kind: [], exempt: [], landing: [], room: [] };
+    slabUnder = new Map();
+    inRoom = new Set();
     const base = { up, h0, h1, spacing: s, cos, sin, excludeAbove };
     // Stair treads are not sampled here: each staircase becomes its walking
     // line below (stairs.js). A ramp's sloping surface is sampled as floor.
@@ -563,7 +676,7 @@ export function buildLatticeGraph({
     if (stairParts.landing.indices.length) {
       sampleGroup([stairParts.landing], { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR, exempt: true, landing: true }, samples);
     }
-    kept = collapse(samples, columnGap);
+    kept = collapse(samples, columnGap, slabUnder, inRoom);
     if (kept.length <= maxPoints) break;
     s *= Math.sqrt(kept.length / maxPoints) * 1.05;
   }
@@ -600,6 +713,13 @@ export function buildLatticeGraph({
     }
     return true;
   });
+
+  const finishCarried = levelFloor
+    ? carryFinish(kept, samples, slabUnder, inRoom, {
+        maxFinish: maxEdgeRise,
+        crosses: (a, b, h) => sectionFor(h).crosses(...plan(samples.i[a], samples.j[a]), ...plan(samples.i[b], samples.j[b])),
+      })
+    : 0;
 
   const count = kept.length;
   const patches = stairParts.patches;
@@ -816,9 +936,11 @@ export function buildLatticeGraph({
   // nearest-neighbour links jumped such gaps - and party walls with them. Here
   // a lattice node standing in the opening becomes the door node; failing
   // that, a node is added in the opening and linked to the nearest floor nodes
-  // on each side within a metre. Those links are never blocked by walls. They
+  // on each side within a metre. Those links are not blocked by the wall the
+  // door is in, only by one behind it. They
   // are the only links off the lattice, and each one is a real doorway.
   const doorEdge = new Set();
+  const throughWall = [];
   const doorReport = [];
   const pairKey = (a, b) => (a < b ? a * 4294967296 + b : b * 4294967296 + a);
   const linked = new Set();
@@ -859,14 +981,29 @@ export function buildLatticeGraph({
     }
     kinds[door] = KIND_DOOR;
     report.node = door;
+    // Past the doorway's own wall a link must not meet another: behind a closet
+    // or a WC the third nearest node stands in the next room, and routes ran
+    // through its back wall. A side with no clear node keeps its nearest for
+    // now (throughWall, settled once the other links are known).
+    const pastDoorway = 0.35;
+    const px = points[door * 3 + h0], py = points[door * 3 + h1];
+    const doorAcross = (px - dx) * nx + (py - dy) * ny;
+    const walled = ([n, , across]) => {
+      if (Math.abs(across) <= pastDoorway) return false;
+      const f = Math.max(0, (Math.sign(across) * pastDoorway - doorAcross) / (across - doorAcross));
+      const qx = points[n * 3 + h0], qy = points[n * 3 + h1];
+      return sectionFor(Math.min(heights[n], heights[door])).crosses(px + f * (qx - px), py + f * (qy - py), qx, qy);
+    };
     for (const side of [1, -1]) {
-      const near = local
+      const sorted = local
         .filter(([n, , across]) => n !== door && side * across > 1e-6 && !linked.has(pairKey(door, n)))
-        .sort((p, q) => Math.abs(p[2]) - Math.abs(q[2]) || Math.abs(p[1]) - Math.abs(q[1]))
-        .slice(0, 3);
+        .sort((p, q) => Math.abs(p[2]) - Math.abs(q[2]) || Math.abs(p[1]) - Math.abs(q[1]));
+      const clear = sorted.filter((q) => !walled(q));
+      const near = (clear.length ? clear : sorted).slice(0, 3);
       report.sides[side > 0 ? 0 : 1] = near.length;
       for (const [n] of near) {
         doorEdge.add(edges.length / 2);
+        if (!clear.length) throughWall.push(edges.length / 2);
         linked.add(pairKey(door, n));
         edges.push(door, n);
       }
@@ -1118,6 +1255,21 @@ export function buildLatticeGraph({
     }
   }
 
+  // Door links that had to pass a second wall. Where the places they join are
+  // joined without them, the wall is real (a closet with no grid point of its
+  // own) and the link is blocked. Where they are not, the wall may only be
+  // drawn without its opening, and the link stays rather than cut a room off.
+  if (throughWall.length) {
+    const root = Int32Array.from({ length: total }, (_, i) => i);
+    const find = (x) => {
+      while (root[x] !== x) x = root[x] = root[root[x]];
+      return x;
+    };
+    const doubtful = new Set(throughWall);
+    for (let e = 0; e < edgeCount; e += 1) if (!blocked[e] && !doubtful.has(e)) root[find(edges[e * 2])] = find(edges[e * 2 + 1]);
+    for (const e of throughWall) if (find(edges[e * 2]) === find(edges[e * 2 + 1])) blocked[e] = 1;
+  }
+
   // Fragments and inaccessible canopies/rooftops: pieces smaller than
   // minFragment nodes with no door or stair in them, plus (when the building
   // has doors, stairs or lifts) any doorless/stairless component that is open
@@ -1321,7 +1473,7 @@ export function buildLatticeGraph({
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of
     // section height, so routes can be straightened against the same walls.
-    sections: [...sections].map(([key, index]) => ({ key, segs: index.segs })),
+    sections: [...sections].map(([key, index]) => ({ key, segs: index.segs, owners: index.owners })),
     sectionHeight,
     doorPoints,
     doorReport,
@@ -1353,6 +1505,7 @@ export function buildLatticeGraph({
       spacing: s,
       coarsened: s > spacing + 1e-9,
       windingFallback: Boolean(windingFallback),
+      finishCarried,
       samples: samples.i.length,
       ms: t1 - t0,
     },
