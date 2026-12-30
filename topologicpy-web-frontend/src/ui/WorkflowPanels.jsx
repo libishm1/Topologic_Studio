@@ -1506,7 +1506,7 @@ export function ResultsPanel({
                 <Stat
                   label="People cut off"
                   value={summary.peopleCutOffLabel}
-                  warn={Boolean(summary.cutOffCount > 0 || studio.dynamicPath?.found === false)}
+                  warn={Boolean(summary.cutOffCount > 0 || summary.outThroughFireCount > 0 || studio.dynamicPath?.found === false)}
                 />
                 <Stat label="Hazard arrival" value={summary.hazardLabel} warn={summary.firstUntenableSec !== null} />
                 <Stat

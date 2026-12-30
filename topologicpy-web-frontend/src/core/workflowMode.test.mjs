@@ -141,6 +141,8 @@ test("firstHazardCrossing and summarizeResults report exit time, cut-off, hazard
   assert.match(summary.exitTimeLabel, /48 s/);
   assert.equal(summary.cutOffCount, 5);
   assert.match(summary.peopleCutOffLabel, /5 of 23/);
+  assert.equal(summary.outThroughFireCount, 0);
+  assert.doesNotMatch(summary.peopleCutOffLabel, /untenable/);
   assert.equal(summary.hazardLabel, "40 s");
   assert.match(summary.hazardInterval, /25 to 87 s/);
   assert.equal(summary.config.kind, "preview");
@@ -193,4 +195,14 @@ test("fireModelPatch: the Flamescapes flag is off only for the graph models", ()
   assert.deepEqual(fireModelPatch("zone"), { fireModel: "zone", flamescapes: true });
   assert.deepEqual(fireModelPatch("flamescapes-embers"), { fireModel: "flamescapes-embers", flamescapes: true });
   assert.deepEqual(fireModelPatch("radial"), { fireModel: "radial", flamescapes: false });
+});
+
+test("the Results card says how many got out only through untenable places, with nobody cut off", () => {
+  const crowd = { lastOut: 48, people: 41, cutOff: 0, inside: 0, trapped: 0, outThroughFire: 37 };
+  const s = summarizeResults({ crowdResult: crowd });
+  assert.equal(s.cutOffCount, 0);
+  assert.equal(s.outThroughFireCount, 37);
+  assert.equal(s.peopleCutOffLabel, "0 of 41 (0%); 37 got out only through untenable places");
+  assert.equal(summarizeResults({ crowdResult: { ...crowd, outThroughFire: 0 } }).peopleCutOffLabel, "0 of 41 (0%)");
+  assert.equal(summarizeResults({}).outThroughFireCount, 0);
 });

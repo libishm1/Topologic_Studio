@@ -1634,7 +1634,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {swatch("out", "out")}
                 {result.inside > 0 && swatch("inside", "still inside")}
               </p>
-              <Notice>
+              <Notice tone={result.cutOff > 0 || result.outThroughFire > 0 ? "warning" : "neutral"}>
                 {result.people.toLocaleString()} people, one per {settings.perfOccupantArea} m² of walkable floor
                 {result.capped ? " (capped)" : ""}: the last is out at {Math.round(result.lastOut)} s
                 {result.inside > 0 ? `, ${result.inside} still inside when the walk stopped` : ""}, by{" "}
@@ -1648,6 +1648,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {upperOut > 0 ? ` ${upperOut.toLocaleString()} left by an exit more than ${UPPER_EXIT} m above the lowest: the model shows no way down from it, so they stand at its level.` : ""}
                 {Number.isFinite(result.shelter) ? ` Each gathering place holds ${result.shelter}; ${Array.from(result.goneAt).filter(Number.isFinite).length} leave a full one.` : ""}
                 {result.cutOff > 0 ? ` ${result.cutOff} cut off by the fire stay where they are.` : ""}
+                {result.outThroughFire > 0 ? ` ${result.outThroughFire} got out only through places the fire had already made untenable: not safely out.` : ""}
               </Notice>
               {crowd.runs && <RunsRange runs={crowd.runs} />}
               {crowd.gpu && <p className="field__hint">Moved and drawn on the GPU: {crowd.gpu}.</p>}
@@ -1667,7 +1668,8 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
 
 /**
  * The range over a crowd's seeds when people move with randomness: the last
- * one out (lowest, median, highest), and anyone left inside or cut off.
+ * one out (lowest, median, highest), and anyone left inside, cut off or out
+ * only through places already untenable.
  */
 function RunsRange({ runs }) {
   const samples = runs.samples || [];
@@ -1675,12 +1677,14 @@ function RunsRange({ runs }) {
   const median = outs.length ? (outs.length % 2 ? outs[(outs.length - 1) / 2] : (outs[outs.length / 2 - 1] + outs[outs.length / 2]) / 2) : 0;
   const inside = Math.max(0, ...samples.map((s) => s.inside));
   const cut = Math.max(0, ...samples.map((s) => s.cutOff));
+  const through = Math.max(0, ...samples.map((s) => s.outThroughFire || 0));
   const done = samples.length >= runs.of;
   return (
     <p className="field__hint" aria-live="polite">
       Over {samples.length} of {runs.of} runs: the last out between {Math.round(outs[0])} and {Math.round(outs[outs.length - 1])} s (median{" "}
       {Math.round(median)} s){inside > 0 ? `; up to ${inside} still inside when a walk stopped` : ""}
-      {cut > 0 ? `; up to ${cut} cut off by the fire` : ""}.{done ? "" : " Working out the rest…"}
+      {cut > 0 ? `; up to ${cut} cut off by the fire` : ""}
+      {through > 0 ? `; up to ${through} out only through untenable places` : ""}.{done ? "" : " Working out the rest…"}
     </p>
   );
 }

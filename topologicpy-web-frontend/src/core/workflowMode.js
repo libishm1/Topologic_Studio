@@ -411,6 +411,9 @@ export function summarizeResults({
   if (Number.isFinite(rsetWorst)) exitTimeLabel += ` | RSET ${Math.round(rsetWorst)} s`;
 
   // People cut off: crowd occupants cut off / still inside / trapped, else dynamic route blocked check.
+  // Those who got out only by walking through places already untenable are said with them: a
+  // faster fire reaches more people before they move, so it cuts fewer off and would read as safer.
+  const outThroughFireCount = Number.isFinite(crowdResult?.outThroughFire) ? crowdResult.outThroughFire : 0;
   let cutOffCount = null;
   let totalPeople = null;
   let peopleCutOffLabel = "Not run";
@@ -421,7 +424,7 @@ export function summarizeResults({
     totalPeople = crowdResult.people + trapped;
     cutOffCount = Math.max(cutOff, inside) + trapped;
     const pct = totalPeople > 0 ? Math.round((cutOffCount / totalPeople) * 100) : 0;
-    peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)`;
+    peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)${outThroughFireCount > 0 ? `; ${outThroughFireCount} got out only through untenable places` : ""}`;
   } else if (crowdResult && Array.isArray(crowdResult.people)) {
     totalPeople = crowdResult.people.length;
     cutOffCount = crowdResult.people.filter((p) => p.blocked || p.cutOff || !Number.isFinite(p.outAt)).length;
@@ -512,6 +515,7 @@ export function summarizeResults({
     exitTimeLabel,
     peopleCutOffLabel,
     cutOffCount,
+    outThroughFireCount,
     totalPeople,
     hazardLabel,
     hazardInterval,

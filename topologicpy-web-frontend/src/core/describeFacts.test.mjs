@@ -10,6 +10,9 @@ test("people leaving: the animation's outcome, said to be an illustration, with 
   assert.match(without, /People leaving \(the egress animation, an illustration, not an evacuation model\): 197 people at one per 9 m² of walkable floor, without the fire; the last out at 5.1 min through 2 exits \(189, 8 people\), the longest hold-up 4.3 min\./);
   const withFire = describeFacts({ crowd: { result: { ...result, cutOff: 3 }, withFire: true, occupantArea: 9 } }).text;
   assert.match(withFire, /with the fire, keeping out of places it made untenable;[^\n]*; 3 cut off by the fire stayed where they were\./);
+  const through = describeFacts({ crowd: { result: { ...result, outThroughFire: 12 }, withFire: true, occupantArea: 9 } }).text;
+  assert.match(through, /; 12 got out only through places the fire had already made untenable, so not safely\./);
+  assert.doesNotMatch(withFire, /not safely/);
   assert.doesNotMatch(describeFacts({}).text, /People leaving/);
 });
 
