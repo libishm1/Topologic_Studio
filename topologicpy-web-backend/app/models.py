@@ -171,10 +171,15 @@ class ComparePathResponse(BaseModel):
     graph_id: Optional[str] = None
     fast: PathResponse
     topologicpy: PathResponse
+    #: The same places in the same order. Shortest routes tie on a square
+    #: lattice, so two exact engines can agree without it: see ``equal_cost``.
     same_route: bool
+    equal_cost: bool = False
     cost_delta: Optional[float] = None
+    #: The route alone; building TopologicPy's graph, done once, is apart.
     fast_ms: float
     topologicpy_ms: float
+    topologicpy_build_ms: float = 0.0
 
 
 class AlternativesRequest(PathRequest):
