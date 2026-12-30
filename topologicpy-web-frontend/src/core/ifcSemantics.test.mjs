@@ -361,3 +361,22 @@ test("a door's clear width uses the frame and leaf sizes the file states", () =>
   assert.deepEqual(read([{ LiningThickness: 0.9 }, leaf(0.9, 0.5)]), [0.81, 1.62, false, true], "sizes no door has are not used");
   assert.deepEqual(read([{ LiningThickness: 0.05 }, leaf(0.04, 1)], { width: 0.9, operation: "SINGLE_SWING_LEFT" }), [0.76, 0.76, true, true]);
 });
+
+test("a map conversion is read in its CRS's own unit", () => {
+  const Wm = { ...W, IFCMAPCONVERSION: 20 };
+  const read = (mapUnit, scale) => {
+    const lines = {
+      1: { TargetCRS: ref(2), Eastings: { value: 729013348 }, Northings: { value: 9063992684 }, OrthogonalHeight: { value: 1300 }, Scale: scale === null ? null : { value: scale } },
+      2: { Name: { value: "EPSG:31985" }, MapUnit: mapUnit ? ref(3) : null },
+      3: { UnitType: E("LENGTHUNIT"), Prefix: E("MILLI"), Name: E("METRE") },
+    };
+    return ifcSemantics(mockApi(lines, { 20: [1] }), 0, Wm).frame.map;
+  };
+  // The shipped buildingSMART scene: millimetres on the map as in the file.
+  const map = read(true, 1);
+  assert.ok(Math.abs(map.eastings - 729013.348) < 1e-6 && Math.abs(map.northings - 9063992.684) < 1e-6 && Math.abs(map.height - 1.3) < 1e-9);
+  assert.equal(map.scale, 0.001);
+  assert.equal(read(true, null).scale, 0.001, "a missing Scale is 1 map unit per file unit");
+  // No unit given: as before.
+  assert.deepEqual([read(false, 0.001).eastings, read(false, 0.001).scale], [729013348, 0.001]);
+});

@@ -18,6 +18,7 @@ import { DEFAULT_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state
 import { FIRE_CLASSES, FIRE_CLASS_KEYS, waterResponse } from "../core/fireClasses.js";
 import { GAS_MEASURES, SHOW_GROUPS, SMOKE_MEASURES } from "../core/measures.js";
 import { DOOR_MODES, doorsLabel } from "../core/doorStates.js";
+import { comparisonFacts } from "../core/engineCompare.js";
 import { RSET_PRESETS, presetOf } from "../core/rsetPresets.js";
 import {
   DEFAULT_SERVICE_RESPONSE,
@@ -1783,14 +1784,7 @@ export function ResultsPanel({
         <>
           {comparison && (
             <Section title="Route engine comparison" badge="research" defaultOpen={false}>
-              <KeyValue
-                entries={[
-                  ["Same route", comparison.same_route ? "yes" : "no"],
-                  ["Cost delta", Number.isFinite(comparison.cost_delta) ? comparison.cost_delta.toFixed(4) : "n/a"],
-                  ["Fast", `${comparison.fast_ms.toFixed(1)} ms`],
-                  ["TopologicPy", `${comparison.topologicpy_ms.toFixed(1)} ms`],
-                ]}
-              />
+              <KeyValue entries={comparisonFacts(comparison).rows} />
             </Section>
           )}
           {graph && (

@@ -172,7 +172,9 @@ export function ifcSemantics(api, modelID, W) {
  * Where the file puts its building, for federating a second model with it
  * (core/federation.js; MEP report section 6.4): the world placement of the
  * site and the building (origin in metres, x and z axes), the model
- * context's TrueNorth, and an IFC4 IfcMapConversion with its target CRS.
+ * context's TrueNorth, and an IFC4 IfcMapConversion with its target CRS, in
+ * metres: the conversion is written in the CRS's own unit (its MapUnit), which
+ * is not always the metre.
  * Null where the file has none; a failed read is null too.
  */
 function modelFrame(W, ids, line, scale) {
@@ -234,13 +236,16 @@ function modelFrame(W, ids, line, scale) {
     if (conversion) {
       const m = line(conversion);
       const crs = val(m.TargetCRS) ? line(val(m.TargetCRS)) : null;
+      // Not given: taken as metres, as most files mean it.
+      const mapUnit = crs && val(crs.MapUnit) ? unitScale(line(val(crs.MapUnit)), line) : null;
+      const perUnit = mapUnit > 0 ? mapUnit : 1;
       map = {
-        eastings: Number(val(m.Eastings)) || 0,
-        northings: Number(val(m.Northings)) || 0,
-        height: Number(val(m.OrthogonalHeight)) || 0,
+        eastings: (Number(val(m.Eastings)) || 0) * perUnit,
+        northings: (Number(val(m.Northings)) || 0) * perUnit,
+        height: (Number(val(m.OrthogonalHeight)) || 0) * perUnit,
         xAxisAbscissa: val(m.XAxisAbscissa) == null ? 1 : Number(val(m.XAxisAbscissa)),
         xAxisOrdinate: val(m.XAxisOrdinate) == null ? 0 : Number(val(m.XAxisOrdinate)),
-        scale: val(m.Scale) == null ? 1 : Number(val(m.Scale)),
+        scale: (val(m.Scale) == null ? 1 : Number(val(m.Scale))) * perUnit,
         crs: crs ? String(val(crs.Name) ?? "") : null,
       };
     }
