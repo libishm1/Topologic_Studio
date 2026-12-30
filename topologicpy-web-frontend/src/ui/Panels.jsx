@@ -1279,7 +1279,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
   const badPre = !(settings.perfPre1 > 0 && settings.perfPre99 > settings.perfPre1);
   const badArea = settings.perfQueues && !(settings.perfOccupantArea > 0);
   const seconds = (x) => (x === -Infinity ? "no safe time" : Number.isFinite(x) ? `${Math.round(x)} s` : "");
-  const status = report.length ? worstStatus(report.flatMap((e) => e.cases.map((c) => c.result?.status ?? "cannot tell"))) : null;
+  const status = report.length ? worstStatus(report.flatMap((e) => e.cases.map(caseStatus))) : null;
   return (
     <Section title="Performance check (with the fire)" guide="checks.html#performance" defaultOpen={false}>
       <Notes summary="How it works">
