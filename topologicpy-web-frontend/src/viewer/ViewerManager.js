@@ -32,6 +32,7 @@ import { heatMapSVG } from "./heatFigure.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
+import { pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { crowdObject } from "./crowd.js";
 
@@ -592,9 +593,9 @@ export class ViewerManager {
   }
 
   /**
-   * The graph node under the pointer: among nodes within 12 px of it on
-   * screen, the one nearest the camera, which is the one you see. Screen space
-   * rather than a world-space radius, so picking feels the same at any zoom.
+   * The graph node under the pointer (core/pickNode.js), left out where the
+   * storey cut hides it. Screen space rather than a world-space radius, so
+   * picking feels the same at any zoom.
    */
   _pickGraphNode(event, tolerancePx = 12) {
     const nodes = this._graphNodes;
@@ -604,21 +605,14 @@ export class ViewerManager {
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top;
     const v = new THREE.Vector3();
-    const tol2 = tolerancePx * tolerancePx;
-    let best = -1;
-    let bestDepth = Infinity;
-    for (let i = 0; i < nodes.length; i += 3) {
-      v.set(nodes[i], nodes[i + 1], nodes[i + 2]).project(camera);
-      if (v.z < -1 || v.z > 1) continue; // behind the camera or past the far plane
-      const sx = ((v.x + 1) / 2) * rect.width;
-      const sy = ((1 - v.y) / 2) * rect.height;
-      const d2 = (sx - px) * (sx - px) + (sy - py) * (sy - py);
-      if (d2 <= tol2 && v.z < bestDepth) {
-        bestDepth = v.z;
-        best = i;
-      }
-    }
-    return best < 0 ? null : [nodes[best], nodes[best + 1], nodes[best + 2]];
+    const onScreen = (x, y, z) => {
+      v.set(x, y, z).project(camera);
+      return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height, v.z];
+    };
+    const cut = this._section;
+    const hidden = cut ? (x, y, z) => cut.distanceToPoint(v.set(x, y, z)) < 0 : null;
+    const i = pickNode(nodes, onScreen, px, py, { tolerance: tolerancePx, hidden });
+    return i < 0 ? null : [nodes[i * 3], nodes[i * 3 + 1], nodes[i * 3 + 2]];
   }
 
   _attachResize(container) {
