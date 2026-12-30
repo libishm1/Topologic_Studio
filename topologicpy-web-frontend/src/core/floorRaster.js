@@ -27,6 +27,7 @@
  * (i, j) has its centre at (a0 + (i + 0.5) cell, b0 + (j + 0.5) cell).
  */
 import { sectionAt } from "./lattice.js";
+import { rampOf } from "./stairs.js";
 import { VOID_NAME } from "./spaceFloors.js";
 
 /**
@@ -385,6 +386,50 @@ export function cellsNear(R, x, y, radius, mask = R.walk) {
 /** The plan centre of a cell. */
 export const cellCentre = (R, k) => [R.a0 + ((k % R.w) + 0.5) * R.cell, R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell];
 
+/** A floor sloping less than this (rise over run) counts as level. */
+const GRADED = 0.05;
+/** A sloping patch that rises no more than this (m) is a door sill's bevel, not a ramp. */
+const LIP = 0.02;
+
+/** Rise over run of the triangle at offsets A, B, C. */
+function slopeOf(p, A, B, C, up) {
+  const u = [p[B] - p[A], p[B + 1] - p[A + 1], p[B + 2] - p[A + 2]], v = [p[C] - p[A], p[C + 1] - p[A + 1], p[C + 2] - p[A + 2]];
+  const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const across = Math.hypot(...n.filter((_, c) => c !== up));
+  return n[up] ? across / Math.abs(n[up]) : Infinity;
+}
+
+/** The slopes without those of small lips: each joined sloping patch keeps its slope only if it rises more than LIP. */
+function levelLips(R, grade) {
+  const { w, h, height, walk } = R;
+  const seen = new Uint8Array(w * h);
+  let kept = false;
+  for (let s = 0; s < grade.length; s += 1) {
+    if (seen[s] || !walk[s] || !(grade[s] > GRADED)) continue;
+    const patch = [s];
+    seen[s] = 1;
+    let lo = height[s], hi = height[s];
+    for (let q = 0; q < patch.length; q += 1) {
+      const c = patch[q], i = c % w, j = (c - i) / w;
+      lo = Math.min(lo, height[c]);
+      hi = Math.max(hi, height[c]);
+      for (let dj = -1; dj <= 1; dj += 1) {
+        for (let di = -1; di <= 1; di += 1) {
+          const ni = i + di, nj = j + dj;
+          if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+          const k = nj * w + ni;
+          if (seen[k] || !walk[k] || !(grade[k] > GRADED)) continue;
+          seen[k] = 1;
+          patch.push(k);
+        }
+      }
+    }
+    if (hi - lo > LIP) kept = true;
+    else for (const k of patch) grade[k] = 0;
+  }
+  return kept ? grade : null;
+}
+
 /**
  * One storey's measuring grid.
  *
@@ -393,7 +438,8 @@ export const cellCentre = (R, k) => [R.a0 + ((k % R.w) + 0.5) * R.cell, R.b0 + (
  *                       nodes on the storey (the walkable floor joins them), rooms (roomsFromSpaces) for
  *                       each cell's room, spaceNames (itemId -> name) to leave voids out, cell, maxCells,
  *                       band, sectionHeight, step
- * @returns {object} {a0, b0, cell, w, h, level, height, walk, stair, room, clear}
+ * @returns {object} {a0, b0, cell, w, h, level, height, walk, stair, room, clear, grade (each cell's slope,
+ *                   or null where the whole floor is level)}
  */
 export function storeyRaster(geometry, opts = {}) {
   const { level = 0, upAxis = "y", seeds = [], rooms = null, spaceNames = null } = opts;
@@ -419,6 +465,14 @@ export function storeyRaster(geometry, opts = {}) {
   const R = { a0, b0, cell, w, h, level, up, ha, hb };
   const N = w * h;
   const height = new Float32Array(N).fill(-Infinity);
+  // The slope (rise over run) of the floor in each cell, kept only when some of it slopes.
+  let grade = null;
+  const lay = (k, z, slope) => {
+    if (!(z > height[k])) return;
+    height[k] = z;
+    if (slope > GRADED && !grade) grade = new Float32Array(N);
+    if (grade) grade[k] = slope;
+  };
   const minUp = Math.cos((12 * Math.PI) / 180);
   const isVoid = (m) => spaceNames && VOID_NAME.test(spaceNames.get?.(m.itemId) || "");
   const floorFaces = (meshes) => {
@@ -434,15 +488,40 @@ export function storeyRaster(geometry, opts = {}) {
         const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
         const len = Math.hypot(n[0], n[1], n[2]);
         if (len < 1e-12 || Math.abs(n[up]) / len < minUp) continue;
+        const slope = Math.hypot(n[ha], n[hb]) / Math.abs(n[up]);
         fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k, u, v) => {
-          const z = u * za + v * zb + (1 - u - v) * zc;
-          if (z > height[k]) height[k] = z;
+          lay(k, u * za + v * zb + (1 - u - v) * zc, slope);
         });
       }
     }
   };
   floorFaces(geometry.floors);
   floorFaces(geometry.spaces);
+  // An IfcRamp comes with the stairs but is walked like a floor, as the graph
+  // does: marked as a stair, it cut the room at its top off. Its surface within
+  // the band is floor; where it stands higher, nothing passes over or under it.
+  const ramps = new Map();
+  for (const m of geometry.stairs || []) {
+    const r = rampOf(m, { up, h0: ha, h1: hb });
+    if (r) ramps.set(m, r);
+  }
+  const overhead = [];
+  for (const { ramp, landing } of ramps.values()) {
+    for (const m of [ramp, landing]) {
+      const p = m.positions;
+      for (let A = 0; A + 8 < p.length; A += 9) {
+        const B = A + 3, C = A + 6;
+        const za = p[A + up], zb = p[B + up], zc = p[C + up];
+        if (Math.max(za, zb, zc) < level - band || Math.min(za, zb, zc) > level + 3) continue;
+        const slope = slopeOf(p, A, B, C, up);
+        fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k, u, v) => {
+          const z = u * za + v * zb + (1 - u - v) * zc;
+          if (z > level + band) overhead.push(k);
+          else if (z >= level - band) lay(k, z, slope);
+        });
+      }
+    }
+  }
   // Walls and fixed obstacles cut across a walking body's band over this floor.
   const solid = new Uint8Array(N);
   const blockers = [...(geometry.walls || []), ...(geometry.obstacles || [])];
@@ -507,10 +586,11 @@ export function storeyRaster(geometry, opts = {}) {
       }
     }
   }
+  for (const k of overhead) solid[k] = 1;
   // Stairs: their faces off this floor's level (treads above or below it).
   const stair = new Uint8Array(N);
   for (const m of geometry.stairs || []) {
-    if (!m?.positions || !m?.indices) continue;
+    if (!m?.positions || !m?.indices || ramps.has(m)) continue;
     const p = m.positions, ix = m.indices;
     for (let t = 0; t + 2 < ix.length; t += 3) {
       const A = ix[t] * 3, B = ix[t + 1] * 3, C = ix[t + 2] * 3;
@@ -568,6 +648,7 @@ export function storeyRaster(geometry, opts = {}) {
   }
   R.height = height;
   R.walk = walk;
+  R.grade = grade && levelLips(R, grade);
   R.stair = stair;
   // Each cell's room: the smallest room whose footprint holds it, its floor within the band.
   const room = new Int32Array(N).fill(-1);

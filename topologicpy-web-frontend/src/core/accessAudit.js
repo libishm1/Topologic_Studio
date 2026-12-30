@@ -210,12 +210,21 @@ function doorCells(R, doors) {
 
 const cellOffset = (R, k, x, y) => [R.a0 + ((k % R.w) + 0.5) * R.cell - x, R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell - y];
 
-/** Where a wheelchair may be: the passage rule away from doors, the door's own width at them, never on a stair. */
-function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest = null, { passage = profile.passage } = {}) {
+/** A drawn 1 in 12 ramp is not always 1 in 12 to the last digit. */
+const SLOPE_TOL = 1.02;
+
+/**
+ * Where a wheelchair may be: the passage rule away from doors, the door's own
+ * width at them, never on a stair, nor on floor steeper than the profile's
+ * ramp unless `steep`.
+ */
+function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest = null, { passage = profile.passage, steep = false } = {}) {
   const N = R.w * R.h;
   const out = new Uint8Array(N);
+  const grade = steep ? null : R.grade;
   for (let k = 0; k < N; k += 1) {
     if (!R.walk[k] || R.stair[k]) continue;
+    if (grade && grade[k] > profile.slope * SLOPE_TOL) continue;
     const d = owner[k];
     out[k] = (d >= 0 && doorOK[d] && R.clear[k] >= DOOR_MIN_CLEAR - 1e-9) || R.clear[k] >= passage / 2 - 1e-9 ? 1 : 0;
   }
@@ -502,12 +511,14 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   const allDoors = doors.map(() => true);
   const relaxedDoorMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest);
   const relaxedPassageMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest, { passage: 2 * BODY });
+  const steepMask = R.grade ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest, { steep: true }) : optMask;
   const relaxed = {
     door: gridField(R, sourcesAt(R, entrances, relaxedDoorMask), { passable: relaxedDoorMask, ...rule }),
-    level: gridField(R, sourcesAt(R, entrances, optMask), { passable: optMask, levelChange: 0.35 }),
+    ramp: R.grade ? gridField(R, sourcesAt(R, entrances, steepMask), { passable: steepMask, ...rule }) : null,
+    level: gridField(R, sourcesAt(R, entrances, steepMask), { passable: steepMask, levelChange: 0.35 }),
     passage: gridField(R, sourcesAt(R, entrances, relaxedPassageMask), { passable: relaxedPassageMask, ...rule }),
   };
-  const reachedBy = Object.fromEntries(Object.entries(relaxed).map(([k, f]) => [k, roomsReached(R, f.dist)]));
+  const reachedBy = Object.fromEntries(Object.entries(relaxed).map(([k, f]) => [k, f ? roomsReached(R, f.dist) : new Set()]));
   const nearestCell = (field, room) => {
     let best = -1;
     for (let k = 0; k < field.dist.length; k += 1) if (R.room[k] === room && Number.isFinite(field.dist[k]) && (best < 0 || field.dist[k] < field.dist[best])) best = k;
@@ -610,6 +621,10 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
               : "not measured";
         issues.push({ kind: "Door too narrow", severity: "high", room: r, name: name(r), door: i, at: [doors[i].x, doors[i].y], measured: desc, required: `${P.door.toFixed(3)} m` });
       }
+    } else if (reachedBy.ramp.has(r)) {
+      let at = -1;
+      for (let c = nearestCell(relaxed.ramp, r); c >= 0; c = relaxed.ramp.parent[c]) if (at < 0 || R.grade[c] > R.grade[at]) at = c;
+      issues.push({ kind: "Ramp too steep", severity: "high", room: r, name: name(r), at: at >= 0 ? centre(at) : null, measured: at >= 0 ? `1 in ${(1 / R.grade[at]).toFixed(1)}` : "steeper", required: `1 in ${Math.round(1 / P.slope)} at most` });
     } else if (reachedBy.level.has(r)) {
       const k = nearestCell(relaxed.level, r);
       const steps = stepsOnRoute(R, relaxed.level, k, P);

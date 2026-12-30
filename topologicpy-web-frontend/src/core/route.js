@@ -63,15 +63,20 @@ export function componentLabels(graph) {
   return graph._labels;
 }
 
+/** A separate part of the graph with fewer places than this is sampling noise, not a room. */
+export const MIN_PART = 20;
+
 /**
- * Nearest node to a picked point, among parts big enough to be real (at least
- * 20 nodes or 1% of the graph). Snapping only into the largest part dragged a
- * pick in the Duplex's second dwelling into the first.
+ * Nearest node to a picked point, among parts big enough to be real. Snapping
+ * only into the largest part dragged a pick in the Duplex's second dwelling
+ * into the first. The limit does not grow with the model: at 1 % of a large
+ * one it was a whole room, so a pick in a room cut off from the rest was moved
+ * through its wall and given a route from there. The server uses the same
+ * rule (topologicpy-web-backend/app/graphs/pathfinding.py, routable_mask).
  */
 export function snap(graph, point) {
   const { labels, sizes } = componentLabels(graph);
   const n = graph.nodes.length / 3;
-  const min = Math.max(20, Math.floor(0.01 * n));
   let best = -1, bestD = Infinity, fallback = -1, fallbackD = Infinity;
   for (let i = 0; i < n; i += 1) {
     const dx = graph.nodes[i * 3] - point[0];
@@ -82,7 +87,7 @@ export function snap(graph, point) {
       fallbackD = d;
       fallback = i;
     }
-    if (sizes[labels[i]] >= min && d < bestD) {
+    if (sizes[labels[i]] >= MIN_PART && d < bestD) {
       bestD = d;
       best = i;
     }

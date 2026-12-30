@@ -6,10 +6,11 @@
  * draws from them.
  */
 import { egressMap, prepareEgress, exitField } from "./egressMap.js";
-import { compareFields, fastMarching, gridField, storeyRaster, widthClasses, WIDTH_CLASSES, cellsNear } from "./floorRaster.js";
+import { compareFields, fastMarching, gridField, RASTER_DEFAULTS, storeyRaster, widthClasses, WIDTH_CLASSES, cellsNear } from "./floorRaster.js";
 import { auditStorey, snapStairToBody, stairWidths } from "./accessAudit.js";
 import { roomsFromSpaces } from "./sprinklers.js";
 import { storeysOf } from "./codeCheck.js";
+import { VOID_NAME } from "./spaceFloors.js";
 const KIND_DOOR = 2;
 const KIND_LIFT = 3;
 
@@ -101,6 +102,43 @@ function accessImage(R, audit) {
   return out;
 }
 
+/**
+ * The height a storey's measuring grid is laid at: `level`, unless another
+ * floor height has more of the storey's floor within the grid's band. A storey
+ * with a lower or raised part has the mean height of both (floorLevels), which
+ * may be more than the band away from every floor it has.
+ */
+export function gridLevel(heights, level, band = RASTER_DEFAULTS.band) {
+  const near = (z, within) => heights.reduce((n, h) => n + (Math.abs(h - z) <= within + 1e-6 ? 1 : 0), 0);
+  let best = level, most = near(level, band);
+  if (most === heights.length) return level;
+  // Between floors, `level` gives way to a floor with as much in its band.
+  let floorless = near(level, 0.02) < 0.1 * heights.length;
+  for (const z of new Set(heights.map((h) => Math.round(h * 100) / 100))) {
+    // Only a height with floor of its own, not one on the way up a ramp.
+    if (near(z, 0.02) < 0.1 * heights.length) continue;
+    const n = near(z, band);
+    if (n > most || (n === most && (floorless || (best !== level && Math.abs(z - level) < Math.abs(best - level))))) {
+      best = z;
+      most = n;
+      floorless = false;
+    }
+  }
+  return best;
+}
+
+/** Whether plan point (x, y) is in a footprint (triangles, six numbers each). */
+function inFootprint(T, x, y) {
+  for (let t = 0; t + 5 < T.length; t += 6) {
+    const d = (T[t + 3] - T[t + 5]) * (T[t] - T[t + 4]) + (T[t + 4] - T[t + 2]) * (T[t + 1] - T[t + 5]);
+    if (!d) continue;
+    const u = ((T[t + 3] - T[t + 5]) * (x - T[t + 4]) + (T[t + 4] - T[t + 2]) * (y - T[t + 5])) / d;
+    const v = ((T[t + 5] - T[t + 1]) * (x - T[t + 4]) + (T[t] - T[t + 4]) * (y - T[t + 5])) / d;
+    if (u >= 0 && v >= 0 && u + v <= 1) return true;
+  }
+  return false;
+}
+
 export function runFine(graph, opts, geometry, roomList, names) {
   const t0 = performance.now();
   const P = graph.nodes;
@@ -152,10 +190,16 @@ export function runFine(graph, opts, geometry, roomList, names) {
   };
   for (let s = 0; s < floors.length; s += 1) {
     const level = floors[s];
-    const seeds = [];
-    for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] !== KIND_DOOR) seeds.push([P[v * 3 + ha], P[v * 3 + hb]]);
+    const seeds = [], heights = [], indoors = [];
+    for (let v = 0; v < n; v += 1) {
+      if (storeyOf[v] !== s || kinds[v] === KIND_DOOR) continue;
+      seeds.push([P[v * 3 + ha], P[v * 3 + hb]]);
+      heights.push(P[v * 3 + up] - (graph.agentHeight || 0));
+      if (!graph.exterior?.[v]) indoors.push(heights[heights.length - 1]);
+    }
     if (!seeds.length) continue;
-    const R = storeyRaster(geometry, { level, upAxis: graph.upAxis || "y", seeds, rooms: roomList, spaceNames: names, cell: opts.cell || 0.05, maxCells: opts.maxCells || 2.5e6 });
+    const laid = gridLevel(indoors.length ? indoors : heights, level);
+    const R = storeyRaster(geometry, { level: laid, upAxis: graph.upAxis || "y", seeds, rooms: roomList, spaceNames: names, cell: opts.cell || 0.05, maxCells: opts.maxCells || 2.5e6 });
     if (!R) continue;
     // Sources: this storey's exit entrances (exit doors, stair entrances), each from the plan point of its nodes.
     const ways = [];
@@ -240,6 +284,13 @@ export function runFine(graph, opts, geometry, roomList, names) {
     // centre fits: that left out a strip along every wall and undercounted by a fifth.
     const occupants = Math.ceil(R.walkArea / (opts.occupantArea || 9));
     const audit = auditStorey(R, { profile: opts.profile || "icc", rooms: roomList, doors, entrances, ways: wayList, required: occupants > 49 ? 2 : 1 });
+    // Rooms of this storey with floor on the graph, too far above or below the grid to be measured on it.
+    const notMeasured = (roomList || []).filter((r) => {
+      if (!r?.footprint || !Number.isFinite(r.floor) || Math.abs(r.floor - laid) <= RASTER_DEFAULTS.band || VOID_NAME.test(r.name || "")) return false;
+      let of = 0;
+      for (let i = 0; i < floors.length; i += 1) if (floors[i] <= r.floor + 0.5) of = i;
+      return of === s && seeds.some(([x, y], i) => Math.abs(heights[i] - r.floor) <= RASTER_DEFAULTS.band && inFootprint(r.footprint, x, y));
+    }).map((r) => ({ name: r.name || null, above: r.floor - laid }));
     const widths = widthClasses(R);
     let narrowArea = 0;
     const passageClass = WIDTH_CLASSES.indexOf(audit.profile.passage);
@@ -248,7 +299,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
       const p = [0, 0, 0];
       p[ha] = R.a0 + ((k % R.w) + 0.5) * R.cell;
       p[hb] = R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell;
-      p[up] = level;
+      p[up] = laid;
       return p;
     };
     const lift3 = (xy) => {
@@ -256,7 +307,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
       const p = [0, 0, 0];
       p[ha] = xy[0];
       p[hb] = xy[1];
-      p[up] = level;
+      p[up] = laid;
       return p;
     };
     storeys.push({
@@ -278,6 +329,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
         profile: audit.profile.label,
         clause: audit.profile.clause,
         rooms: audit.rooms,
+        notMeasured,
         bothLeaves: audit.bothLeaves,
         issues: audit.issues.map((i) => ({ ...i, at: lift3(i.at) })),
         act: audit.act.map((a) => ({ ...a, at: lift3(a.at) })),
@@ -285,7 +337,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
         required: occupants > 49 ? 2 : 1,
       },
     });
-    images.push({ storey: s, level, a0: R.a0, b0: R.b0, cell: R.cell, w: R.w, h: R.h, distance: distanceImage(R, field.dist, opts.limit), access: accessImage(R, audit) });
+    images.push({ storey: s, level: laid, a0: R.a0, b0: R.b0, cell: R.cell, w: R.w, h: R.h, distance: distanceImage(R, field.dist, opts.limit), access: accessImage(R, audit) });
   }
   const map = runMap(graph, opts, roomList, nodeWidth);
   return { storeys, images, map, ms: performance.now() - t0 };

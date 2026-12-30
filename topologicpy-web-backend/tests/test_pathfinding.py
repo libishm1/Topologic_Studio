@@ -485,3 +485,54 @@ class TestTopologicUsesRealLengths:
         assert result.found
         assert result.node_ids == [0, 1, 3]
         assert result.cost == pytest.approx(2 * math.sqrt(125), rel=1e-6)
+
+
+class TestPartsOfTheBuilding:
+    """The browser's rule for a pick (src/core/route.js, snap), on the server."""
+
+    @staticmethod
+    def _grids(sizes, gap=1.0, joined_blocked=False):
+        """Square grids of places 0.5 m apart in a row, optionally joined by links a wall blocks."""
+        pts, edges, blocked, starts, ox = [], [], [], [], 0.0
+        for size in sizes:
+            base = len(pts)
+            starts.append(base)
+            for j in range(size):
+                for i in range(size):
+                    pts.append([ox + i * 0.5, j * 0.5, 0.0])
+                    n = base + j * size + i
+                    if i:
+                        edges.append([n - 1, n])
+                        blocked.append(False)
+                    if j:
+                        edges.append([n - size, n])
+                        blocked.append(False)
+            ox += (size - 1) * 0.5 + gap
+        if joined_blocked:
+            for a, b in zip(starts, starts[1:]):
+                edges.append([a, b])
+                blocked.append(True)
+        return NavGraph(
+            points=np.array(pts, dtype=np.float32),
+            edges=np.array(edges, dtype=np.int32),
+            kinds=np.zeros(len(pts), dtype=np.int8),
+            blocked=np.array(blocked, dtype=bool) if joined_blocked else None,
+        ), starts
+
+    def test_a_cut_off_room_of_a_large_model_is_a_real_part(self):
+        # 1 % of the graph is 49 places, more than the room's 36.
+        graph, starts = self._grids([70, 6])
+        mask = pathfinding.routable_mask(graph)
+        assert mask[starts[1]], "a pick in the room stays in the room"
+
+    def test_a_scrap_is_not(self):
+        graph, starts = self._grids([20, 3])
+        mask = pathfinding.routable_mask(graph)
+        assert mask[starts[0]] and not mask[starts[1]]
+
+    def test_links_a_wall_blocks_do_not_join_parts(self):
+        graph, starts = self._grids([8, 8, 3], joined_blocked=True)
+        assert graph.components()[0] == 3
+        assert not pathfinding.same_part(graph, starts[0], starts[1])
+        mask = pathfinding.routable_mask(graph)
+        assert mask[starts[1]] and not mask[starts[2]], "a sealed shaft is not a place to start from"
