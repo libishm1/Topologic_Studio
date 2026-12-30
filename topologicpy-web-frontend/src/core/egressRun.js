@@ -230,7 +230,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
       }),
       ...lifts,
     ];
-    const occupants = Math.ceil(R.bodyArea / (opts.occupantArea || 9));
+    // The load is on the walkable floor, as in the code check, not on where a body's
+    // centre fits: that left out a strip along every wall and undercounted by a fifth.
+    const occupants = Math.ceil(R.walkArea / (opts.occupantArea || 9));
     const audit = auditStorey(R, { profile: opts.profile || "icc", rooms: roomList, doors, entrances, ways: wayList, required: occupants > 49 ? 2 : 1 });
     const widths = widthClasses(R);
     let narrowArea = 0;
