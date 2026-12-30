@@ -163,6 +163,15 @@ class TestCompare:
         assert by_name["Level 2"]["navigation_covered"] == 0.0
         assert by_name["Level 2"]["studio_nodes"] == 0
         assert report["navigation_covered"] == pytest.approx(0.5)
+        # The two line up exactly: the note names the storey, and does not say to ignore the figures.
+        assert len(report["notes"]) == 1
+        assert "no walkable floor on Level 2, where TopologicPy has" in report["notes"][0]
+
+    def test_another_model_still_reads_as_not_lined_up(self):
+        graph, nav, matrix = self._fixture()
+        graph.points = graph.points + np.float32(50)
+        report = compare(graph, nav, 0.5, coordination=matrix)
+        assert any("did not line up" in n for n in report["notes"])
 
     def test_without_the_matrix_it_fits_and_says_so(self):
         graph, nav, _ = self._fixture()
