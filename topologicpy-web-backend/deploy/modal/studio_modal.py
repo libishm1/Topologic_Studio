@@ -25,7 +25,7 @@ from pathlib import Path
 import modal
 
 HERE = Path(__file__).resolve().parent
-# topologicpy-web-backend: requirements.txt (TopologicPy 0.9.97 from PyPI) and the app come from here.
+# topologicpy-web-backend: requirements.txt (TopologicPy 0.9.98 from PyPI) and the app come from here.
 BACKEND_DIR = HERE.parent.parent
 
 image = (
