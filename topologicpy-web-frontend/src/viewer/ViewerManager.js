@@ -32,6 +32,7 @@ import { heatMapSVG } from "./heatFigure.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
+import { gridStrength } from "../core/gridStrength.js";
 import { pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { crowdObject } from "./crowd.js";
@@ -516,6 +517,7 @@ export class ViewerManager {
     const lines = new THREE.LineSegments(geometry, material);
     lines.renderOrder = 2;
     this._setOverlay(OVERLAY.outlines, lines);
+    this._updateGraphEmphasis();
   }
 
   /**
@@ -1933,15 +1935,16 @@ export class ViewerManager {
   /**
    * Fade the graph back when a route is on screen.
    *
-   * 17k edges at full strength drown out the one line the user actually asked
-   * for, so the graph steps aside while a route is displayed. A layer that
+   * 17k edges at full strength compete with the one line the user actually
+   * asked for, so the graph steps back a little while a route is displayed, and
+   * the outlines step back for the graph (gridStrength). A layer that
    * colours the graph (heat, burning, deadlines) is itself what is being
    * read, and keeps its own strength; when it is removed the graph goes back
    * to the strength the routes call for, not always the full one (review m11).
    */
   _updateGraphEmphasis() {
     const segments = this.overlays.get(OVERLAY.graph);
-    if (!segments) return;
+    const outlines = this.overlays.get(OVERLAY.outlines);
     const hasPath = [...this.overlays.keys()].some(
       (name) =>
         name === OVERLAY.path ||
@@ -1949,8 +1952,9 @@ export class ViewerManager {
         name === OVERLAY.navRoute ||
         name.startsWith(ALT_PREFIX),
     );
-    segments.material.opacity = this._colouring ? this._colouring.opacity : hasPath ? 0.16 : 0.45;
-    segments.material.needsUpdate = true;
+    const strength = gridStrength({ colouring: this._colouring, hasPath, visible: Boolean(segments?.visible), ghost: this._ghost });
+    if (outlines) outlines.material.opacity = strength.outlines;
+    if (segments) segments.material.opacity = strength.graph;
   }
 
   /**
@@ -2528,6 +2532,7 @@ export class ViewerManager {
   setGraphVisible(visible) {
     const segments = this.overlays.get(OVERLAY.graph);
     if (segments) segments.visible = visible;
+    this._updateGraphEmphasis();
   }
 
   setModelVisible(visible) {
@@ -2543,6 +2548,8 @@ export class ViewerManager {
    * keeps the building as context while letting the graph read through.
    */
   setModelAppearance(mode) {
+    this._ghost = mode === "ghost";
+    this._updateGraphEmphasis();
     const object = this.modelObject;
     if (!object) return;
 

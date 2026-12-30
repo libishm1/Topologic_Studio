@@ -5238,7 +5238,7 @@ export default function App() {
     // The deadline map recolours every link, so the graph's own colours are
     // not on screen then (review m4); heat and burning leave the rest as is.
     if (graph && graphColours !== "deadlines") {
-      items.push({ label: "Walkable graph", color: "var(--viz-graph)" });
+      items.push({ label: "Walking grid", color: "var(--viz-graph)" });
       if (graph.stats.stair_nodes) {
         items.push({ label: "Stairs", color: "var(--viz-stair)" });
       }
@@ -5487,6 +5487,20 @@ export default function App() {
               // A cut is read in solid: ghosted, the cut walls show no section.
               if (index !== null && settings.modelAppearance !== "solid") setSettings({ modelAppearance: "solid" });
             }}
+            grid={
+              modelInfo
+                ? {
+                    on: Boolean(graph) && settings.showGraph,
+                    busy: studio.graphBusy,
+                    onToggle: (on) => {
+                      // A solid building hides its grid, unless it is cut open.
+                      const ghost = on && section === null && settings.modelAppearance === "solid";
+                      setSettings({ showGraph: on, ...(ghost ? { modelAppearance: "ghost" } : {}) });
+                      if (on && !graph) void buildGraph({ stay: true });
+                    },
+                  }
+                : null
+            }
             fireSteps={fire.preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps}
             // The legends follow the layer colouring the graph, which a fire
             // keeps after it ends (review M6).

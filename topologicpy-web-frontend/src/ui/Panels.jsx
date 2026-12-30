@@ -615,7 +615,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
             <CoresNotice cores={graph.cores} stats={graph.stats} storeys={modelInfo?.stats?.storeys ?? 0} useLifts={graph.useLifts} />
             <OutdoorNotice spaces={graph.outdoorSpaces} />
             <Toggle
-              label="Show the graph"
+              label="Show the walking grid"
               checked={settings.showGraph}
               onChange={(showGraph) => setSettings({ showGraph })}
             />
