@@ -88,7 +88,9 @@ function aggregatedParts(api, model, ids) {
   const children = new Map();
   for (const r of idsOf(api, model, ["IFCRELAGGREGATES"])) {
     const line = api.GetLine(model, r);
-    children.set(value(line.RelatingObject), (line.RelatedObjects || []).map(value));
+    // Several relations may name one element (a stair's flight in one, its railings in others).
+    const of = value(line.RelatingObject);
+    children.set(of, [...(children.get(of) || []), ...(line.RelatedObjects || []).map(value)]);
   }
   const parts = new Map();
   for (const id of ids) {
@@ -209,7 +211,8 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
   const stairIds = idsOf(api, model, GROUPS.stairs);
   const partsOf = aggregatedParts(api, model, stairIds);
   const own = new Set(idsOf(api, model, [...GROUPS.floors, ...GROUPS.walls, ...GROUPS.doors, ...GROUPS.stairs]));
-  const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id));
+  const rails = new Set(idsOf(api, model, ["IFCRAILING"]));
+  const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id) && !rails.has(id));
 
   // Vertical cores (src/core/cores.js): stairs, lifts and escalators by type,
   // rooms and proxies by name.

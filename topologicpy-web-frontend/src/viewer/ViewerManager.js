@@ -1327,10 +1327,12 @@ export class ViewerManager {
     // Parts aggregated into stairs and ramps (IfcRelAggregates) are stair
     // geometry: S_Office's IfcStairs have none of their own, only proxies for
     // flights and landings. Slabs, walls and doors among the parts stay in
-    // their own groups.
+    // their own groups, and so do railings: a handrail read as a tread put a
+    // step 0.9 m over the flight.
     const partsOf = await aggregatedParts(this.model, ids.stairs).catch(() => new Map());
     const own = new Set([...ids.floors, ...(ids.coverings || []), ...ids.walls, ...ids.doors, ...ids.stairs]);
-    const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id));
+    const rails = new Set(ids.railings || []);
+    const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id) && !rails.has(id));
 
     // Vertical cores (src/core/cores.js): stairs, lifts and escalators by type,
     // and rooms or proxies by name. Stair and room meshes are extracted

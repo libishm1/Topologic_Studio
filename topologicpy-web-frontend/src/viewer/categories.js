@@ -25,6 +25,8 @@ export const CATEGORY_PATTERNS = {
   // Plates appear here and in floors: horizontal plates are floor, vertical
   // ones (curtain-wall glass) are obstacles, and each use ignores the other.
   obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE)$/i,
+  // Also in obstacles. Part of a stair in many files, and never walked on.
+  railings: /^IFCRAILING$/i,
   storeys: /^IFCBUILDINGSTOREY$/i,
   // Lifts and escalators, and generic objects that may be one by name
   // (src/core/cores.js): "Aufzug-Kabine", "M_Electric Lift-4 person".

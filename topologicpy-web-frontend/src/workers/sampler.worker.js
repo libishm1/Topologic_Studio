@@ -55,6 +55,8 @@ self.onmessage = (event) => {
       exterior: graph.exterior,
       // 1 where that floor is open to the sky, or null (core/openFloor.js).
       openAir: graph.openAir,
+      // Floor the model has and the graph lacks (core/lostFloor.js), for the code check and the notices.
+      lost: graph.lost,
       blocked: graph.blocked,
       angle: graph.angle,
       spacing: graph.spacing,

@@ -74,6 +74,22 @@ test("storeys with no stair and no rooms drawn are named, never passed over", ()
   assert.match(text, /Code check, cannot tell: \d+ m² of floor 27\.0 m above/);
 });
 
+test("the graph worker hands the page what the code check reads", async () => {
+  let sent = null;
+  globalThis.self = { postMessage: (m) => { sent = m; } };
+  try {
+    await import("../workers/sampler.worker.js");
+    const floors = [slab(0, 0, 12, 10, 0), slab(0, 0, 12, 10, 3)];
+    self.onmessage({ data: { id: 1, payload: { floors, walls: [...shell(0, 0, 12, 10, 0, 2.8, [5.5, 6.5]), ...shell(0, 0, 12, 10, 3, 2.8)], doors: [doorAt(6, 0, 0)], spaces: [box(0.1, 0, 0.1, 11.9, 2.7, 9.9)], roofMeshes: [slab(0, 0, 12, 10, 6)], storeys: [{ name: "a", elevation: 0 }, { name: "b", elevation: 3 }] } } });
+  } finally {
+    delete globalThis.self;
+  }
+  assert.equal(sent.ok, true, sent.error);
+  assert.equal(sent.result.lost.length, 1);
+  for (const field of ["exterior", "openAir", "landing", "wallFace", "sections", "doors"]) assert.ok(field in sent.result, field);
+  assert.ok("pavingLeftOut" in sent.result.stats && "coarsened" in sent.result.stats);
+});
+
 test("with rooms on every floor the same tower fails on each, as before", () => {
   const { graph, code } = tower(3, { roomsOn: [0, 1, 2] });
   assert.deepEqual(graph.lost, []);
