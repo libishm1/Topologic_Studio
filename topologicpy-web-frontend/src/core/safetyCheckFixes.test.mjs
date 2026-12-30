@@ -1325,6 +1325,57 @@ test("exit rules A&B table: judgeStoreyExits covers one part, two parts own/shar
       wantFound: 1,
       wantTextIncludes: "Walled Wing",
     },
+    {
+      name: "small room: a 4 m2 WC opening onto one of the hall's two stairs yields cannot tell and names it",
+      parts: [
+        { id: "Hall", name: "Hall", area: 600, maxTravel: 20, exitIds: ["ST1", "ST2"], points: rectPts(0, 0, 30, 20) },
+        { id: "WC", name: "Landing WC", area: 4, maxTravel: 2, exitIds: ["ST1"], points: rectPts(31, 0, 33, 2) },
+      ],
+      exits: { ST1: [0, 0], ST2: [30, 20] },
+      rank: 1,
+      wantExits: "cannot tell",
+      wantSep: "pass",
+      wantFound: 2,
+      wantTextIncludes: "Landing WC",
+    },
+    {
+      name: "small room control: a 12 m2 room in the same place still fails",
+      parts: [
+        { id: "Hall", name: "Hall", area: 600, maxTravel: 20, exitIds: ["ST1", "ST2"], points: rectPts(0, 0, 30, 20) },
+        { id: "Room", name: "Landing Room", area: 12, maxTravel: 4, exitIds: ["ST1"], points: rectPts(31, 0, 34, 4) },
+      ],
+      exits: { ST1: [0, 0], ST2: [30, 20] },
+      rank: 1,
+      wantExits: "fail",
+      wantSep: "pass",
+      wantFound: 2,
+    },
+    {
+      name: "small room control: a WC does not hide a hall with one stair too few",
+      parts: [
+        { id: "Hall", name: "Hall", area: 600, maxTravel: 20, exitIds: ["ST1"], points: rectPts(0, 0, 30, 20) },
+        { id: "WC", name: "Landing WC", area: 4, maxTravel: 2, exitIds: ["ST1"], points: rectPts(31, 0, 33, 2) },
+      ],
+      exits: { ST1: [0, 0] },
+      rank: 1,
+      wantExits: "fail",
+      wantSep: "n/a",
+      wantFound: 1,
+    },
+    {
+      name: "small room control: a WC and a walled-off closet are both named, each with its own reason",
+      parts: [
+        { id: "Hall", name: "Hall", area: 600, maxTravel: 20, exitIds: ["ST1", "ST2"], points: rectPts(0, 0, 30, 20) },
+        { id: "WC", name: "Landing WC", area: 4, maxTravel: 2, exitIds: ["ST1"], points: rectPts(31, 0, 33, 2) },
+        { id: "Closet", name: "Meter Closet", area: 4.5, maxTravel: 0, unreached: 18, exitIds: [], points: rectPts(40, 0, 42, 2.25) },
+      ],
+      exits: { ST1: [0, 0], ST2: [30, 20] },
+      rank: 1,
+      wantExits: "cannot tell",
+      wantSep: "pass",
+      wantFound: 2,
+      wantTextIncludes: "Meter Closet (under 10 m², reaches no exit on the graph); Landing WC (under 10 m², has one way out",
+    },
   ];
   for (const tc of cases) {
     const out = judgeStoreyExits(tc.parts, { exits: tc.exits, rank: tc.rank, sprinklered: Boolean(tc.sprinklered) });

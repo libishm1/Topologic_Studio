@@ -783,6 +783,10 @@ function dischargeOf(exitNodes, storeyOf, floors, streetElevation) {
  * - A part with people and no exit is "fail" if the storey has other exits it
  *   is walled off from, unless its area is under smallPocketM2 (10 m2), where
  *   it is "cannot tell" and named.
+ * - So is a room under smallPocketM2 with a way out but fewer than its group
+ *   needs: a WC opening straight onto a landing shares that stair with the
+ *   hall beside it, but whether its one or two people need a second way out is
+ *   not for the count to settle. The group must still have exits enough for all.
  * - Exit separation is judged only where two or more exits are required (never
  *   on a voluntary second door), measured against the diagonal of the whole
  *   group's floor area.
@@ -933,7 +937,7 @@ export function judgeStoreyExits(
       p.oneAllowed = gOneAllowed;
       p.needed = p.occupants > 0 ? (gOneAllowed ? 1 : requiredFor(p.occupants)) : 0;
       p.exitsOk = p.exits >= p.needed;
-      p.status = p.exitsOk ? "pass" : "fail";
+      p.status = p.exitsOk ? "pass" : p.area !== null && p.area < smallPocketM2 ? "cannot tell" : "fail";
       const pSpots = [...p.exitSet].map((id) => exitPos.get(id)).filter(Boolean);
       const pSepJudged = p.needed >= 2 && p.exits >= 2 && pSpots.length >= 2 && p.points.length >= 2;
       p.sepJudged = pSepJudged;
@@ -1026,8 +1030,13 @@ export function judgeStoreyExits(
   } else if (cannotTellParts.length > 0 || anyUnreachedInGroup) {
     exitsStatus = "cannot tell";
     if (cannotTellParts.length > 0) {
-      const names = cannotTellParts.slice(0, 4).map((p) => p.name).join(", ");
-      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; cannot tell for ${names} (under ${smallPocketM2} m², reaches no exit on the graph)`;
+      const named = (list) => list.slice(0, 4).map((p) => p.name).join(", ");
+      const cutOff = cannotTellParts.filter((p) => p.exits === 0);
+      const oneWay = cannotTellParts.filter((p) => p.exits > 0);
+      const why = [];
+      if (cutOff.length) why.push(`${named(cutOff)} (under ${smallPocketM2} m², reaches no exit on the graph)`);
+      if (oneWay.length) why.push(`${named(oneWay)} (under ${smallPocketM2} m², has one way out, shared with other parts)`);
+      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; cannot tell for ${why.join("; ")}`;
     } else {
       exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; some places reach no exit on the graph`;
     }
