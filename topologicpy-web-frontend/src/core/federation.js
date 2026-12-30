@@ -78,16 +78,31 @@ export function mapMatrix(map, lengthScale = 1) {
 }
 
 /**
+ * The second model's size through the two map conversions, as a share of its
+ * own: 1 where both give their scale and units rightly. Null without both.
+ */
+export function mapScale(main, linked) {
+  const a = main?.frame?.map, b = linked?.frame?.map;
+  if (!a || !b) return null;
+  return ((b.scale || 1) / (linked.lengthScale || 1)) / ((a.scale || 1) / (main.lengthScale || 1));
+}
+
+/** Two buildings on one map are drawn at one size, but for the map's own small scale factor. */
+const sameSize = (scale) => Number.isFinite(scale) && Math.abs(scale - 1) <= 0.01;
+
+/**
  * How the second model goes into the first one's IFC frame: through the two
  * map conversions when both files have one, else as they are (the placements
- * already share a frame when the models were exported alike).
+ * already share a frame when the models were exported alike). Also as they are
+ * where the conversions would change its size: a millimetre file that leaves
+ * its Scale out was drawn a thousand times too large, and called aligned.
  *
  * @returns {{how: "map conversions" | "placements", relative: number[]}}
  *          relative maps the second model's IFC world (metres, z up) to the first's
  */
 export function alignment(main, linked) {
   const a = main?.frame?.map, b = linked?.frame?.map;
-  if (a && b) {
+  if (a && b && sameSize(mapScale(main, linked))) {
     const relative = multiply(invertAffine(mapMatrix(a, main.lengthScale)), mapMatrix(b, linked.lengthScale));
     return { how: "map conversions", relative };
   }
@@ -223,8 +238,15 @@ export function federationCheck(main, linked, { how = "placements", storeyTolera
   }
 
   const ma = A.frame?.map, mb = B.frame?.map;
+  const size = mapScale(A, B);
   checks.push(
-    ma && mb
+    ma && mb && !sameSize(size)
+      ? {
+          id: "map",
+          status: "warning",
+          text: `Both have a map conversion, but through them the second model would be ${size >= 1 ? `${fixed(size, size < 10 ? 2 : 0)} times larger` : `${fixed(1 / size, 1 / size < 10 ? 2 : 0)} times smaller`}: one of them gives its scale or unit wrongly. Aligned by placements instead`,
+        }
+      : ma && mb
       ? { id: "map", status: "ok", text: `Both have a map conversion (${ma.crs || "no CRS name"}; ${mb.crs || "no CRS name"}): aligned through them` }
       : ma || mb
         ? { id: "map", status: "warning", text: `Only ${ma ? main.name : linked.name} has a map conversion: aligned by placements instead` }

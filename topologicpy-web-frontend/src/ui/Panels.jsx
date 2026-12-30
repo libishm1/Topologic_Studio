@@ -16,6 +16,7 @@ import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowd.js";
 import { afterFireText } from "../core/afterFire.js";
+import { comparisonFacts } from "../core/engineCompare.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
 import { DEFAULT_SETTINGS, PLAN_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state/useStudio.js";
 import { FIRE_CLASSES, FIRE_CLASS_KEYS, waterResponse } from "../core/fireClasses.js";
@@ -2128,14 +2129,7 @@ export function RoutePanel({
         )}
 
         {comparison && (
-          <KeyValue
-            entries={[
-              ["Same route", comparison.same_route ? "yes" : "no"],
-              ["Cost delta", Number.isFinite(comparison.cost_delta) ? comparison.cost_delta.toFixed(4) : "n/a"],
-              ["Fast", `${comparison.fast_ms.toFixed(1)} ms`],
-              ["TopologicPy", `${comparison.topologicpy_ms.toFixed(1)} ms`],
-            ]}
-          />
+          <KeyValue entries={comparisonFacts(comparison).rows} />
         )}
 
         <Disclosure summary="Route options">

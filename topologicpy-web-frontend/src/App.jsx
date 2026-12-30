@@ -36,6 +36,8 @@ import { latestJob } from "./core/latestJob.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
 import { runFire } from "./core/fire.js";
+import { comparisonFacts } from "./core/engineCompare.js";
+import { linkedKey } from "./core/linkedKey.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
 import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
@@ -1397,17 +1399,8 @@ export default function App() {
       const shown = straighten(result.fast);
       studio.setPath(shown);
       viewerRef.current?.setPath(drawn(shown));
-      toast(
-        result.same_route
-          ? "Both engines returned the same route."
-          : Number.isFinite(result.cost_delta)
-            ? `Routes differ; cost delta ${result.cost_delta.toFixed(3)}.`
-            : "At least one engine found no route.",
-        {
-          title: "Engine comparison",
-          variant: result.same_route ? "success" : "warning",
-        },
-      );
+      const facts = comparisonFacts(result);
+      toast(facts.text, { title: "Engine comparison", variant: facts.agree ? "success" : "warning" });
     } catch (error) {
       reportError(error, "Engine comparison failed");
     } finally {
@@ -1558,6 +1551,7 @@ export default function App() {
   // read until one is added; they go with the first model (kept per model).
   const [linked, setLinked] = useState({ owner: null, list: NO_LINKED, busy: null });
   const linkedList = linked.owner === modelInfo ? linked.list : NO_LINKED;
+  const linkedAt = linkedKey(linkedList);
   const linkedBusy = linked.owner === modelInfo ? linked.busy : null;
   const smokeControl = useMemo(
     () => summarizeSmokeControl(studio.semantics, linkedList),
@@ -1572,7 +1566,7 @@ export default function App() {
   // the Advanced "Smoke exhaust (from the IFC)" switch is turned on.
   const smokeFansKey =
     settings.flamescapesSmokeExhaust && smokeExhaustDevices.length
-      ? `${mainName}|${linkedList.map((m) => m.id).join(",")}|${smokeExhaustDevices.map((d) => d.key).join(",")}`
+      ? `${mainName}|${linkedAt}|${smokeExhaustDevices.map((d) => d.key).join(",")}`
       : null;
   const [smokeFanPosState, setSmokeFanPosState] = useState({ key: null, positions: null });
   useEffect(() => {
@@ -1674,7 +1668,7 @@ export default function App() {
         text: `Moved by hand ${shift.map((v) => v.toFixed(2)).join(", ")} m so the plans meet: compare it with the drawings before trusting the sprinklers' places`,
       });
       const owner = modelInfo;
-      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed" } : m)) }));
+      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed", moved: (m.moved ?? 0) + 1 } : m)) }));
     },
     [linkedList, mainName, studio.semantics, modelInfo],
   );
@@ -1690,7 +1684,7 @@ export default function App() {
   // Beams, ducts and cable trays (ViewerManager.overheadMeshes), read only
   // while the sprinklers or the fire grid's beams and ducts are on.
   const overheadKey =
-    graph && (settings.sprinklers || settings.flamescapesOverhead) ? `${mainName}|${linkedList.map((m) => m.id).join(",")}` : null;
+    graph && (settings.sprinklers || settings.flamescapesOverhead) ? `${mainName}|${linkedAt}` : null;
   const [overhead, setOverhead] = useState({ key: null, meshes: null });
   // What a fire run needs laid out first, each made once and shared by the
   // panel that shows it and the run that waits for it (core/latestJob.js).
@@ -3826,6 +3820,8 @@ export default function App() {
   const extinguisherPlan = extinguisherState.graph === graph ? extinguisherState.plan : null;
   const occupancyGroup = OCCUPANCY_GROUP[settings.perfOccupancy] ?? null;
   const layOutExtinguishers = useCallback(async () => {
+    // Read again when a second model comes, goes or is moved: its units may be among them.
+    void linkedAt;
     if (!graph) return;
     setExtinguisherState({ graph, plan: null, busy: true });
     try {
@@ -3869,7 +3865,7 @@ export default function App() {
       setExtinguisherState({ graph, plan: null, busy: false });
       reportError(error, "Placing extinguishers");
     }
-  }, [graph, levels, settings.extinguisherHazard, settings.extinguisherSource, occupancyGroup, planExitNodes, reportError, markUsed]);
+  }, [graph, levels, linkedAt, settings.extinguisherHazard, settings.extinguisherSource, occupancyGroup, planExitNodes, reportError, markUsed]);
   useEffect(() => {
     if (settings.extinguishers && graph) layOutExtinguishers();
   }, [settings.extinguishers, layOutExtinguishers, graph]);
@@ -5114,11 +5110,14 @@ export default function App() {
         setTopology(payload);
         setTopologySource({ file: ifcFile, includePath });
         setFitRequest((v) => v + 1);
+        const { floors = 0, unjoined = 0 } = payload.path || {};
         toast(
-          includePath
-            ? "Floors extracted and shortest path computed."
-            : `${ifcFile.name} processed on the server.`,
-          { variant: "success", ttl: 4000 },
+          !includePath
+            ? `${ifcFile.name} processed on the server.`
+            : unjoined > 0
+              ? `Floors extracted. No stair in the model joins ${unjoined} of the ${floors - 1} pairs of neighbouring floors, so the path stops there.`
+              : "Floors extracted and a path drawn from floor to floor by the stairs.",
+          unjoined > 0 ? { variant: "warning", ttl: 8000 } : { variant: "success", ttl: 4000 },
         );
       } catch (error) {
         reportError(error, "Server-side IFC processing failed");

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { IDENTITY, alignment, apply, federationCheck, invertAffine, linkMatrix, mapMatrix, matchStoreys, multiply, planOverlap } from "./federation.js";
+import { IDENTITY, alignment, apply, federationCheck, invertAffine, linkMatrix, mapMatrix, mapScale, matchStoreys, multiply, planOverlap } from "./federation.js";
 
 const near = (a, b, tol = 1e-6) => a.every((v, k) => Math.abs(v - b[k]) <= tol);
 const translate = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
@@ -116,4 +116,26 @@ test("the check says aligned for a matching pair, and offset when the plans miss
   const north = federationCheck(main, { ...mep, semantics: { ...mep.semantics, frame: { ...mep.semantics.frame, trueNorth: [Math.sin(0.0873), Math.cos(0.0873)] } } });
   assert.equal(north.status, "aligned");
   assert.equal(north.checks.find((c) => c.id === "north").status, "note");
+});
+
+test("map conversions that would change the second model's size are not followed, and the check says so", () => {
+  const at = { eastings: 729013, northings: 9063992, height: 0, xAxisAbscissa: 1, xAxisOrdinate: 0 };
+  const file = (lengthScale, scale) => ({ lengthScale, frame: { map: { ...at, scale }, site: null, trueNorth: null }, storeys: [{ name: "0", elevation: 0 }] });
+  const box = { min: [0, 0, 0], max: [10, 3, 10] };
+  const say = (a, b) => federationCheck({ name: "A", semantics: a, box }, { name: "B", semantics: b, box }, { how: alignment(a, b).how });
+  // A metre file, and a millimetre one that leaves its Scale out: a thousand times too large, or too small.
+  for (const [a, b, words] of [[file(1, 1), file(0.001, 1), /1000 times larger/], [file(0.001, 1), file(1, 1), /1000 times smaller/]]) {
+    const { how, relative } = alignment(a, b);
+    assert.equal(how, "placements");
+    assert.deepEqual(relative, [...IDENTITY]);
+    const check = say(a, b);
+    assert.equal(check.status, "check", "not called aligned");
+    assert.match(check.checks.find((c) => c.id === "map").text, words);
+  }
+  // Written rightly, or off by the map's own scale factor, they are followed.
+  for (const scale of [0.001, 0.0009996]) {
+    assert.equal(alignment(file(1, 1), file(0.001, scale)).how, "map conversions");
+    assert.equal(say(file(1, 1), file(0.001, scale)).status, "aligned");
+  }
+  assert.equal(mapScale(file(1, 1), { lengthScale: 1, frame: { map: null } }), null);
 });

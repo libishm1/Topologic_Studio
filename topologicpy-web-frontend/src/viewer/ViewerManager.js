@@ -35,6 +35,7 @@ import { linkMatrix } from "../core/federation.js";
 import { gridStrength } from "../core/gridStrength.js";
 import { pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
+import { applyClip, clippedObjects } from "./clip.js";
 import { crowdObject } from "./crowd.js";
 
 /** Categories that are not building elements: the spatial structure, openings, annotations. */
@@ -522,16 +523,12 @@ export class ViewerManager {
 
   /**
    * Cut the building above `height` (scene units, up is +y), as a plan view
-   * does, or show it whole with null. The model, its outlines and the graph
-   * are clipped; routes and markers are not.
+   * does, or show it whole with null. The model, any linked ones, their
+   * outlines and the graph are clipped; routes and markers are not.
    */
   setSectionHeight(height) {
     this._section = Number.isFinite(height) ? new THREE.Plane(new THREE.Vector3(0, -1, 0), height) : null;
-    if (this.modelObject) this._applyClip(this.modelObject);
-    for (const name of CLIPPED) {
-      const object = this.overlays.get(name);
-      if (object) this._applyClip(object);
-    }
+    for (const object of clippedObjects({ main: this.modelObject, linked: this.linked, overlays: this.overlays, names: CLIPPED })) this._applyClip(object);
     // A cut seen from eye level is just a facade: look from above at an
     // angle unless the view already looks down by more than 20 degrees.
     const camera = this.world?.camera?.three;
@@ -543,15 +540,7 @@ export class ViewerManager {
   }
 
   _applyClip(object) {
-    const planes = this._section ? [this._section] : [];
-    object.traverse((child) => {
-      const materials = Array.isArray(child.material) ? child.material : [child.material];
-      for (const material of materials) {
-        if (!material) continue;
-        material.clippingPlanes = planes;
-        material.needsUpdate = true;
-      }
-    });
+    applyClip(object, this._section);
   }
 
   // ------------------------------------------------------------------ input

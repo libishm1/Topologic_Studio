@@ -317,6 +317,21 @@ class TestPointCloudGraph:
         if payload["topologicpy"]["found"]:
             assert payload["cost_delta"] < 1e-3
 
+    def test_engines_that_tie_agree(self, client):
+        """Two exact engines on a square lattice often walk different ways of one length."""
+        body = client.post(
+            "/api/ifc/graph",
+            json={"floor_points": slab_points(n=8), "options": {"max_edge_floor": 0.8}},
+        ).json()
+        ask = {"graph_id": body["graph_id"], "start_point": [0.0, 0.0, 0.0], "end_point": [5.25, 2.25, 0.0]}
+        first, again = (client.post("/api/ifc/path/compare", json=ask).json() for _ in range(2))
+        if not first["topologicpy"]["found"]:
+            pytest.skip("TopologicPy is not installed")
+        assert first["equal_cost"] is True and first["cost_delta"] < 1e-3
+        # Its graph is built once, and not as part of the route.
+        assert first["topologicpy_build_ms"] > 0
+        assert again["topologicpy_build_ms"] < first["topologicpy_build_ms"]
+
     def test_engine_comparison_no_route_returns_200(self, client):
         """P126-10: when either engine finds no route, cost_delta is null (JSON-safe HTTP 200)."""
         gid = TestGraphImport()._two_halves(client)
@@ -332,6 +347,7 @@ class TestPointCloudGraph:
         payload = res.json()
         assert payload["fast"]["found"] is False
         assert payload["same_route"] is False
+        assert payload["equal_cost"] is False
         assert payload["cost_delta"] is None
 
 

@@ -74,6 +74,9 @@ class Settings:
     rl_time_budget: float = field(default_factory=lambda: _env_float("RL_TIME_BUDGET", 10.0))
     #: Hard ceiling on the raw upload size accepted for an IFC file, in MiB.
     max_upload_mib: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_MIB", 256))
+    #: Most triangles /upload-ifc turns into an answer. On 512 MB: 192,000 of
+    #: them peak at 430 MB and 290,000 at 540 MB, before the answer is written.
+    max_ifc_triangles: int = field(default_factory=lambda: _env_int("MAX_IFC_TRIANGLES", 150_000))
 
     @property
     def cors_origins(self) -> List[str]:

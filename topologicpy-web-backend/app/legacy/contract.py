@@ -6,9 +6,9 @@ the performance-critical path, it is the part of the app most entangled with
 TopologicPy's own JSON contract, and rewriting it at the same time as the
 viewer would have made regressions impossible to attribute.
 
-The only edits versus Classic are the removal of the hard-coded
-``sys.path.append`` to a developer's machine, and moving the FastAPI routes
-onto an ``APIRouter``.
+The edits versus Classic: the hard-coded ``sys.path.append`` to a developer's
+machine is gone, the FastAPI routes are on an ``APIRouter``, and ``/upload-ifc``
+writes one face per product and takes the stairs from ``stair_path``.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Body, File, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
@@ -41,6 +42,7 @@ from .helpers import (
     _vertex_coord_map,
     register_legacy_graph,
 )
+from .stair_path import floor_paths, grow_box, touching
 
 router = APIRouter()
 
@@ -678,10 +680,14 @@ async def upload_ifc(include_path: bool = False, tilt_min: float = 0.3, max_z_sp
         tmp.write(data)
         tmp.flush()
         tmp.close()
-        # Parsing is synchronous and slow: keep it off the event loop.
+        # Parsing is synchronous and slow: keep it off the event loop. The
+        # answer is written as it is: returned as a dictionary, FastAPI copied
+        # the whole of it first, on a server with 512 MB.
         return await run_in_threadpool(
-            convert_ifc_to_contract, tmp.name, include_path=include_path,
-            tilt_min=tilt_min, max_z_span=max_z_span, min_floor_area=min_floor_area,
+            lambda: JSONResponse(convert_ifc_to_contract(
+                tmp.name, include_path=include_path,
+                tilt_min=tilt_min, max_z_span=max_z_span, min_floor_area=min_floor_area,
+            ))
         )
     finally:
         try:
@@ -708,8 +714,8 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Failed to read IFC: {exc}")
 
-    settings = ifcopenshell.geom.settings()
-    settings.set(settings.USE_WORLD_COORDS, True)
+    geom_settings = ifcopenshell.geom.settings()
+    geom_settings.set(geom_settings.USE_WORLD_COORDS, True)
 
     vertices = []
     vertex_index = {}
@@ -719,6 +725,8 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
     vertex_uid_seq = 0
     face_uid_seq = 0
     edge_uid_seq = 0
+    triangle_count = 0
+    path_report = None
 
     floor_bboxes = []
     floor_bboxes_hint = []
@@ -886,11 +894,21 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
             })
         return results
 
+    # A stair is often written without a shape of its own, its parts as slabs or
+    # generic building element parts: they are gathered under it.
+    stair_of = {}
+    part_boxes = {}
+    if include_path:
+        for stair in model.by_type("IfcStair"):
+            for rel in getattr(stair, "IsDecomposedBy", None) or ():
+                for part in rel.RelatedObjects or ():
+                    stair_of[part.id()] = stair.id()
+
     for product in model.by_type("IfcProduct"):
         if not getattr(product, "Representation", None):
             continue
         try:
-            shape = ifcopenshell.geom.create_shape(settings, product)
+            shape = ifcopenshell.geom.create_shape(geom_settings, product)
         except Exception:
             continue
         geom = shape.geometry
@@ -907,6 +925,14 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
 
         pxs, pys, pzs = [], [], []
         normals = []
+        triangles = []
+        triangle_count += len(inds) // 3
+        if triangle_count > settings.max_ifc_triangles:
+            raise HTTPException(
+                status_code=413,
+                detail=f"This model has more than {settings.max_ifc_triangles:,} triangles, too many for "
+                "this server's memory. Open it with Open IFC instead: that runs in the browser.",
+            )
 
         for i in range(0, len(inds), 3):
             tri_idxs = inds[i : i + 3]
@@ -948,25 +974,25 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
                                     "z": czc,
                                     "area": area,
                                 })
-            faces.append({
-                "type": "Face",
-                "uid": f"f{face_uid_seq}",
-                "triangles": [tri_coords],
-                "dictionary": {
-                    "ifc_guid": getattr(product, "GlobalId", None),
-                    "ifc_name": getattr(product, "Name", None),
-                    "ifc_type": product.is_a() if hasattr(product, "is_a") else None,
-                },
-            })
-            face_uid_seq += 1
+            triangles.append(tri_coords)
 
-        raw.append({
+        # One face per product, holding all its triangles, with one record of
+        # what it is. A face and a record per triangle took about 2 kB each,
+        # and the page drew each as a mesh of its own.
+        about = {
             "ifc_guid": getattr(product, "GlobalId", None),
             "ifc_name": getattr(product, "Name", None),
             "ifc_type": product.is_a() if hasattr(product, "is_a") else None,
-        })
+        }
+        if triangles:
+            faces.append({"type": "Face", "uid": f"f{face_uid_seq}", "triangles": triangles, "dictionary": about})
+            face_uid_seq += 1
+        raw.append(about)
 
-        if include_path and (is_floor(product) or hint_stair) and pxs and pys and pzs:
+        parent = stair_of.get(product.id())
+        if parent is not None and "STAIR" not in ptype_upper and pxs:
+            grow_box(part_boxes, parent, pxs, pys, pzs)
+        elif include_path and (is_floor(product) or hint_stair) and pxs and pys and pzs:
             span_x = max(pxs) - min(pxs)
             span_y = max(pys) - min(pys)
             area = span_x * span_y
@@ -974,7 +1000,9 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
             avg_abs_nz = sum(abs(n[2]) for n in normals) / len(normals) if normals else 1.0
             heuristic_stair = (1.0 <= z_span <= 4.0) and max(span_x, span_y) >= 1.0 and 0.2 <= avg_abs_nz <= 0.8 and (z_span / max(span_x, span_y) >= 0.2)
             is_stair_flag = bool(hint_stair or heuristic_stair)
-            if area >= min_floor_area and (avg_abs_nz >= tilt_min or z_span <= max_z_span):
+            # The least floor area is for floors: a flight covers 3 to 5 m2, and
+            # held to it every normal stair was dropped.
+            if "STAIR" in ptype_upper or (area >= min_floor_area and (avg_abs_nz >= tilt_min or z_span <= max_z_span)):
                 pts2d = list({(round(x, 4), round(y, 4)) for x, y in zip(pxs, pys)})
                 record = {
                     "minx": min(pxs),
@@ -992,6 +1020,14 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
                     floor_bboxes_hint.append(dict(record))
                 if is_stair_flag:
                     stair_bboxes_hint.append(dict(record))
+
+    for box in part_boxes.values():
+        stair_bboxes_hint.append({
+            **box,
+            "z": 0.5 * (box["z_min"] + box["z_max"]),
+            "pts": [(x, y) for x in (box["minx"], box["maxx"]) for y in (box["miny"], box["maxy"])],
+            "is_stair": True,
+        })
 
     # build coarse cell graph (simple mode)
     cell_nodes, cell_adjacency, cell_step = _build_cell_grid(all_bbox)
@@ -1022,7 +1058,9 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
                 merged.append(record)
                 continue
             last = merged[-1]
-            if abs(record["z"] - last["z"]) <= MIN_GAP and bool(record.get("is_stair")) == bool(last.get("is_stair")):
+            alike = bool(record.get("is_stair")) == bool(last.get("is_stair"))
+            # Two stairs at one height are two stairs unless they meet in plan.
+            if abs(record["z"] - last["z"]) <= MIN_GAP and alike and (not record.get("is_stair") or touching(record, last)):
                 last["minx"] = min(last["minx"], record["minx"])
                 last["maxx"] = max(last["maxx"], record["maxx"])
                 last["miny"] = min(last["miny"], record["miny"])
@@ -1093,7 +1131,6 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
             floors_only = list(floor_bboxes)
 
         # Add stair connectors
-        stair_connectors = []
         for st in stairs_only:
             if st.get("z_min") is None or st.get("z_max") is None:
                 continue
@@ -1102,14 +1139,6 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
             lower_uid = add_vertex(cx, cy, st["z_min"] + 0.05)
             upper_uid = add_vertex(cx, cy, st["z_max"] - 0.05)
             add_edge(lower_uid, upper_uid, color="red", width=4, kind="stair")
-            stair_connectors.append({
-                "cx": cx,
-                "cy": cy,
-                "z_min": st["z_min"],
-                "z_max": st["z_max"],
-                "lower_uid": lower_uid,
-                "upper_uid": upper_uid,
-            })
 
 
         for bbox in floor_bboxes:
@@ -1141,47 +1170,19 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
                 diag_end = add_vertex(bbox["maxx"], bbox["maxy"], bbox.get("z_max", bbox["z"]))
                 add_edge(diag_start, diag_end, color="red", width=2, kind="stair_diag")
 
-        # Build path using stairs when available
-        path_points = []
-
-        def floor_center(bb):
-            return (
-                0.5 * (bb["minx"] + bb["maxx"]),
-                0.5 * (bb["miny"] + bb["maxy"]),
-                bb["z"] + 0.1,
-            )
-
-        floor_sorted = sorted(floors_only, key=lambda b: b["z"])
-        if stair_connectors and len(floor_sorted) >= 2:
-            path_points.append(floor_center(floor_sorted[0]))
-            for i in range(len(floor_sorted) - 1):
-                f0 = floor_sorted[i]
-                f1 = floor_sorted[i + 1]
-                mid_z = 0.5 * (f0["z"] + f1["z"])
-                stair = min(stair_connectors, key=lambda s: abs(mid_z - 0.5 * (s["z_min"] + s["z_max"])))
-                path_points.append((stair["cx"], stair["cy"], stair["z_min"] + 0.05))
-                path_points.append((stair["cx"], stair["cy"], stair["z_max"] - 0.05))
-                path_points.append(floor_center(f1))
-        else:
-            # fallback: use medial start/end per floor
-            for bbox in floor_bboxes:
-                start = bbox.get("medial_start")
-                end = bbox.get("medial_end")
-                if start and end:
-                    path_points.extend([start, end])
-                else:
-                    cx = 0.5 * (bbox["minx"] + bbox["maxx"])
-                    cy = 0.5 * (bbox["miny"] + bbox["maxy"])
-                    cz = bbox["z"] + 0.1
-                    path_points.append((cx, cy, cz))
-
-        if len(path_points) >= 2:
-            prev_uid = add_vertex(*path_points[0])
-            for pt in path_points[1:]:
+        # The path from floor to floor, by the stairs that serve both. Where none
+        # does it stops, rather than going through the slab.
+        lines, unjoined = floor_paths(floors_only, [s for s in stairs_only if s.get("z_min") is not None and s.get("z_max") is not None])
+        path_report = {"floors": len(floors_only), "unjoined": unjoined}
+        if not lines:
+            # No stair joins any two floors: each floor's own long axis.
+            lines = [[b["medial_start"], b["medial_end"]] for b in floors_only if b.get("medial_start") and b.get("medial_end")]
+        for points in lines:
+            prev_uid = add_vertex(*points[0])
+            for pt in points[1:]:
                 cur_uid = add_vertex(*pt)
                 add_edge(prev_uid, cur_uid, color="red", width=6, kind="path")
                 prev_uid = cur_uid
-
 
     # Classic assigned a module-global LAST_GRAPHS here, so two tabs clobbered
     # each other. Both graphs now go into the shared store under their mode.
@@ -1199,4 +1200,5 @@ def convert_ifc_to_contract(file_path: str, include_path: bool = False, tilt_min
         "edges": edges,
         "faces": faces,
         "raw": raw,
+        **({"path": path_report} if path_report else {}),
     }

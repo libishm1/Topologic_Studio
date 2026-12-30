@@ -191,6 +191,18 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
         graph, req.use_walls, temperatures, req.lethality_threshold
     )
 
+    # Loaded here, as the engine itself does: TopologicPy takes seconds to import.
+    from ..graphs import topologic_engine
+
+    # What each engine builds once per graph is built before its route is timed.
+    graph.csr()
+    t0 = time.perf_counter()
+    try:
+        topologic_engine.build_topologic_graph(graph)
+    except topologic_engine.TopologicUnavailable:
+        pass  # Said below, by the engine itself.
+    build_ms = (time.perf_counter() - t0) * 1000.0
+
     t0 = time.perf_counter()
     fast = pathfinding.shortest_path(
         graph, start, end, engine=pathfinding.ENGINE_FAST, weights=weights, blocked=blocked
@@ -221,9 +233,13 @@ def compare_engines(req: PathRequest) -> ComparePathResponse:
         fast=_path_response(fast, req.graph_id),
         topologicpy=_path_response(topo, req.graph_id),
         same_route=same,
+        # The lattice's places are in single precision: a millimetre in all, or
+        # one part in a hundred thousand on a long route.
+        equal_cost=delta is not None and delta <= max(1e-3, 1e-5 * float(fast.cost)),
         cost_delta=delta,
         fast_ms=round(fast_ms, 3),
         topologicpy_ms=round(topo_ms, 3),
+        topologicpy_build_ms=round(build_ms, 3),
     )
 
 

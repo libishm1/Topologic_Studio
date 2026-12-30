@@ -20,9 +20,10 @@
  * 7: wall, slab, roof and covering material layer sets (`semantics.materials`).
  * 8: fans, fire/smoke dampers and smoke-extract air terminals (`semantics.smokeControl`).
  * 9: how a door opens read from its type, so double doors have two leaves; a storey's
- * empty Elevation unknown rather than 0 m.
+ * empty Elevation unknown rather than 0 m. 10: a map conversion read in its CRS's
+ * own unit.
  */
-export const IMPORT_SETTINGS = 9;
+export const IMPORT_SETTINGS = 10;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {
