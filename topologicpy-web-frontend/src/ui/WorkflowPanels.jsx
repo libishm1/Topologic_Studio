@@ -1516,6 +1516,7 @@ export function ResultsPanel({
                 />
               </div>
 
+              {summary.afterFireNote && <Notice tone="warning">{summary.afterFireNote}</Notice>}
               {summary.hazardInterval && (
                 <p className="results-summary__interval">{summary.hazardInterval}</p>
               )}

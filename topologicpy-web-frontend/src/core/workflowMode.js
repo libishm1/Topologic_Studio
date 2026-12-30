@@ -11,6 +11,7 @@ import { describeExcludedSpaces } from "./outdoorSpaces.js";
 import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "./wallMaterials.js";
+import { afterFireText } from "./afterFire.js";
 
 /** The three primary steps of the IFC workflow (Dr Jabi item 7). */
 export const WORKFLOW_TABS = Object.freeze([
@@ -516,6 +517,8 @@ export function summarizeResults({
     peopleCutOffLabel,
     cutOffCount,
     outThroughFireCount,
+    // People still walking when the fire run ended: the exit time then rests on a held fire.
+    afterFireNote: afterFireText(crowdResult),
     totalPeople,
     hazardLabel,
     hazardInterval,

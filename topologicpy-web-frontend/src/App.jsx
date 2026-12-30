@@ -3218,11 +3218,11 @@ export default function App() {
     runs: settings.crowdRuns,
     // Each door's own width (the IFC's, else measured): its capacity sets the flow through it.
     doorWidths: () => (graph ? slimeDoorWidths(graph, studio.semantics) : null),
-    // Each node's untenable time (s; Infinity never), worked out when the walk is.
+    // Each node's untenable time (s; Infinity never) and when the fire run ended, worked out when the walk is.
     closes: () => {
       if (crowdFlames) {
         const frames = { ...stackFrames(crowdFlames.frames, graph.nodes.length / 3), frameSeconds: crowdFlames.result.frameSeconds };
-        return forecastFromFrames(frames, { threshold: settings.flamescapesUntenableC, smoke: settings.flamescapesSmoke, visibilityLimit: settings.flamescapesVisibility, fedCrit: settings.doseLimit, doseForm: settings.doseForm }).untenable;
+        return forecastFromFrames(frames, { threshold: settings.flamescapesUntenableC, smoke: settings.flamescapesSmoke, visibilityLimit: settings.flamescapesVisibility, fedCrit: settings.doseLimit, doseForm: settings.doseForm });
       }
       if (crowdGraphFire) {
         return buildForecast(graph, {
@@ -3232,7 +3232,7 @@ export default function App() {
           dt: settings.forecastSecondsPerStep,
           threshold: settings.untenableAbove,
           blocked: settings.useWalls ? graph.blocked : null,
-        }).untenable;
+        });
       }
       return null;
     },
@@ -3288,7 +3288,8 @@ export default function App() {
             start: [departAfter, departAfter + 10],
             shelterArea: shelter > 0 ? shelter : Infinity,
             leaveAtExit: Boolean(leaveAtExit),
-            closes: fire,
+            closes: fire?.untenable ?? null,
+            fireEnds: fire?.horizon ?? null,
             smoke,
             smokeSpeed: smoke ? "frantzichNilsson" : null,
             choice,
@@ -3847,7 +3848,7 @@ export default function App() {
           const positions = (await viewer.positionsOf(records.map((r) => r.itemId), linked ? { linked } : {}).catch(() => null)) || new Map();
           for (const r of records) {
             const p = positions.get(r.itemId);
-            if (p) sites.push({ node: snap(graph, p), rating: r.rating, unit: r.unit, name: r.name });
+            if (p) sites.push(E.siteOf(r, snap(graph, p)));
           }
         }
         if (sites.length) note = `${sites.length} of ${found} in the IFC have a place`;
@@ -3925,18 +3926,21 @@ export default function App() {
           median,
         }
       : null;
+    const fireClass = isFlamescapes(fireModel) ? settings.flamescapesClass : "A";
     try {
       const out = E.attempt({
         graph,
         fireNode,
         startNode: fireNode,
-        sites: extinguisherPlan.sites.map((s) => ({ node: s.node, ...(s.unit ? { unit: s.unit } : {}) })),
+        sites: E.attemptSites(extinguisherPlan.sites),
         tGo,
         speed: settings.walkSpeed,
         unit: settings.extinguisherUnit,
         tTake: settings.extinguisherTrained ? E.T_TAKE.instructed ?? 7.2 : E.T_TAKE.value,
         hrrAt,
-        fireClass: isFlamescapes(fireModel) ? settings.flamescapesClass : "A",
+        fireClass,
+        // Burning liquids are judged on their area, not their heat release.
+        burningArea: E.burningAreaOf(fireClass),
         exits: planExitNodes(),
         useWalls: settings.useWalls,
       });

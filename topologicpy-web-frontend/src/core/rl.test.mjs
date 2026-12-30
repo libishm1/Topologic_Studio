@@ -148,3 +148,11 @@ test("the policy's return is scored in the optimum's MDP, so it is never above i
     assert.ok(r.policy_return <= r.optimal_return + 1e-9, `case ${c}: ${r.policy_return} > ${r.optimal_return}`);
   }
 });
+
+test("a walk longer than the step limit is said to be that, not the fire's doing", () => {
+  const g = grid(60, 1);
+  const ask = (maxSteps) => trainRl(g, { startPoint: [9, 0, 0], exitPoint: [59, 0, 0], firePoint: [0, 0, 0], episodes: 5, maxSteps, fireSpeed: 1, seed: 1 });
+  assert.equal(ask(40).escape_steps, null);
+  assert.match(ask(40).note, /more than 40 moves away; raise the step limit/);
+  assert.equal(ask(50).escape_steps, 50);
+});

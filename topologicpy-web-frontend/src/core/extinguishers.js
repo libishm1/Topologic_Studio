@@ -335,12 +335,26 @@ function walkFrom(graph, sources, { blocked = null, storeyOf = null, limit = Inf
   return { dist, from };
 }
 
+/**
+ * A rating as the one number a fire class's rules use: the number given, or
+ * from a rating read in a name ({system, A, B}) its UL A units (EN's converted,
+ * rounded down to a tenth) for class A and its UL B units for class B (EN's B
+ * numbers have no UL equal here). Null when it says nothing about the class.
+ */
+export function ratingFor(rating, fireClass = "A") {
+  if (Number.isFinite(rating)) return rating;
+  if (!rating || typeof rating !== "object") return null;
+  if (fireClass === "A") return Math.floor((rating.A || 0) * (rating.system === "EN" ? CAPACITY.enToUlA.value : 1) * 10 + 1e-6) / 10;
+  if (fireClass === "B" && rating.system === "UL") return rating.B || 0;
+  return null;
+}
+
 /** Sites as {index, node, rating}: node indices, or records with `node`. */
-function siteList(sites, n) {
+function siteList(sites, n, fireClass) {
   return (sites || [])
     .map((s, index) => {
       const node = typeof s === "number" ? s : s?.node;
-      const rating = typeof s === "object" && s && Number.isFinite(s.rating) ? s.rating : null;
+      const rating = typeof s === "object" && s ? ratingFor(s.rating, fireClass) : null;
       return { index, node, rating, site: s };
     })
     .filter((s) => Number.isInteger(s.node) && s.node >= 0 && s.node < n);
@@ -459,14 +473,17 @@ export function placementCheck(graph, sites = [], opts = {}) {
   const storeyOf = storeysOf(graph, levels);
   const floors = levels.length ? levels.length : 1;
   const delta = samplingMargin(spacing);
-  const listed = siteList(sites, n);
-  const usable = listed.filter((s) => storeyOf[s.node] >= 0);
+  const listed = siteList(sites, n, fireClass);
+  // A unit rated for burning liquids alone (carbon dioxide, BC powder) is no class A extinguisher.
+  const notForA = fireClass === "A" ? listed.filter((s) => s.rating === 0) : [];
+  const usable = listed.filter((s) => storeyOf[s.node] >= 0 && !notForA.includes(s));
   const { dist, from } = walkFrom(graph, usable.map((s) => s.node), { blocked: useWalls ? graph.blocked : null, storeyOf });
   const nearest = new Int32Array(n).fill(-1);
   for (let v = 0; v < n; v += 1) if (from[v] >= 0) nearest[v] = usable[from[v]].index;
 
   // Per storey: places, the farthest walk, and the sites with their ratings.
-  const per = Array.from({ length: floors }, () => ({ places: 0, unreached: 0, max: -Infinity, worst: -1, near: 0, over: 0, sites: 0, least: Infinity, unrated: 0 }));
+  const per = Array.from({ length: floors }, () => ({ places: 0, unreached: 0, max: -Infinity, worst: -1, near: 0, over: 0, sites: 0, least: Infinity, unrated: 0, notForA: 0 }));
+  for (const s of notForA) if (storeyOf[s.node] >= 0) per[storeyOf[s.node]].notForA += 1;
   for (const s of usable) {
     const p = per[storeyOf[s.node]];
     p.sites += 1;
@@ -525,7 +542,7 @@ export function placementCheck(graph, sites = [], opts = {}) {
         checks.push({
           id: "travel",
           status: notRequired ? "n/a" : "fail",
-          text: notRequired ? "no extinguisher on this storey; not required" : "no extinguisher on this storey",
+          text: `no extinguisher${p.notForA ? " rated for class A" : ""} on this storey${notRequired ? "; not required" : ""}`,
           clause: L.clause,
         });
       } else if (L.value == null) {
@@ -621,10 +638,12 @@ export function placementCheck(graph, sites = [], opts = {}) {
     })
     .filter(Boolean);
 
+  const onStairs = listed.length - usable.length - notForA.length;
   const notes = [
     `sampling margin ${fmt(delta)} m (spacing ${spacing} m over √2): a place passes within ${passText(fireClass, delta)}`,
     ...(Number.isFinite(areas?.[0]) ? [] : ["floor areas are the graph's walkable areas, less than the gross areas the code divides: the count is a lower bound"]),
-    ...(listed.length > usable.length ? [`${listed.length - usable.length} site${listed.length - usable.length === 1 ? "" : "s"} on a stair serve no storey`] : []),
+    ...(onStairs ? [`${onStairs} site${onStairs === 1 ? "" : "s"} on a stair serve no storey`] : []),
+    ...(notForA.length ? [`${notForA.length} unit${notForA.length === 1 ? " has" : "s have"} no class A rating, so ${notForA.length === 1 ? "it is" : "they are"} not counted here`] : []),
     ...(req.groups.some((g) => /^A-?5$/i.test(g)) ? ["SBC 801-CR-2018 906.2: the travel distance is not applied to Group A-5 spectator seating"] : []),
     ...NOT_CHECKED_906,
   ];
@@ -1015,6 +1034,31 @@ export function extinguisherRecords(elements) {
   return Object.assign(out, { excluded });
 }
 
+/** What the app keeps of an extinguisher found in the IFC, at its place on the graph. */
+export const siteOf = (record, node) => ({ node, name: record.name, agent: record.agent, rating: record.rating, unit: record.unit });
+
+/** What an attempt is told of each site: only what its name said. */
+export const attemptSites = (sites) =>
+  (sites || []).map((s) => ({
+    node: s.node,
+    ...(s.unit ? { unit: s.unit } : {}),
+    ...(s.agent && s.agent !== "unknown" ? { agent: s.agent } : {}),
+    ...(s.rating && typeof s.rating === "object" ? { rating: s.rating } : {}),
+  }));
+
+/** The catalogue unit taken for an agent named without a size: the smaller one where there are two. */
+const UNIT_OF_AGENT = Object.freeze({ water: "water-6", "water-mist": "water-6", foam: "foam-9.5", abc: "abc-2.3", co2: "co2-2", "wet-chemical": "wet-chemical-6" });
+
+/** A rating in a few characters: 2-A:10-B, or EN's 34A 183B. */
+const ratingText = (r) => (r.system === "EN" ? `${r.A}A ${r.B}B` : `${r.A}-A:${r.B}-B`);
+
+/**
+ * The burning liquid's area (m²) for an attempt on a class B or K fire: the
+ * first item's own pool, which keeps its size through the run. Null for the
+ * classes judged on heat release.
+ */
+export const burningAreaOf = (fireClass) => (fireClass === "B" || fireClass === "K" ? FIRE_CLASSES[fireClass].item.area : null);
+
 // ------------------------------------------------------------------ suitability
 
 /** How each agent appears in fireClasses.js's agent lists. */
@@ -1132,7 +1176,8 @@ function pointsOf(raw) {
  *
  * @param {object} p
  *   graph, fireNode, startNode  the graph and node indices
- *   sites       extinguisher nodes, or {node, unit?, agent?} (unit: a UNITS key or record)
+ *   sites       extinguisher nodes, or {node, unit?, agent?, rating?} (unit: a UNITS key or record;
+ *               agent and rating as its name gives them: without a unit, the agent's own is taken)
  *   tGo         when the responder sets off (s from ignition: cue plus response)
  *   speed       walking speed (m/s; default 1.2), also while carrying
  *   unit        the unit where a site names none (default DEFAULT_UNIT)
@@ -1204,10 +1249,14 @@ export function attempt({
       const node = typeof s === "number" ? s : s?.node;
       if (!(Number.isInteger(node) && node >= 0 && node < n) || fromStart[node] === Infinity) return null;
       const own = typeof s === "object" && s?.unit ? s.unit : null;
-      const u = unitOf(own ?? unit);
-      const ag = typeof s === "object" && s?.agent && s.agent !== "unknown" ? s.agent : u.agent;
+      const named = typeof s === "object" && s?.agent && s.agent !== "unknown" ? s.agent : null;
+      // Its agent named but not its size: a unit of that agent, not the default's.
+      const byAgent = !own && named && unitOf(unit).agent !== named ? (UNIT_OF_AGENT[named] ?? null) : null;
+      const base = unitOf(own ?? byAgent ?? unit);
+      const rated = typeof s === "object" && s?.rating && typeof s.rating === "object" ? s.rating : null;
+      const ag = named ?? base.agent;
       const suit = suitability(ag, fireClass);
-      return { index, node, unit: u, unitSource: own ? "site" : "default", agent: ag, suit, walk: fromStart[node] / speed };
+      return { index, node, unit: rated ? { ...base, rating: rated } : base, unitSource: own ? "site" : byAgent ? "agent" : "default", rated, agent: ag, suit, walk: fromStart[node] / speed };
     })
     .filter(Boolean);
   const pick = (want) => choices.filter((c) => c.suit.suitable === want).reduce((b, c) => (!b || c.walk < b.walk ? c : b), null);
@@ -1246,6 +1295,8 @@ export function attempt({
     tau: capFor(u),
     notes: [
       ...(chosen.unitSource === "default" ? [`the site names no unit: ${u.label} taken`] : []),
+      ...(chosen.unitSource === "agent" ? [`the site names no size: ${u.label} taken for its agent`] : []),
+      ...(chosen.rated ? [`rated ${ratingText(chosen.rated)}, as its name says`] : []),
       ...(u.provisional ? [`${u.label}: ${u.provisional.join(" and ")} are stand-ins, not from the research note`] : []),
     ],
   };

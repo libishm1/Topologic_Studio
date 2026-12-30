@@ -311,3 +311,13 @@ test("trainSafeRl: the RL response shape, several exits, and the notes", () => {
   const far = trainSafeRl(g, { startPoint: [0, 0, 0], exitPoint: [9, 5, 0], useFire: false, maxSteps: 5 });
   assert.match(far.note, /raise the step limit/);
 });
+
+test("a walk longer than the step limit is said to be that, not the fire's doing", () => {
+  // A 60 x 1 corridor, the fire behind the walker and slow: 50 moves to the exit.
+  const g = grid(60, 1);
+  const ask = (maxSteps) => trainSafeRl(g, { startPoint: [9, 0, 0], exitPoint: [59, 0, 0], firePoint: [0, 0, 0], trials: 20, maxSteps, fireSpeed: 1 });
+  assert.equal(ask(40).escape_steps, null);
+  assert.match(ask(40).note, /more than 40 moves away; raise the step limit/);
+  assert.doesNotMatch(ask(40).note, /No route escapes/);
+  assert.equal(ask(50).escape_steps, 50);
+});

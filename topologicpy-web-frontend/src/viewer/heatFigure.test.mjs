@@ -19,7 +19,9 @@ test("one panel per storey, hot nodes as coloured cells, cold ones grey", () => 
   const hot = fig.svg.match(/<path d="([^"]*)" fill="#(?!e4e4e7|18181b)[0-9a-f]{6}"/g);
   assert.equal(hot.length, 1);
   assert.equal((hot[0].match(/M/g) || []).length, 2);
-  assert.equal((fig.svg.match(/fill="#e4e4e7"/g) || []).length, 2);
+  assert.equal((fig.svg.match(/<path d="[^"]*" fill="#e4e4e7"/g) || []).length, 2);
+  // And the legend says what grey is.
+  assert.match(fig.svg, /<rect [^>]*fill="#e4e4e7"\/><text [^>]*>walkable, within 1 °C of ambient</);
   assert.match(fig.svg, />120</);
   assert.ok(!/NaN|undefined|Infinity/.test(fig.svg));
 });

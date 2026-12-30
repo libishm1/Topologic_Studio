@@ -641,6 +641,8 @@ export function passageSections(
  *                 graph's: the floor's nodes across, a stair's `graph.widths`); null: the graph's for all
  *   dt            s, the step
  *   horizon       s, stop then; anyone still inside is reported
+ *   fireEnds      s, when the fire run behind `closes` ended (null: no fire): nothing closes
+ *                 after it, so whoever is still walking then (`afterFire`) walks in a held fire
  *   seed          for where people are and how fast they walk
  *   blocked       edges no one may cross (walls)
  *   stairGap      m kept clear round the next node on a stair (0: none)
@@ -670,6 +672,7 @@ export function passageSections(
  *   people: number, points: Float32Array, segments: Float32Array, first: Int32Array, count: Int32Array,
  *   exitOf: Int32Array, outAt: Float32Array, exits: Array<{node: number, people: number, last: number}>,
  *   unreached: number, trapped: number (the people the unreached places would hold), inside: number, lastOut: number, longestWait: number, capped: boolean,
+ *   fireEnds: number|null, afterFire: number (still on their way when the fire run ended),
  *   goneAt: Float32Array, shelter: number, cutOff: number, outThroughFire: number (out, but only through places already untenable), choice: string, tooLarge: boolean,
  *   switches: Int32Array, groupOf: Int32Array|null (each person's group), short: number
  *   (people the groups asked for that their places could not hold), released: number,
@@ -702,6 +705,7 @@ export function simulateCrowd(graph, opts = {}) {
     densityReading = null,
     dt = 0.1,
     horizon = 900,
+    fireEnds = null,
     seed = 1,
     blocked: blockedIn = null,
     stairGap = 0.9,
@@ -1521,11 +1525,12 @@ export function simulateCrowd(graph, opts = {}) {
   let lastOut = 0;
   for (let i = 0; i < people; i += 1) if (Number.isFinite(outAt[i])) lastOut = Math.max(lastOut, outAt[i]);
   // Still inside with no open way out at the end: cut off by the fire.
-  let cutOff = 0, outThroughFire = 0;
+  let cutOff = 0, outThroughFire = 0, afterFire = 0;
   if (closes !== null) for (let i = 0; i < people; i += 1) {
     if (exitOf[i] < 0 && dist[at[i]] >= FIRE_PENALTY) cutOff += 1;
     // Out, but only by passing through places already untenable: not out safely.
     if (exitOf[i] >= 0 && exposed[i]) outThroughFire += 1;
+    if (Number.isFinite(fireEnds) && exitOf[i] >= 0 && outAt[i] > fireEnds) afterFire += 1;
   }
   return {
     people,
@@ -1547,6 +1552,8 @@ export function simulateCrowd(graph, opts = {}) {
     shelter,
     cutOff,
     outThroughFire,
+    fireEnds: closes !== null && Number.isFinite(fireEnds) ? fireEnds : null,
+    afterFire,
     choice: weighing ? "quickest" : "nearest",
     tooLarge: choice === "quickest" && exitList.length > 1 && !weighing,
     groupOf,

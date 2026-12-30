@@ -11,14 +11,18 @@ import {
   T_TAKE,
   UNITS,
   attempt,
+  attemptSites,
+  burningAreaOf,
   capFor,
   designFire,
   extinguisherCap,
   extinguisherRecords,
   layoutExtinguishers,
   placementCheck,
+  ratingFor,
   requiredCount,
   samplingMargin,
+  siteOf,
   suitability,
   travelLimit,
   ulA,
@@ -395,4 +399,67 @@ test("speed: the placement check on a graph of 7,000 nodes", (t) => {
   assert.equal(first.storeys[0].places, 7000 - 6);
   assert.ok(median < 50, `${median} ms`);
   assert.equal(layout.check.status, "pass");
+});
+
+/** The sites the app makes of extinguishers named in an IFC, all at one node. */
+const named = (node, ...names) => extinguisherRecords(names.map((name, itemId) => ({ itemId, name }))).map((r) => siteOf(r, node));
+
+test("an extinguisher named in the IFC is judged as what its name says, not as the unit picked in the panel", () => {
+  const g = worked();
+  const fire = { graph: g, fireNode: g.fire, startNode: g.start, tGo: 30, hrrAt: () => 40 };
+  const tryWith = (name, more = {}) => attempt({ ...fire, sites: attemptSites(named(g.ext, name)), unit: "abc-2.3", ...more });
+  assert.equal(attempt({ ...fire, sites: [g.ext], unit: "abc-2.3" }).outcome, "success", "the panel's ABC unit");
+  // Revit's own name, with no size, and one whose size is not in the catalogue.
+  for (const name of ["Extinguisher - C02: Red", "M_Fire Extinguisher: CO2 5kg"]) {
+    const r = tryWith(name);
+    assert.equal(r.outcome, "failure", name);
+    assert.equal(r.agent, "co2");
+    assert.equal(r.unit.id, "co2-2");
+    assert.equal(r.unitSource, "agent");
+    assert.ok(r.reasons.some((x) => x.id === "unsuitable"));
+    assert.ok(r.notes.some((x) => /names no size: Carbon dioxide/.test(x)), r.notes.join("; "));
+  }
+  assert.equal(tryWith("Fire Extinguisher BC powder").outcome, "failure", "BC powder does not suit class A");
+  // Its own rating counts: 120 kW is beyond a 2-A unit's sure 80 kW, within a 4-A unit's 160 kW.
+  const at120 = { hrrAt: () => 120 };
+  assert.equal(tryWith("Fire Extinguisher ABC 2-A:10-B:C", at120).outcome, "cannot tell");
+  const big = tryWith("Fire Extinguisher ABC 4-A:80-B:C", at120);
+  assert.equal(big.outcome, "success");
+  assert.ok(big.notes.includes("rated 4-A:80-B, as its name says"));
+  // Nothing said: the panel's unit, as before.
+  const plain = tryWith("Fire Extinguisher");
+  assert.deepEqual([plain.outcome, plain.unitSource, plain.agent], ["success", "default", "abc"]);
+});
+
+test("a rating written in the IFC reaches the placement check", () => {
+  const g = rooms({ nx: 21, nz: 11, wall: -1 });
+  const check = (...names) => {
+    const s = placementCheck(g, named(5 * 21 + 10, ...names).map((x) => ({ node: x.node, rating: x.rating ?? undefined }))).storeys[0];
+    return { ...Object.fromEntries(s.checks.map((c) => [c.id, c.status])), sites: s.sites };
+  };
+  assert.equal(check("Extinguisher ABC").rating, "cannot tell");
+  assert.equal(check("Extinguisher ABC 2-A:10-B:C").rating, "pass");
+  assert.equal(check("Extinguisher ABC 1-A:10-B:C").rating, "fail");
+  assert.equal(check("Feuerlöscher ABC 34A 183B C").rating, "pass");
+  // A unit for burning liquids alone does not count for class A, and does not fail the ones that do.
+  const mixed = placementCheck(g, named(5 * 21 + 10, "Extinguisher ABC 2-A:10-B:C", "Extinguisher CO2 34B").map((x) => ({ node: x.node, rating: x.rating ?? undefined })));
+  assert.equal(mixed.storeys[0].sites, 1);
+  assert.equal(mixed.storeys[0].checks.find((c) => c.id === "rating").status, "pass");
+  assert.ok(mixed.notes.some((x) => /^1 unit has no class A rating/.test(x)));
+  const only = placementCheck(g, named(5 * 21 + 10, "Extinguisher CO2 34B").map((x) => ({ node: x.node, rating: x.rating })));
+  assert.match(only.storeys[0].checks.find((c) => c.id === "travel").text, /no extinguisher rated for class A/);
+  assert.deepEqual([ratingFor({ system: "EN", A: 13, B: 0 }), ratingFor({ system: "EN", A: 34, B: 183 }), ratingFor({ system: "UL", A: 2, B: 10 }, "B"), ratingFor({ system: "EN", A: 0, B: 34 }, "B"), ratingFor(null)], [2, 5.2, 10, null, null]);
+});
+
+test("a liquid or cooking oil fire is judged on its own pool, so it can be put out", () => {
+  const g = worked();
+  const tryOn = (fireClass, unit) => attempt({ graph: g, fireNode: g.fire, startNode: g.start, tGo: 30, hrrAt: () => 40, sites: [g.ext], unit, fireClass, burningArea: burningAreaOf(fireClass) });
+  assert.equal(burningAreaOf("B"), 1);
+  assert.equal(burningAreaOf("K"), 0.07);
+  assert.equal(burningAreaOf("A"), null);
+  for (const [cls, unit, outcome] of [["B", "foam-9.5", "success"], ["B", "abc-4.5", "success"], ["B", "abc-2.3", "cannot tell"], ["K", "wet-chemical-6", "success"]]) {
+    const r = tryOn(cls, unit);
+    assert.equal(r.outcome, outcome, `${cls} ${unit}: ${JSON.stringify(r.reasons)}`);
+    assert.ok(!r.reasons.some((x) => /no burning area/.test(x.text)));
+  }
 });

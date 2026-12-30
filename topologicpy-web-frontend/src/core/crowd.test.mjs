@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { CORRIDOR_FLOW, DENSITY_READING_CALIBRATED, DENSITY_READING_DEFAULT, FREE_SPEED, GATHER_AREA, IMO_PASSENGERS, POPULATIONS, SFPE, STAIR_FLOW, STAIR_UP, STEP_RANDOMNESS, WALK_FLUCTUATION, fluctuationDrift, passageCapacity, passageSections, populationMix, simulateCrowd } from "./crowd.js";
+import { afterFireText } from "./afterFire.js";
 import { doorCapacity } from "./performanceCheck.js";
 import { KIND_DOOR, KIND_FLOOR, KIND_STAIR } from "./lattice.js";
 
@@ -1214,4 +1215,23 @@ test("with passageFlow a stair that fills while its foot is held up empties agai
     // The door at the foot governs either way: out no later than without the option, to a few seconds.
     assert.ok(on.lastOut < off.lastOut + 5, `${name}: last out at ${on.lastOut.toFixed(0)} s, ${off.lastOut.toFixed(0)} s without`);
   }
+});
+
+test("people still walking when the fire run ended are counted, and the page says the fire was held", () => {
+  const { graph, exits } = room(60, 5);
+  const n = graph.nodes.length / 3;
+  const closes = new Float64Array(n).fill(Infinity);
+  const run = (fireEnds) => simulateCrowd(graph, { exits, occupantArea: 1, closes, fireEnds });
+  const long = run(10000), short = run(12);
+  assert.equal(long.afterFire, 0);
+  assert.equal(afterFireText(long), "");
+  assert.equal(short.fireEnds, 12);
+  assert.equal(short.afterFire, Array.from(short.outAt).filter((t) => t > 12).length);
+  assert.ok(short.afterFire > 0 && short.afterFire < short.people);
+  assert.match(afterFireText(short), new RegExp(`^The fire run ended at 12 s, with ${short.afterFire} people still on the way out`));
+  // Only said, never changed: the walk itself is the same.
+  assert.deepEqual(short.outAt, long.outAt);
+  // No fire, nothing to say.
+  const none = simulateCrowd(graph, { exits, occupantArea: 1, fireEnds: 12 });
+  assert.deepEqual([none.fireEnds, none.afterFire, afterFireText(none), afterFireText(null)], [null, 0, "", ""]);
 });
