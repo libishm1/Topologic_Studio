@@ -357,8 +357,10 @@ export function furnitureContents(grid, solid, items) {
  * The first item as a design fire: Q = alpha t^2 until its energy (mass
  * times heat of combustion) is spent, then nothing, released by a burner
  * (flamescapes.js createBurner) over the item's area: the open cells of its
- * row within its radius, a layer at a time up to the ceiling over it, the
- * flame filling as many layers as Heskestad's mean flame height reaches. Its
+ * row within its radius that join its own column through each other, so an
+ * item beside a thin wall does not burn in the room behind it; a layer at a
+ * time up to the ceiling over it, the flame filling as many layers as
+ * Heskestad's mean flame height reaches. Its
  * products are the item's fuel's, soot included; its radiation is the
  * solver's own from the hot, sooty flame cells (radiant fraction 0). The
  * table has a row each second (each 1/400 of the burn, if longer), so its
@@ -378,9 +380,12 @@ export function itemBurner(grid, solid, cell, { alpha, growth = null, item, fuel
   }
   const layers = [];
   for (let j = j0; j < ny && !solid[i0 + nx * (j + ny * k0)]; j += 1) {
-    const layer = [];
-    for (const [i, k] of columns) if (!solid[i + nx * (j + ny * k)]) layer.push(i + nx * (j + ny * k));
-    layers.push(layer);
+    const open = new Set();
+    for (const [i, k] of columns) if (!solid[i + nx * (j + ny * k)]) open.add(i + nx * (j + ny * k));
+    const joined = new Set([i0 + nx * (j + ny * k0)]);
+    // A step off the end of a row lands in another layer, so it is never in `open`.
+    for (const c of joined) for (const d of [1, -1, nx * ny, -nx * ny]) if (open.has(c + d)) joined.add(c + d);
+    layers.push([...open].filter((c) => joined.has(c)));
   }
   const energy = item.mass * fuel.heatOfCombustion;
   const a = alpha * 1000;

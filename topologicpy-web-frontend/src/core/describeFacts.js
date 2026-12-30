@@ -256,6 +256,7 @@ function factLines(s, { roomNames, storeyLines }) {
         (s.crowd.withFire ? "with the fire, keeping out of places it made untenable" : "without the fire") +
         `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` +
         (cr.cutOff > 0 ? `; ${cr.cutOff} cut off by the fire stayed where they were` : cr.inside > 0 ? `; ${cr.inside} still inside when the walk stopped` : "") +
+        (cr.outThroughFire > 0 ? `; ${cr.outThroughFire} got out only through places the fire had already made untenable, so not safely` : "") +
         ".",
     );
     const turned = cr.switches ? cr.switches.reduce((n, x) => n + (x > 0 ? 1 : 0), 0) : 0;

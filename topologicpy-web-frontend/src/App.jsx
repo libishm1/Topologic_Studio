@@ -32,6 +32,7 @@ import { resolveWallMaterials } from "./core/wallMaterials.js";
 import { collectSmokeExhaustDevices, resolveSmokeExhaustPlan, summarizeSmokeControl } from "./core/smokeControl.js";
 import { healthReason } from "./core/runHealth.js";
 import { KIND_DOOR, floorLevels } from "./core/lattice.js";
+import { latestJob } from "./core/latestJob.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
 import { runFire } from "./core/fire.js";
@@ -1549,7 +1550,7 @@ export default function App() {
   // What the two-zone model needs besides the graph (src/core/rooms.js): the
   // IfcSpace meshes (copied, then handed to the worker), the graph's doors with
   // their directions, the IFC's door sizes and exit flags, and the fire.
-  const zoneInputs = useCallback(() => {
+  const zoneInputs = useCallback((on = graph) => {
     const spaces = (geometryRef.current?.spaces || []).map((mesh) => ({
       itemId: mesh.itemId,
       positions: mesh.positions.slice(),
@@ -1559,10 +1560,10 @@ export default function App() {
     return {
       zone: {
         spaces,
-        doors: graph.doors || [],
+        doors: on.doors || [],
         declaredDoors: (studio.semantics?.doors || []).map(({ id, widthM, heightM, exit }) => ({ id, widthM, heightM, exit })),
-        upAxis: graph.upAxis,
-        agentHeight: graph.agentHeight,
+        upAxis: on.upAxis,
+        agentHeight: on.agentHeight,
         growth: settings.zoneGrowth,
         peak: settings.zonePeakKw,
         smoke: settings.zoneSmoke,
@@ -1715,17 +1716,21 @@ export default function App() {
   const overheadKey =
     graph && (settings.sprinklers || settings.flamescapesOverhead) ? `${mainName}|${linkedList.map((m) => m.id).join(",")}` : null;
   const [overhead, setOverhead] = useState({ key: null, meshes: null });
+  // What a fire run needs laid out first, each made once and shared by the
+  // panel that shows it and the run that waits for it (core/latestJob.js).
+  const [layoutJobs] = useState(() => ({ overhead: latestJob(), sprinklers: latestJob(), systems: latestJob() }));
+  const readOverhead = useCallback(
+    () => layoutJobs.overhead.run([modelInfo, linkedList], async () => (await viewerRef.current?.overheadMeshes?.().catch(() => [])) || []),
+    [layoutJobs, modelInfo, linkedList],
+  );
   useEffect(() => {
     if (!overheadKey) return undefined;
     let live = true;
-    viewerRef.current
-      ?.overheadMeshes()
-      .then((meshes) => live && setOverhead({ key: overheadKey, meshes }))
-      .catch(() => live && setOverhead({ key: overheadKey, meshes: [] }));
+    readOverhead().then((meshes) => live && setOverhead({ key: overheadKey, meshes }));
     return () => {
       live = false;
     };
-  }, [overheadKey]);
+  }, [overheadKey, readOverhead]);
   const overheadMeshes = overhead.key === overheadKey ? overhead.meshes : null;
 
   // ------------------------------------------------------------ sprinklers
@@ -1737,105 +1742,117 @@ export default function App() {
   // graph it was made on; nothing is made while the switch is off.
   const [sprinklerState, setSprinklerState] = useState({ graph: null, plan: null, busy: false });
   const sprinklerPlan = sprinklerState.graph === graph ? sprinklerState.plan : null;
-  const layOutSprinklers = useCallback(async () => {
+  // On the graph on screen, or on the one a run has just built (`on`, with its
+  // storey levels and beams), before React shows it. Answers the plan, or null
+  // when it failed, which it reports.
+  const layOutSprinklers = useCallback(({ on = graph, at = levels, meshes = overheadMeshes, again = false } = {}) => {
     const geometry = geometryRef.current;
-    if (!graph || !geometry) return;
-    setSprinklerState({ graph, plan: null, busy: true });
-    try {
-      const S = await import("./core/sprinklers.js");
-      const upAxis = graph.upAxis || "y";
-      const hazard = settings.sprinklerHazard === "auto" ? null : settings.sprinklerHazard;
-      // Heads in the IFC, at their elements' centres in the viewer.
-      let fromIfc = null;
-      const listed = studio.semantics?.sprinklers || [];
-      if (settings.sprinklerSource !== "placed" && listed.length) {
-        const positions = (await viewerRef.current?.positionsOf?.(listed.map((r) => r.id)).catch(() => null)) || new Map();
-        const heads = S.sprinklersFromIfc(listed, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
-        if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${listed.length} sprinklers in the IFC have a position` };
-      }
-      // Else a second model's (an MEP model), in this model's frame.
-      if (!fromIfc && settings.sprinklerSource !== "placed") {
-        const heads = [];
-        let count = 0;
-        const from = [];
-        for (const m of linkedList) {
-          const own = m.semantics?.sprinklers || [];
-          if (!own.length) continue;
-          count += own.length;
-          from.push(m.name);
-          const positions = (await viewerRef.current?.positionsOf?.(own.map((r) => r.id), { linked: m.id }).catch(() => null)) || new Map();
-          for (const h of S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" })) heads.push({ ...h, id: `${m.name}:${h.id}` });
-        }
-        if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position` };
-      }
-      // What hangs below the ceilings (this model's beams, a second model's
-      // ducts and trays), one record per element, for the obstruction rules.
-      const obstructions = [];
-      if (overheadMeshes?.length) {
-        const byItem = new Map();
-        for (const m of overheadMeshes) {
-          const key = `${m.source}:${m.itemId}`;
-          if (!byItem.has(key)) byItem.set(key, []);
-          byItem.get(key).push(m);
-        }
-        for (const [key, list] of byItem) {
-          const o = S.obstructionFromMesh(list, { upAxis });
-          if (o) obstructions.push({ ...o, itemId: key });
-        }
-      }
-      if (fromIfc && obstructions.length) {
-        const checked = S.checkObstructions(fromIfc.heads, obstructions, { upAxis });
-        fromIfc.obstructions = { status: checked.status, notes: checked.notes, failing: checked.heads.filter((h) => h.status === "fail").length, wide: checked.wide.length };
-      }
-      let plan = fromIfc;
-      if (!plan && settings.sprinklerSource !== "ifc") {
-        const names = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
-        // The slabs and roofs over the rooms: a space with none over it (drawn
-        // on the roof) gets no heads, and heads hang under the real ceiling,
-        // a suspended one where the model has it.
-        const overhead = [...(geometry.floors || []), ...(geometry.roofMeshes || [])];
-        const rooms = geometry.spaces?.length ? S.roomsFromSpaces(geometry.spaces, { upAxis, names, overhead, ceilings: geometry.ceilings, walls: geometry.walls }) : null;
-        const usable = rooms?.rooms ? rooms.rooms : rooms;
-        if (usable?.length) {
-          const laid = S.layoutRooms(usable, { hazardFor: hazard ? () => hazard : undefined, response: settings.sprinklerResponse, obstructions: obstructions.length ? obstructions : null });
-          plan = { source: "rooms", ...laid, obstructionCount: obstructions.length };
-        } else {
-          const laid = S.layoutStoreys(graph, levels, hazard || "light", { response: settings.sprinklerResponse });
-          plan = { source: "storeys", ...laid, rooms: (laid.storeys || []).map((st) => ({ ...st, id: st.index, name: `Storey ${st.index + 1}` })) };
-        }
-      }
-      if (!plan) {
-        setSprinklerState({ graph, plan: { source: "none", heads: [], rooms: [] }, busy: false });
-        return;
-      }
-      // Whether the codes require sprinklers (SBC 801-CR-2018 903.2 with IBC
-      // 2021 where stricter), for the occupancy the performance check uses and
-      // the storeys' walkable areas at its area per occupant.
-      const group = OCCUPANCY_GROUP[settings.perfOccupancy] ?? null;
-      const storeyOf = storeysOf(graph, levels);
-      const kinds = graph.kinds || new Uint8Array(storeyOf.length);
-      const cell = (graph.spacing || 0.5) ** 2;
-      const areas = new Array(Math.max(1, levels.length)).fill(0);
-      for (let v = 0; v < storeyOf.length; v += 1) if (storeyOf[v] >= 0 && kinds[v] !== KIND_DOOR) areas[storeyOf[v]] += cell;
-      const perStorey = areas.map((a) => Math.ceil(a / Math.max(0.1, settings.perfOccupantArea)));
-      const need = S.requirementReport({
-        occupancy: group ? [group] : [],
-        storeyElevations: levels,
-        occupantsPerStorey: perStorey,
-        area: areas.reduce((a, b) => a + b, 0),
-        occupants: perStorey.reduce((a, b) => a + b, 0),
-      });
-      plan = {
-        ...plan,
-        requirement: [{ status: need.status, text: need.text }, ...need.triggers.filter((t) => t.status !== "pass").map((t) => ({ status: t.status, text: `${t.text} (${t.clause})` }))],
+    if (!on || !geometry) return Promise.resolve(null);
+    const inputs = [on, geometry, at.join(), meshes, settings.sprinklerHazard, settings.sprinklerResponse, settings.sprinklerSource, settings.perfOccupancy, settings.perfOccupantArea, studio.semantics, linkedList];
+    return layoutJobs.sprinklers.run(inputs, async (isLatest) => {
+      const show = (state) => {
+        if (isLatest()) setSprinklerState({ graph: on, ...state });
       };
-      setSprinklerState({ graph, plan, busy: false });
-      markUsed("sprinklers");
-    } catch (error) {
-      setSprinklerState({ graph, plan: null, busy: false });
-      reportError(error, "Laying out sprinklers");
-    }
-  }, [graph, levels, settings.sprinklerHazard, settings.sprinklerResponse, settings.sprinklerSource, settings.perfOccupancy, settings.perfOccupantArea, studio.semantics, linkedList, overheadMeshes, reportError, markUsed]);
+      show({ plan: null, busy: true });
+      try {
+        const S = await import("./core/sprinklers.js");
+        const upAxis = on.upAxis || "y";
+        const hazard = settings.sprinklerHazard === "auto" ? null : settings.sprinklerHazard;
+        // Heads in the IFC, at their elements' centres in the viewer.
+        let fromIfc = null;
+        const listed = studio.semantics?.sprinklers || [];
+        if (settings.sprinklerSource !== "placed" && listed.length) {
+          const positions = (await viewerRef.current?.positionsOf?.(listed.map((r) => r.id)).catch(() => null)) || new Map();
+          const heads = S.sprinklersFromIfc(listed, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${listed.length} sprinklers in the IFC have a position` };
+        }
+        // Else a second model's (an MEP model), in this model's frame.
+        if (!fromIfc && settings.sprinklerSource !== "placed") {
+          const heads = [];
+          let count = 0;
+          const from = [];
+          for (const m of linkedList) {
+            const own = m.semantics?.sprinklers || [];
+            if (!own.length) continue;
+            count += own.length;
+            from.push(m.name);
+            const positions = (await viewerRef.current?.positionsOf?.(own.map((r) => r.id), { linked: m.id }).catch(() => null)) || new Map();
+            for (const h of S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" })) heads.push({ ...h, id: `${m.name}:${h.id}` });
+          }
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position` };
+        }
+        // What hangs below the ceilings (this model's beams, a second model's
+        // ducts and trays), one record per element, for the obstruction rules.
+        const obstructions = [];
+        if (meshes?.length) {
+          const byItem = new Map();
+          for (const m of meshes) {
+            const key = `${m.source}:${m.itemId}`;
+            if (!byItem.has(key)) byItem.set(key, []);
+            byItem.get(key).push(m);
+          }
+          for (const [key, list] of byItem) {
+            const o = S.obstructionFromMesh(list, { upAxis });
+            if (o) obstructions.push({ ...o, itemId: key });
+          }
+        }
+        if (fromIfc && obstructions.length) {
+          const checked = S.checkObstructions(fromIfc.heads, obstructions, { upAxis });
+          fromIfc.obstructions = { status: checked.status, notes: checked.notes, failing: checked.heads.filter((h) => h.status === "fail").length, wide: checked.wide.length };
+        }
+        let plan = fromIfc;
+        if (!plan && settings.sprinklerSource !== "ifc") {
+          const names = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
+          // The slabs and roofs over the rooms: a space with none over it (drawn
+          // on the roof) gets no heads, and heads hang under the real ceiling,
+          // a suspended one where the model has it.
+          const overhead = [...(geometry.floors || []), ...(geometry.roofMeshes || [])];
+          const rooms = geometry.spaces?.length ? S.roomsFromSpaces(geometry.spaces, { upAxis, names, overhead, ceilings: geometry.ceilings, walls: geometry.walls }) : null;
+          const usable = rooms?.rooms ? rooms.rooms : rooms;
+          if (usable?.length) {
+            const laid = S.layoutRooms(usable, { hazardFor: hazard ? () => hazard : undefined, response: settings.sprinklerResponse, obstructions: obstructions.length ? obstructions : null });
+            plan = { source: "rooms", ...laid, obstructionCount: obstructions.length };
+          } else {
+            const laid = S.layoutStoreys(on, at, hazard || "light", { response: settings.sprinklerResponse });
+            plan = { source: "storeys", ...laid, rooms: (laid.storeys || []).map((st) => ({ ...st, id: st.index, name: `Storey ${st.index + 1}` })) };
+          }
+        }
+        if (!plan) {
+          plan = { source: "none", heads: [], rooms: [] };
+          show({ plan, busy: false });
+          return plan;
+        }
+        // Whether the codes require sprinklers (SBC 801-CR-2018 903.2 with IBC
+        // 2021 where stricter), for the occupancy the performance check uses and
+        // the storeys' walkable areas at its area per occupant.
+        const group = OCCUPANCY_GROUP[settings.perfOccupancy] ?? null;
+        const storeyOf = storeysOf(on, at);
+        const kinds = on.kinds || new Uint8Array(storeyOf.length);
+        const cell = (on.spacing || 0.5) ** 2;
+        const areas = new Array(Math.max(1, at.length)).fill(0);
+        for (let v = 0; v < storeyOf.length; v += 1) if (storeyOf[v] >= 0 && kinds[v] !== KIND_DOOR) areas[storeyOf[v]] += cell;
+        const perStorey = areas.map((a) => Math.ceil(a / Math.max(0.1, settings.perfOccupantArea)));
+        const need = S.requirementReport({
+          occupancy: group ? [group] : [],
+          storeyElevations: at,
+          occupantsPerStorey: perStorey,
+          area: areas.reduce((a, b) => a + b, 0),
+          occupants: perStorey.reduce((a, b) => a + b, 0),
+        });
+        plan = {
+          ...plan,
+          requirement: [{ status: need.status, text: need.text }, ...need.triggers.filter((t) => t.status !== "pass").map((t) => ({ status: t.status, text: `${t.text} (${t.clause})` }))],
+        };
+        show({ plan, busy: false });
+        markUsed("sprinklers");
+        return plan;
+      } catch (error) {
+        show({ plan: null, busy: false });
+        reportError(error, "Laying out sprinklers");
+        return null;
+      }
+    }, { again });
+  }, [graph, levels, layoutJobs, settings.sprinklerHazard, settings.sprinklerResponse, settings.sprinklerSource, settings.perfOccupancy, settings.perfOccupantArea, studio.semantics, linkedList, overheadMeshes, reportError, markUsed]);
   // On with the switch, and again when its choices change; off clears the heads.
   useEffect(() => {
     if (settings.sprinklers && graph && geometryRef.current) layOutSprinklers();
@@ -1855,33 +1872,42 @@ export default function App() {
   // extinguishers. The rooms are the sprinklers' (roomsFromSpaces).
   const [systemsState, setSystemsState] = useState({ graph: null, plan: null, busy: false });
   const systemsPlan = systemsState.graph === graph ? systemsState.plan : null;
-  const layOutSystems = useCallback(async () => {
+  const layOutSystems = useCallback(({ on = graph, again = false } = {}) => {
     const geometry = geometryRef.current;
-    if (!graph || !geometry) return;
-    setSystemsState({ graph, plan: null, busy: true });
-    try {
-      const [S, Y] = await Promise.all([import("./core/sprinklers.js"), import("./core/suppressionSystems.js")]);
-      const upAxis = graph.upAxis || "y";
-      const occupancy = OCCUPANCY_GROUP[settings.perfOccupancy] ?? null;
-      const names = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
-      const overhead = [...(geometry.floors || []), ...(geometry.roofMeshes || [])];
-      const found = geometry.spaces?.length ? S.roomsFromSpaces(geometry.spaces, { upAxis, names, overhead, ceilings: geometry.ceilings, walls: geometry.walls }) : null;
-      const rooms = (found?.rooms ? found.rooms : found) || [];
-      const plan = Y.planSystems(rooms, { occupancy: occupancy ? [occupancy] : null, sprinklered: settings.sprinklers, agentOnly: settings.systemsAgentOnly });
-      const units = Y.specialExtinguishers(plan, rooms, { upAxis });
-      // The rooms a run floods or foams, as the solver takes them.
-      const special = plan.rooms.flatMap((p, i) =>
-        (p.system === "clean-agent" || p.system === "foam") && rooms[i]?.footprint
-          ? [{ id: p.id, name: p.name, system: p.system, footprint: rooms[i].footprint, floor: rooms[i].floor, ceiling: rooms[i].ceiling, rect: rooms[i].rect, area: rooms[i].area }]
-          : [],
-      );
-      setSystemsState({ graph, plan: { ...plan, occupancy, special, units, noRooms: rooms.length === 0 }, busy: false });
-      markUsed("systems");
-    } catch (error) {
-      setSystemsState({ graph, plan: null, busy: false });
-      reportError(error, "Assigning suppression systems");
-    }
-  }, [graph, settings.perfOccupancy, settings.sprinklers, settings.systemsAgentOnly, studio.semantics, reportError, markUsed]);
+    if (!on || !geometry) return Promise.resolve(null);
+    const inputs = [on, geometry, settings.perfOccupancy, settings.sprinklers, settings.systemsAgentOnly, studio.semantics];
+    return layoutJobs.systems.run(inputs, async (isLatest) => {
+      const show = (state) => {
+        if (isLatest()) setSystemsState({ graph: on, ...state });
+      };
+      show({ plan: null, busy: true });
+      try {
+        const [S, Y] = await Promise.all([import("./core/sprinklers.js"), import("./core/suppressionSystems.js")]);
+        const upAxis = on.upAxis || "y";
+        const occupancy = OCCUPANCY_GROUP[settings.perfOccupancy] ?? null;
+        const names = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
+        const overhead = [...(geometry.floors || []), ...(geometry.roofMeshes || [])];
+        const found = geometry.spaces?.length ? S.roomsFromSpaces(geometry.spaces, { upAxis, names, overhead, ceilings: geometry.ceilings, walls: geometry.walls }) : null;
+        const rooms = (found?.rooms ? found.rooms : found) || [];
+        const made = Y.planSystems(rooms, { occupancy: occupancy ? [occupancy] : null, sprinklered: settings.sprinklers, agentOnly: settings.systemsAgentOnly });
+        const units = Y.specialExtinguishers(made, rooms, { upAxis });
+        // The rooms a run floods or foams, as the solver takes them.
+        const special = made.rooms.flatMap((p, i) =>
+          (p.system === "clean-agent" || p.system === "foam") && rooms[i]?.footprint
+            ? [{ id: p.id, name: p.name, system: p.system, footprint: rooms[i].footprint, floor: rooms[i].floor, ceiling: rooms[i].ceiling, rect: rooms[i].rect, area: rooms[i].area }]
+            : [],
+        );
+        const plan = { ...made, occupancy, special, units, noRooms: rooms.length === 0 };
+        show({ plan, busy: false });
+        markUsed("systems");
+        return plan;
+      } catch (error) {
+        show({ plan: null, busy: false });
+        reportError(error, "Assigning suppression systems");
+        return null;
+      }
+    }, { again });
+  }, [graph, layoutJobs, settings.perfOccupancy, settings.sprinklers, settings.systemsAgentOnly, studio.semantics, reportError, markUsed]);
   useEffect(() => {
     if (settings.suppressionSystems && graph && geometryRef.current) layOutSystems();
   }, [settings.suppressionSystems, layOutSystems, graph]);
@@ -1892,13 +1918,32 @@ export default function App() {
     viewerRef.current?.setSystemRooms?.(drawing?.rooms ?? null, null, drawing?.units ?? null);
   }, [settings.suppressionSystems, systemsPlan, fireModel]);
 
+  // What a fire on graph `on` needs laid out: the beams and ducts, the heads and
+  // the systems' rooms, as switched on. A run started in the click that built
+  // the graph took them from the screen, which had none yet: the first Run
+  // analysis with sprinklers on burned without sprinklers. Null when one failed
+  // (it says so itself): no fire then, rather than one without them.
+  const suppressionFor = useCallback(
+    async (on = graph, at = levels) => {
+      const meshes = settings.sprinklers || settings.flamescapesOverhead ? await readOverhead() : null;
+      const [sprinklers, systems] = await Promise.all([
+        settings.sprinklers ? layOutSprinklers({ on, at, meshes }) : null,
+        settings.suppressionSystems ? layOutSystems({ on }) : null,
+      ]);
+      if ((settings.sprinklers && !sprinklers) || (settings.suppressionSystems && !systems)) return null;
+      return { meshes, sprinklers, systems };
+    },
+    [graph, levels, settings.sprinklers, settings.suppressionSystems, settings.flamescapesOverhead, readOverhead, layOutSprinklers, layOutSystems],
+  );
+
   // What the Flamescapes solver needs (src/core/flamescapesRun.js): the
   // IFC's walls, slabs, roofs, stairs and obstacles, the graph's nodes, the
   // fire and the first item's fire class (src/core/fireClasses.js).
   const combustionInputs = useCallback(
-    ({ preview = false, graphOverride = null, firePointOverride = null } = {}) => {
+    ({ preview = false, graphOverride = null, firePointOverride = null, laid }) => {
       const activeGraph = graphOverride || graph;
       const firePoint = firePointOverride || points.fire;
+      const { meshes: overheadMeshes, sprinklers: sprinklerPlan, systems: systemsPlan } = laid;
       const geometry = geometryRef.current;
       if (!geometry || !activeGraph) throw new Error("Build the walkable graph first.");
       const clone = (meshes) => (meshes || []).map((m) => ({ positions: m.positions.slice(), indices: m.indices.slice() }));
@@ -2073,16 +2118,16 @@ export default function App() {
       ]);
       return { payload, transfers, key };
     },
-    [graph, points.fire, settings, fireModel, studio.semantics, sprinklerPlan, systemsPlan, overheadMeshes, smokeControl, smokeExhaustPlan],
+    [graph, points.fire, settings, fireModel, studio.semantics, smokeControl, smokeExhaustPlan],
   );
 
   // Start the Flamescapes solver, or return the run already made for the
   // same graph and inputs. Its frames collect in run.frames as they arrive;
-  // run.promise settles with the stacked frames.
+  // run.promise settles with the stacked frames. `laid` is suppressionFor's.
   const runCombustion = useCallback(
-    ({ preview = false, graphOverride = null, firePointOverride = null } = {}) => {
+    ({ preview = false, graphOverride = null, firePointOverride = null, laid }) => {
       const activeGraph = graphOverride || graph;
-      const { payload, transfers, key: inputsKey } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride });
+      const { payload, transfers, key: inputsKey } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride, laid });
       // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
       const fdsName = !preview && settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
       const fdsEntry = fdsName ? examples.find((e) => e.fds && (e.file === file.name || e.id === fdsName)) || null : null;
@@ -2102,7 +2147,7 @@ export default function App() {
       const run = {
         key, graph: activeGraph, frames: [], done: false, failed: false, result: null, info: null, sprinklerPoints, sprinklerDrops,
         systemRooms: payload.systems?.rooms ?? null,
-        systemUnits: payload.systems ? (systemsPlan?.units ?? null) : null,
+        systemUnits: payload.systems ? (laid.systems?.units ?? null) : null,
       };
       if (sprinklerPoints) viewerRef.current?.setSprinklers?.(sprinklerPoints, new Set(), sprinklerDrops);
       if (run.systemRooms) viewerRef.current?.setSystemRooms?.(run.systemRooms, null, run.systemUnits);
@@ -2278,7 +2323,7 @@ export default function App() {
       };
       show("running");
       // This run's own inputs again (the callback of its start), on its grid.
-      const again = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride });
+      const again = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride, laid });
       // While they run the worker is busy though the run is done: Stop and a
       // new graph end them too (SM-1).
       run.repeating = true;
@@ -2350,7 +2395,7 @@ export default function App() {
     });
     combustionRef.current = run;
     return run;
-  }, [combustionInputs, flamescapesJob, graph, studio, toast, file, examples, settings.flamescapesSource, settings.flamescapesFdsBox, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels, systemsPlan]);
+  }, [combustionInputs, flamescapesJob, graph, studio, toast, file, examples, settings.flamescapesSource, settings.flamescapesFdsBox, settings.flamescapesKeepRuns, settings.flamescapesRepeats, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm, levels]);
 
   // Running out of memory or storage (core/memoryNotice.js): where it is met
   // (a cache write refused, an allocation failed in the page or a worker, the
@@ -2636,7 +2681,7 @@ export default function App() {
       studio.setFire((current) => ({ ...current, starting: true }));
       try {
         const frames = Math.max(1, settings.fireMaxSteps);
-        const { zone, transfers } = zoneInputs();
+        const { zone, transfers } = zoneInputs(activeGraph);
         const table = await forecastJob(
           {
             kind: "zoneFrames",
@@ -2662,9 +2707,17 @@ export default function App() {
     viewerRef.current?.setSmokeCloud(null);
     let combustion = null;
     if (isFlamescapes(fireModel)) {
+      studio.setFire((current) => ({ ...current, starting: true }));
+      const laid = await suppressionFor(activeGraph, opts?.levelsOverride || levels);
+      if (start !== fireStartRef.current) return;
+      if (!laid) {
+        studio.setFire((current) => ({ ...current, starting: false }));
+        return;
+      }
       try {
-        combustion = runCombustion({ preview, graphOverride: activeGraph, firePointOverride: activePoints.fire });
+        combustion = runCombustion({ preview, graphOverride: activeGraph, firePointOverride: activePoints.fire, laid });
       } catch (error) {
+        studio.setFire((current) => ({ ...current, starting: false }));
         reportError(error, "The PlumeGraph fire model");
         return;
       }
@@ -2776,7 +2829,7 @@ export default function App() {
       },
     );
     studio.setFireHandle(handle);
-  }, [graph, points, exits, reportError, settings, studio, fireModel, zoneInputs, forecastJob, dropPlan, colours, runCombustion, markFound, markUsed, paintCombustion]);
+  }, [graph, points, exits, levels, reportError, settings, studio, fireModel, zoneInputs, forecastJob, dropPlan, colours, suppressionFor, runCombustion, markFound, markUsed, paintCombustion]);
 
   // A fire that ends by itself keeps its final colours. Stopping it clears
   // them, back to what the graph showed before: the deadline map if it is
@@ -3059,15 +3112,15 @@ export default function App() {
           if (rawRoute.found && shownRoute.length > 0) markFound("walk-out", { length: shownRoute.length });
         }
 
+        const activeLevels = levels.length
+          ? levels
+          : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis, {
+              stairs: geometryRef.current?.stairs,
+            });
         // Automatic travel-distance code check with unified Sprinklers flag (Q1)
         try {
           const out = new Set(activeExits?.final || []);
           const outItems = new Set((activeGraph.doors || []).filter((d) => out.has(d.node)).map((d) => d.itemId));
-          const activeLevels = levels.length
-            ? levels
-            : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis, {
-                stairs: geometryRef.current?.stairs,
-              });
           const codeResult = codeCheck(activeGraph, {
             exits: activeExits?.final || [],
             levels: activeLevels,
@@ -3096,6 +3149,7 @@ export default function App() {
             graphOverride: activeGraph,
             pointsOverride: activePoints,
             exitsOverride: activeExits,
+            levelsOverride: activeLevels,
           });
         }
       } catch (error) {
@@ -3274,7 +3328,7 @@ export default function App() {
           // With randomness one run is one sample: the view plays the first,
           // and the other seeds run one at a time after it, for the range.
           const count = varied ? Math.max(1, Math.min(isPhone() ? 3 : 10, runs || 1)) : 1;
-          const sample = (r) => ({ lastOut: r.lastOut, inside: r.inside, cutOff: r.cutOff });
+          const sample = (r) => ({ lastOut: r.lastOut, inside: r.inside, cutOff: r.cutOff, outThroughFire: r.outThroughFire });
           finish({ result, runner: stairRunner(graph, result), forecastRunner, runs: count > 1 ? { of: count, samples: [sample(result)] } : null });
           let seed = 2;
           const more = () => {
@@ -4755,7 +4809,14 @@ export default function App() {
       // made for these inputs, or a new one, waited for.
       let frames = null;
       if (isFlamescapes(fireModel)) {
-        const run = runCombustion();
+        const laid = await suppressionFor();
+        if (gen !== planGenRef.current) return;
+        if (!laid) {
+          planRunningRef.current = false;
+          studio.setForecastPlan(NO_PLAN);
+          return;
+        }
+        const run = runCombustion({ laid });
         let done;
         try {
           done = await run.promise;
@@ -4883,7 +4944,7 @@ export default function App() {
       studio.setForecastPlan(NO_PLAN);
       if (!isCancelled(error)) reportError(error, "Planning with the forecast failed");
     }
-  }, [graph, points, settings, studio, exits, forecastJob, pointsOf, toast, reportError, showPlanRoutes, fireModel, zoneInputs, runCombustion, markFound, markUsed]);
+  }, [graph, points, settings, studio, exits, forecastJob, pointsOf, toast, reportError, showPlanRoutes, fireModel, zoneInputs, suppressionFor, runCombustion, markFound, markUsed]);
 
   // A Flamescapes run belongs to the graph it was made on: a new graph ends
   // it and lets its frames go.
@@ -5648,7 +5709,7 @@ export default function App() {
                   onUseIgnition={useIgnition}
                   sprinklerPlan={settings.sprinklers ? sprinklerPlan : null}
                   sprinklerBusy={sprinklerState.busy}
-                  onLayOutSprinklers={layOutSprinklers}
+                  onLayOutSprinklers={() => layOutSprinklers({ again: true })}
                   overheadCount={overheadMeshes ? new Set(overheadMeshes.map((m) => `${m.source}:${m.itemId}`)).size : null}
                   extinguisherPlan={settings.extinguishers ? extinguisherPlan : null}
                   extinguisherBusy={extinguisherState.busy}
@@ -5657,7 +5718,7 @@ export default function App() {
                   onExtinguisherAttempt={runExtinguisherAttempt}
                   systemsPlan={settings.suppressionSystems ? systemsPlan : null}
                   systemsBusy={systemsState.busy}
-                  onLayOutSystems={layOutSystems}
+                  onLayOutSystems={() => layOutSystems({ again: true })}
                   slime={slime}
                   slimeCompare={slimeCompare}
                   slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(combustionRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
