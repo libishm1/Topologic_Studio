@@ -32,6 +32,8 @@ import { heatMapSVG } from "./heatFigure.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
+import { gridStrength } from "../core/gridStrength.js";
+import { pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { crowdObject } from "./crowd.js";
 
@@ -515,6 +517,7 @@ export class ViewerManager {
     const lines = new THREE.LineSegments(geometry, material);
     lines.renderOrder = 2;
     this._setOverlay(OVERLAY.outlines, lines);
+    this._updateGraphEmphasis();
   }
 
   /**
@@ -592,9 +595,9 @@ export class ViewerManager {
   }
 
   /**
-   * The graph node under the pointer: among nodes within 12 px of it on
-   * screen, the one nearest the camera, which is the one you see. Screen space
-   * rather than a world-space radius, so picking feels the same at any zoom.
+   * The graph node under the pointer (core/pickNode.js), left out where the
+   * storey cut hides it. Screen space rather than a world-space radius, so
+   * picking feels the same at any zoom.
    */
   _pickGraphNode(event, tolerancePx = 12) {
     const nodes = this._graphNodes;
@@ -604,21 +607,14 @@ export class ViewerManager {
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top;
     const v = new THREE.Vector3();
-    const tol2 = tolerancePx * tolerancePx;
-    let best = -1;
-    let bestDepth = Infinity;
-    for (let i = 0; i < nodes.length; i += 3) {
-      v.set(nodes[i], nodes[i + 1], nodes[i + 2]).project(camera);
-      if (v.z < -1 || v.z > 1) continue; // behind the camera or past the far plane
-      const sx = ((v.x + 1) / 2) * rect.width;
-      const sy = ((1 - v.y) / 2) * rect.height;
-      const d2 = (sx - px) * (sx - px) + (sy - py) * (sy - py);
-      if (d2 <= tol2 && v.z < bestDepth) {
-        bestDepth = v.z;
-        best = i;
-      }
-    }
-    return best < 0 ? null : [nodes[best], nodes[best + 1], nodes[best + 2]];
+    const onScreen = (x, y, z) => {
+      v.set(x, y, z).project(camera);
+      return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height, v.z];
+    };
+    const cut = this._section;
+    const hidden = cut ? (x, y, z) => cut.distanceToPoint(v.set(x, y, z)) < 0 : null;
+    const i = pickNode(nodes, onScreen, px, py, { tolerance: tolerancePx, hidden });
+    return i < 0 ? null : [nodes[i * 3], nodes[i * 3 + 1], nodes[i * 3 + 2]];
   }
 
   _attachResize(container) {
@@ -1939,15 +1935,16 @@ export class ViewerManager {
   /**
    * Fade the graph back when a route is on screen.
    *
-   * 17k edges at full strength drown out the one line the user actually asked
-   * for, so the graph steps aside while a route is displayed. A layer that
+   * 17k edges at full strength compete with the one line the user actually
+   * asked for, so the graph steps back a little while a route is displayed, and
+   * the outlines step back for the graph (gridStrength). A layer that
    * colours the graph (heat, burning, deadlines) is itself what is being
    * read, and keeps its own strength; when it is removed the graph goes back
    * to the strength the routes call for, not always the full one (review m11).
    */
   _updateGraphEmphasis() {
     const segments = this.overlays.get(OVERLAY.graph);
-    if (!segments) return;
+    const outlines = this.overlays.get(OVERLAY.outlines);
     const hasPath = [...this.overlays.keys()].some(
       (name) =>
         name === OVERLAY.path ||
@@ -1955,8 +1952,9 @@ export class ViewerManager {
         name === OVERLAY.navRoute ||
         name.startsWith(ALT_PREFIX),
     );
-    segments.material.opacity = this._colouring ? this._colouring.opacity : hasPath ? 0.16 : 0.45;
-    segments.material.needsUpdate = true;
+    const strength = gridStrength({ colouring: this._colouring, hasPath, visible: Boolean(segments?.visible), ghost: this._ghost });
+    if (outlines) outlines.material.opacity = strength.outlines;
+    if (segments) segments.material.opacity = strength.graph;
   }
 
   /**
@@ -2534,6 +2532,7 @@ export class ViewerManager {
   setGraphVisible(visible) {
     const segments = this.overlays.get(OVERLAY.graph);
     if (segments) segments.visible = visible;
+    this._updateGraphEmphasis();
   }
 
   setModelVisible(visible) {
@@ -2549,6 +2548,8 @@ export class ViewerManager {
    * keeps the building as context while letting the graph read through.
    */
   setModelAppearance(mode) {
+    this._ghost = mode === "ghost";
+    this._updateGraphEmphasis();
     const object = this.modelObject;
     if (!object) return;
 

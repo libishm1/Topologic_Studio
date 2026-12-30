@@ -115,6 +115,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
   const declared = opts.doorWidth || new Float32Array(n);
   const frameWidths = opts.doorFrameWidth || null;
   const estimatedFlags = opts.doorEstimated || null;
+  const statedFlags = opts.doorSizesStated || null;
+  const pairWidths = opts.doorPairWidth || null;
+  const pairFrames = opts.doorPairFrame || null;
   const storeys = [];
   const nodeWidth = new Float32Array(n);
   const images = [];
@@ -204,6 +207,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
           width: declared[v] > 0 ? declared[v] : null,
           frameWidth: fw,
           widthEstimated: est,
+          sizesStated: Boolean(statedFlags && statedFlags[v]),
+          pairWidth: pairWidths && pairWidths[v] > 0 ? pairWidths[v] : null,
+          pairFrame: pairFrames && pairFrames[v] > 0 ? pairFrames[v] : null,
           label: opts.doorNames?.[v] || null,
           node: v,
         });
@@ -230,7 +236,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
       }),
       ...lifts,
     ];
-    const occupants = Math.ceil(R.bodyArea / (opts.occupantArea || 9));
+    // The load is on the walkable floor, as in the code check, not on where a body's
+    // centre fits: that left out a strip along every wall and undercounted by a fifth.
+    const occupants = Math.ceil(R.walkArea / (opts.occupantArea || 9));
     const audit = auditStorey(R, { profile: opts.profile || "icc", rooms: roomList, doors, entrances, ways: wayList, required: occupants > 49 ? 2 : 1 });
     const widths = widthClasses(R);
     let narrowArea = 0;
@@ -270,6 +278,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
         profile: audit.profile.label,
         clause: audit.profile.clause,
         rooms: audit.rooms,
+        bothLeaves: audit.bothLeaves,
         issues: audit.issues.map((i) => ({ ...i, at: lift3(i.at) })),
         act: audit.act.map((a) => ({ ...a, at: lift3(a.at) })),
         egress: audit.egress,

@@ -97,3 +97,22 @@ test("a stair's clear width is measured between its walls", () => {
   assert.equal(list.length, 1);
   assert.ok(Math.abs(list[0].width - 1.2) <= 0.06, `${list[0].width}`);
 });
+
+test("a double door whose one leaf is 5 mm short: cannot tell, for that reason, and what both leaves give", () => {
+  const { R, rooms, doors } = floor();
+  const pair = { ...doors[0], width: 0.81, frameWidth: 0.9, widthEstimated: true, sizesStated: true, pairWidth: 1.62, pairFrame: 1.8 };
+  const run = (list, r = R) => auditStorey(r, { profile: "icc", rooms, doors: list, entrances: [{ x: 0.3, y: 1 }], ways: [{ x: 0.3, y: 1, kind: "exit" }], required: 1 });
+  const out = run([pair, doors[1], doors[2]]);
+  assert.equal(out.doors[0].status, "cannot tell");
+  assert.deepEqual([out.rooms.byChair, out.rooms.cannotTell], [1, 1]);
+  const said = out.issues.find((i) => i.name === "Room A");
+  assert.equal(said.kind, "Door width estimated (cannot tell)");
+  assert.match(said.measured, /one leaf of a double door opens 0\.810 m .*frame and leaf sizes\), 5 mm short; both leaves 1\.620 m/);
+  assert.deepEqual([out.bothLeaves.byChair, out.bothLeaves.cannotTell], [2, 0], "room A as well, B's narrow single door still shut");
+  // Its jambs not found (a door drawn off its opening): the width is still the reason given.
+  const off = run([{ ...pair, y: 1.2 }, doors[1], doors[2]]);
+  for (const i of off.issues) assert.doesNotMatch(i.kind, /unsealed/, JSON.stringify(i));
+  // Nothing more is run, or said, where one leaf is wide enough or there is no pair.
+  assert.equal(run([{ ...pair, width: 0.9 }, doors[1], doors[2]]).bothLeaves, null);
+  assert.equal(run(doors).bothLeaves, null);
+});

@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatBytes } from "../lib/perf.js";
 import { orderExamples } from "../core/workflowMode.js";
-import { Badge, Button, FileButton, Icon } from "./primitives.jsx";
+import { Badge, Button, FileButton, Icon, Toggle } from "./primitives.jsx";
 
 /**
  * Back to the welcome screen and its guided runs (App.jsx backToWelcome).
@@ -154,6 +154,7 @@ export function Viewport({
   levels,
   section,
   onSection,
+  grid = null,
   fireSteps,
   heatLegend,
   deadlineLegend,
@@ -618,6 +619,16 @@ export function Viewport({
                     ))}
                   </select>
                 </div>
+              )}
+              {/* The grid is built by a run; asked for here first, it is built on its own. */}
+              {grid && (
+                <Toggle
+                  label={grid.busy ? "Walking grid (building...)" : "Walking grid"}
+                  checked={grid.on}
+                  disabled={grid.busy}
+                  onChange={grid.onToggle}
+                  title="Show the grid people walk on (key G)"
+                />
               )}
               <div className="viewcube">
                 <Button size="sm" onClick={() => setView("top")} title="Top view" data-secondary="true">

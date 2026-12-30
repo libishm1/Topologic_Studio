@@ -55,7 +55,7 @@ for (const file of models) {
   const spaceNames = new Map((geo.semantics?.spaces || []).map((s) => [s.id, s.longName || s.name]));
   const outside = new Set(outdoorSpaces(geo.spaces, { names: spaceNames, overhead: [...(geo.floors || []), ...(geo.roofs || [])], ceilings: geo.ceilings || [], walls: geo.walls, doors: geo.doors, upAxis: "y" }).map((s) => s.id));
   const built = buildLatticeGraph({ ...geo, spaces: geo.spaces.filter((m) => !outside.has(m.itemId)), upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
-  const graph = { nodes: built.points, edges: built.edges, blocked: built.blocked, kinds: built.kinds, doors: built.doorReport, spacing: 0.5, agentHeight: 0.75, upAxis: "y" };
+  const graph = { nodes: built.points, edges: built.edges, blocked: built.blocked, kinds: built.kinds, doors: built.doorReport, spacing: 0.5, agentHeight: 0.75, upAxis: "y", levelShift: geo.coordShiftY ?? 0 };
   const n = graph.nodes.length / 3;
   const exits = exitDoors(built.doorReport, geo.semantics, graph);
   const exitNodes = exits.final?.length ? exits.final : exits.nodes;

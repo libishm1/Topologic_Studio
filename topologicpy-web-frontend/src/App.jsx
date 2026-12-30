@@ -53,6 +53,7 @@ import { centroidOf } from "./core/centroid.js";
 import { GUIDED_HOLD_MS, GUIDED_RUNS, farthestFromExits, fireStageNext, guidedHeadline, guidedOrigin, guidedResultPlace, nodeAlong, stagesFor } from "./core/guided.js";
 import { withoutSessionOnly } from "./core/settingsMigration.js";
 import { describeFacts } from "./core/describeFacts.js";
+import { accessDoorWidthMeta } from "./core/doorMeta.js";
 import { EGRESS_B, codeCheck, storeysOf } from "./core/codeCheck.js";
 import * as reportPages from "./core/perfReport.js";
 import * as rsetPresets from "./core/rsetPresets.js";
@@ -130,35 +131,6 @@ function slimeDoorWidths(graph, semantics) {
   return widths;
 }
 
-/**
- * Door clear width, frame width, and estimated flag per graph door node for
- * the accessibility audit: keeps single-leaf clear width,
- * overall frame width per leaf, and widthEstimated (including geometry-measured
- * door widths with the same 0.14 m deduction).
- */
-function accessDoorWidthMeta(graph, semantics) {
-  const n = graph.nodes.length / 3;
-  const doorWidth = new Float32Array(n);
-  const doorFrameWidth = new Float32Array(n);
-  const doorEstimated = new Uint8Array(n);
-  const byId = new Map((semantics?.doors || []).map((d) => [d.id, d]));
-  for (const d of graph.doors || []) {
-    if (!(d.node >= 0)) continue;
-    const sem = byId.get(d.itemId);
-    const semClear = sem && (sem.leafM > 0 ? sem.leafM : sem.widthM > 0 ? sem.widthM : 0);
-    if (semClear > 0) {
-      const leaves = sem.leaves > 1 ? sem.leaves : 1;
-      doorWidth[d.node] = semClear;
-      if (sem.overallWidthM > 0) doorFrameWidth[d.node] = sem.overallWidthM / leaves;
-      if (sem.widthEstimated) doorEstimated[d.node] = 1;
-    } else if (d.width > 0) {
-      doorFrameWidth[d.node] = d.width;
-      doorWidth[d.node] = Math.max(0, d.width - 0.14);
-      doorEstimated[d.node] = 1;
-    }
-  }
-  return { doorWidth, doorFrameWidth, doorEstimated };
-}
 // How long a step is on screen, with nothing running, before its hint shows.
 const HINT_SETTLE_MS = 2500;
 // The code's occupancy group for the performance check's occupants setting
@@ -661,6 +633,8 @@ export default function App() {
         geometryRef.current = geometry;
         geometryPromiseRef.current = Promise.resolve(geometry);
         studio.setSemantics(geometry.semantics);
+        // Its heights are its own: an IFC opened before must not leave its shift.
+        setLevelShift(0);
         setLevels(floorLevels(geometry.floors, "y", { stairs: geometry.stairs }));
         viewer.setOutlines([...geometry.walls, ...geometry.floors, ...geometry.stairs, ...geometry.doors]);
         studio.setModelInfo({
@@ -1105,6 +1079,8 @@ export default function App() {
         sections: built.sections,
         sectionHeight: built.sectionHeight,
         agentHeight: settings.agentHeight,
+        // What the IFC's heights are raised by here: street level is placed with it (core/ifcSemantics.js exitDoors).
+        levelShift: shift,
         spacing: built.spacing,
         lattice: { angleDeg: built.stats.angleDeg, spacing: built.spacing, ms: built.stats.ms },
         doors: built.doors || [],
@@ -3608,9 +3584,7 @@ export default function App() {
           limit,
           sprinklered: Boolean(settings.codeSprinklered),
           occupantArea: settings.perfOccupantArea,
-          doorWidth: doorMeta.doorWidth,
-          doorFrameWidth: doorMeta.doorFrameWidth,
-          doorEstimated: doorMeta.doorEstimated,
+          ...doorMeta,
           doorNames,
           spaceNames: names,
           profile: settings.accessProfile,
@@ -5234,7 +5208,7 @@ export default function App() {
     // The deadline map recolours every link, so the graph's own colours are
     // not on screen then (review m4); heat and burning leave the rest as is.
     if (graph && graphColours !== "deadlines") {
-      items.push({ label: "Walkable graph", color: "var(--viz-graph)" });
+      items.push({ label: "Walking grid", color: "var(--viz-graph)" });
       if (graph.stats.stair_nodes) {
         items.push({ label: "Stairs", color: "var(--viz-stair)" });
       }
@@ -5483,6 +5457,20 @@ export default function App() {
               // A cut is read in solid: ghosted, the cut walls show no section.
               if (index !== null && settings.modelAppearance !== "solid") setSettings({ modelAppearance: "solid" });
             }}
+            grid={
+              modelInfo
+                ? {
+                    on: Boolean(graph) && settings.showGraph,
+                    busy: studio.graphBusy,
+                    onToggle: (on) => {
+                      // A solid building hides its grid, unless it is cut open.
+                      const ghost = on && section === null && settings.modelAppearance === "solid";
+                      setSettings({ showGraph: on, ...(ghost ? { modelAppearance: "ghost" } : {}) });
+                      if (on && !graph) void buildGraph({ stay: true });
+                    },
+                  }
+                : null
+            }
             fireSteps={fire.preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps}
             // The legends follow the layer colouring the graph, which a fire
             // keeps after it ends (review M6).

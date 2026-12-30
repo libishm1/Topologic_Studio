@@ -518,6 +518,18 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   const issues = [];
   const stepPoints = [];
   const cannotTellReasons = new Set();
+  // An undecided door in words: what was read or worked out, and how far from the limit it is.
+  const undecided = (i) => {
+    const wd = widths[i];
+    const d = doors[i];
+    if (wd.width === null) return "door width not measured";
+    const from = d.sizesStated ? ", from the file's frame and leaf sizes" : wd.fromGeometry ? ", measured from geometry" : "";
+    const short = Math.max(1, Math.round((P.door - wd.width) * 1000));
+    if (d.pairWidth > wd.width) {
+      return `one leaf of a double door opens ${wd.width.toFixed(3)} m (estimated${from}), ${short} mm short; both leaves ${d.pairWidth.toFixed(3)} m`;
+    }
+    return wd.frame !== null ? `frame ${wd.frame.toFixed(3)} m (estimated clear ${wd.width.toFixed(3)} m${from}), ${short} mm short` : `estimated clear ${wd.width.toFixed(3)} m${from}, ${short} mm short`;
+  };
   for (const r of onFoot) {
     if (byChair.has(r)) {
       if (!turnable.has(r)) issues.push({ kind: "No turning space", severity: "medium", room: r, name: name(r), measured: `no ${P.turn.toFixed(2)} m circle`, required: `${P.turn.toFixed(2)} m circle` });
@@ -539,7 +551,9 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       continue;
     }
     if (cannotTell.has(r)) {
-      if (unsealedRoomDoor.has(r)) {
+      // A width too close to call is the reason, whether or not the door's jambs were found.
+      const closeCall = (wd) => wd.width !== null && wd.frame !== null && wd.frame >= P.door - 1e-9;
+      if (unsealedRoomDoor.has(r) && !closeCall(widths[unsealedRoomDoor.get(r)])) {
         const i = unsealedRoomDoor.get(r);
         const wd = widths[i];
         cannotTellReasons.add("door opening unsealed");
@@ -556,21 +570,14 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         continue;
       }
       const k = nearestCell(chairOpt, r);
-      const on = new Set();
+      const on = new Set(unsealedRoomDoor.has(r) ? [unsealedRoomDoor.get(r)] : []);
       for (let c = k; c >= 0; c = chairOpt.parent[c]) {
         if (owner[c] >= 0 && doorStatus[owner[c]] === "cannot tell") on.add(owner[c]);
         if (throatOwner[c] >= 0 && doorStatus[throatOwner[c]] === "cannot tell") on.add(throatOwner[c]);
       }
       const uncertainList = on.size ? [...on] : doors.map((_, i) => i).filter((i) => doorStatus[i] === "cannot tell").slice(0, 1);
       for (const i of uncertainList) {
-        const wd = widths[i];
-        cannotTellReasons.add(wd.width === null ? "door width missing" : "door width estimated");
-        const desc =
-          wd.frame !== null
-            ? `frame ${wd.frame.toFixed(3)} m (estimated clear ${wd.width.toFixed(3)} m${wd.fromGeometry ? ", measured from geometry" : ""})`
-            : wd.width !== null
-              ? `estimated clear ${wd.width.toFixed(3)} m`
-              : "door width not measured";
+        cannotTellReasons.add(widths[i].width === null ? "door width missing" : "door width estimated");
         issues.push({
           kind: "Door width estimated (cannot tell)",
           severity: "medium",
@@ -578,7 +585,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
           name: name(r),
           door: i,
           at: [doors[i].x, doors[i].y],
-          measured: desc,
+          measured: undecided(i),
           required: `${P.door.toFixed(3)} m`,
         });
       }
@@ -772,6 +779,22 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       ok: status === "pass",
     };
   });
+  // The codes ask it of one leaf (IBC 1010.1.1, ADA 404.2.2), and that is the
+  // result above. Many double doors on a corridor stand open, though, so where
+  // one leaf is too narrow or too close to call, what both would give is counted too.
+  const pairs = entrances.length > 0 && doors.some((d, i) => doorStatus[i] !== "pass" && d.pairWidth > (widths[i].width ?? 0));
+  const open = pairs
+    ? auditStorey(R, {
+        profile: P,
+        rooms,
+        entrances,
+        ways,
+        required,
+        actRounds: 0,
+        doors: doors.map((d) => (d.pairWidth > 0 ? { ...d, width: d.pairWidth, frameWidth: d.pairFrame ?? d.pairWidth, pairWidth: null } : d)),
+      })
+    : null;
+  const bothLeaves = open ? { byChair: open.rooms.byChair, cannotTell: open.rooms.cannotTell, waysOk: open.egress.filter((e) => e.ok).length } : null;
   const unreachableCount = [...onFoot].filter((r) => !byChair.has(r) && !cannotTell.has(r)).length;
   return {
     profile: P,
@@ -784,6 +807,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       unreachable: unreachableCount,
       turnable: turnable.size,
     },
+    bothLeaves,
     reached: { chair: byChair, cannotTell, foot: onFoot },
     issues,
     act,

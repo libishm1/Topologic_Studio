@@ -557,7 +557,7 @@ export function RunPanel({
 
             {graph && (
               <Toggle
-                label="Show the graph"
+                label="Show the walking grid"
                 checked={settings.showGraph}
                 onChange={(showGraph) => setSettings({ showGraph })}
               />

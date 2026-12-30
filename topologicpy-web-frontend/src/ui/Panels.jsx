@@ -615,7 +615,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
             <CoresNotice cores={graph.cores} stats={graph.stats} storeys={modelInfo?.stats?.storeys ?? 0} useLifts={graph.useLifts} />
             <OutdoorNotice spaces={graph.outdoorSpaces} />
             <Toggle
-              label="Show the graph"
+              label="Show the walking grid"
               checked={settings.showGraph}
               onChange={(showGraph) => setSettings({ showGraph })}
             />
@@ -1965,6 +1965,9 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
                 {s.audit.rooms.byChair === 0 && !uncertainRooms ? "; no lift on the graph reaches it (switch lifts on in Graph)" : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
                 {s.audit.required === 2 ? "two" : "one"} accessible way{s.audit.required === 2 ? "s" : ""} out
                 {unknownEgress ? ` (${unknownEgress} cannot tell${egressReasonText})` : ""}.
+                {s.audit.bothLeaves?.byChair > s.audit.rooms.byChair
+                  ? ` With both leaves of its double doors open, it reaches ${s.audit.bothLeaves.byChair} rooms; the codes want one leaf to be wide enough on its own.`
+                  : ""}
               </p>
             );
           })}

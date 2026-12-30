@@ -98,8 +98,31 @@ export function ifcSemantics(api, modelID, W) {
     const v = doorProp(id, "FireRating");
     return v == null || String(v).trim() === "" ? null : String(v).trim();
   };
+  // How a door opens: its own OperationType, else its type's. IFC2x3 has it on
+  // the IfcDoorStyle only, and IFC4 exporters mostly leave the door's own empty
+  // or NOTDEFINED, so every double door in the sample models read as one wide leaf.
+  const said = (v) => {
+    const word = String(val(v) ?? "").trim().replace(/^\.|\.$/g, "").toUpperCase();
+    return word && word !== "NOTDEFINED" && word !== "USERDEFINED" ? word : null;
+  };
+  const operationOf = (id, door) => said(door.OperationType) ?? (typeOf.has(id) ? said(line(typeOf.get(id))?.OperationType) : null);
+  // The frame and leaf sizes, where the file states them: IfcDoorLiningProperties
+  // and IfcDoorPanelProperties on the door's type (or, rarely, on the door).
+  const partsOf = (id) => {
+    const lining = [], leaf = [], share = [];
+    for (const p of [...(ownSets.get(id) || []), ...(typeOf.has(id) ? line(typeOf.get(id))?.HasPropertySets || [] : []).map(val)]) {
+      const set = line(p);
+      if (val(set?.LiningThickness) > 0) lining.push(metres(val(set.LiningThickness)));
+      if (val(set?.PanelDepth) > 0) leaf.push(metres(val(set.PanelDepth)));
+      if (val(set?.PanelWidth) > 0) share.push(val(set.PanelWidth));
+    }
+    // Two leaves that make up the door: the wider one is the one to open.
+    const whole = share.length === 2 && Math.abs(share[0] + share[1] - 1) < 0.05;
+    return { lining: lining[0] ?? null, leaf: leaf.length ? Math.max(...leaf) : null, share: whole ? Math.max(...share) : null };
+  };
   const doors = ids(W.IFCDOOR).map((id) => {
     const door = line(id);
+    const operation = operationOf(id, door);
     let exit = null;
     if (truthy(doorProp(id, "FireExit"))) exit = "Pset_DoorCommon.FireExit";
     else if (truthy(doorProp(id, "IsExternal"))) exit = "Pset_DoorCommon.IsExternal";
@@ -109,13 +132,13 @@ export function ifcSemantics(api, modelID, W) {
     return {
       id,
       name: val(door.Name) ?? null,
-      operation: val(door.OperationType) ?? null,
+      operation,
       width,
       height,
       // OverallWidth is the frame's; the clear width (code checks, door flow)
-      // takes off a 50 mm lining each side and, for swinging leaves, 40 mm per
-      // leaf standing open. An estimate: the file gives no lining data here.
-      ...clearWidth(metres(width), val(door.OperationType)),
+      // takes off the lining each side and, for swinging leaves, the thickness
+      // of each leaf standing open: the file's sizes, else 50 and 40 mm.
+      ...clearWidth(metres(width), operation, partsOf(id)),
       overallWidthM: metres(width),
       heightM: metres(height),
       exit,
@@ -531,7 +554,9 @@ function storeys(api, modelID, W, ids, line) {
     }
     // The Elevation attribute too, for files that place no storey (the NIBS
     // MEP exports): federation matches storeys by it (core/federation.js).
-    const declared = Number(val(storey.Elevation));
+    // Left empty (it is optional in IFC4) it is unknown, not 0 m.
+    const raw = val(storey.Elevation);
+    const declared = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
     return { id, name: val(storey.Name) ?? null, elevation: z * scale, declared: Number.isFinite(declared) ? declared * scale : null };
   });
 }
@@ -577,6 +602,8 @@ export function exitsPerPart(graph, flagged, fallback) {
  *
  * @param graphDoors  the graph's doors, [{itemId, node, sides}] (lattice.js doorReport)
  * @param semantics   ifcSemantics output, or null
+ * @param graph       {nodes, edges, blocked, upAxis, agentHeight, levelShift}: levelShift is what the
+ *                    model's heights are raised by in the graph (its coordination shift), when known
  * @returns {{nodes: number[], doors: object[], source: string|null, final: number[], finalSource: string|null}}
  */
 export function exitDoors(graphDoors, semantics, graph = null) {
@@ -612,17 +639,26 @@ export function exitDoors(graphDoors, semantics, graph = null) {
     const height = (v) => graph.nodes[v * 3 + up];
     const lowest = Math.min(...external.map((d) => height(d.node)));
     streetElevation = lowest - lift;
-    // Street level: the storey nearest elevation 0, placed on the graph by the
-    // lowest storey sitting at the graph's lowest node. A basement or lightwell
-    // door below street no longer removes every street door. Without storeys,
-    // or with no external door near that level, the lowest external door.
+    // Street level: the storey nearest elevation 0, where the model's own shift
+    // puts it in the graph. Without the shift it is estimated from the lowest
+    // storey sitting at the graph's lowest node, which a footing level with no
+    // floor of its own breaks: street level then came out too high by its depth
+    // and an upstairs balcony door replaced the street doors. A basement or
+    // lightwell door below street does not remove the street doors. Without
+    // storeys, or with no external door near that level, the lowest external door.
     let atStreet = (h) => h <= lowest + STREET_BAND;
-    const levels = (semantics?.storeys || []).map((s) => s.declared ?? s.elevation).filter(Number.isFinite);
+    const levels = (semantics?.storeys || []).map((s) => ({ at: s.declared ?? s.elevation, placed: s.elevation })).filter((l) => Number.isFinite(l.at));
     if (levels.length > 1) {
-      let floorMin = Infinity;
-      for (let v = 0; v < graph.nodes.length / 3; v += 1) floorMin = Math.min(floorMin, height(v));
-      const datum = levels.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
-      const street = floorMin + (datum - Math.min(...levels));
+      const datum = levels.reduce((a, b) => (Math.abs(b.at) < Math.abs(a.at) ? b : a));
+      // A file that places no storey has them all at one height: then their elevations tell.
+      const placed = levels.some((l) => l.placed !== levels[0].placed) ? datum.placed : datum.at;
+      let street;
+      if (Number.isFinite(graph.levelShift) && Number.isFinite(placed) && up === 1) street = placed + graph.levelShift + lift;
+      else {
+        let floorMin = Infinity;
+        for (let v = 0; v < graph.nodes.length / 3; v += 1) floorMin = Math.min(floorMin, height(v));
+        street = floorMin + (datum.at - Math.min(...levels.map((l) => l.at)));
+      }
       if (external.some((d) => Math.abs(height(d.node) - street) <= STREET_BAND)) {
         atStreet = (h) => Math.abs(h - street) <= STREET_BAND;
         streetElevation = street - lift;
@@ -989,15 +1025,40 @@ export const DOOR_LINING = 0.05;
 export const DOOR_LEAF = 0.04;
 
 /**
- * A door's estimated clear width from its OverallWidth (m) and OperationType:
- * {widthM, leafM, leaves, widthEstimated}. Double doors also give the clear
- * width of one leaf (leafM), which the codes check (IBC and SBC 1010.1.1).
+ * Whether an OperationType is a pair of which one leaf may be opened alone
+ * (DOUBLE_DOOR_..., DOUBLE_PANEL_... in IFC4.3). DOUBLE_SWING_LEFT and _RIGHT are
+ * one leaf that swings both ways, and a sliding pair opens together.
  */
-export function clearWidth(overall, operation) {
-  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, widthEstimated: false };
+export function pairOfLeaves(operation) {
   const op = String(operation || "").toUpperCase();
-  const leaves = /DOUBLE/.test(op) ? 2 : 1;
+  return /^\.?DOUBLE_(DOOR|PANEL)/.test(op) && !/SLIDING/.test(op);
+}
+
+/**
+ * A door's clear width from its OverallWidth (m) and OperationType: {widthM,
+ * leafM, leaves, leafShare, widthEstimated, sizesStated}. Double doors also give
+ * the clear width of one leaf (leafM), which the codes check (IBC and SBC
+ * 1010.1.1). `parts` holds the frame's and the leaf's thickness (m) and the wider
+ * leaf's share of the door, where the file states them. The width stays an
+ * estimate even then: where the open leaf stops, and its hinges, are not given.
+ */
+export function clearWidth(overall, operation, { lining = null, leaf = null, share = null } = {}) {
+  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, leafShare: 1, widthEstimated: false, sizesStated: false };
+  const op = String(operation || "").toUpperCase();
+  const leaves = pairOfLeaves(op) ? 2 : 1;
   const swing = !/SLIDING|FOLDING|ROLLING|REVOLVING/.test(op);
-  const clear = Math.max(0, overall - 2 * DOOR_LINING - (swing ? leaves * DOOR_LEAF : 0));
-  return { widthM: clear, leafM: leaves > 1 ? clear / leaves : clear, leaves, widthEstimated: true };
+  // A frame or a leaf thicker than these is a slip in the file, not a door.
+  const frame = lining > 0 && lining <= 0.25 ? lining : null;
+  const thick = leaf > 0 && leaf <= 0.15 ? leaf : null;
+  const inner = overall - 2 * (frame ?? DOOR_LINING);
+  const open = swing ? (thick ?? DOOR_LEAF) : 0;
+  const leafShare = leaves > 1 ? (share >= 0.5 && share < 1 ? share : 0.5) : 1;
+  return {
+    widthM: Math.max(0, inner - leaves * open),
+    leafM: Math.max(0, inner * leafShare - open),
+    leaves,
+    leafShare,
+    widthEstimated: true,
+    sizesStated: frame !== null && (!swing || thick !== null),
+  };
 }
