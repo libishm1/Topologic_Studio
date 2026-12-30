@@ -49,6 +49,7 @@
 
 import { CORE_LIFT, CORE_STAIR, coreKind, walkingLine } from "./cores.js";
 import { doorWaypoints } from "./lattice.js";
+import { storeysAt } from "./storeyHeights.js";
 
 /** Room classes nobody walks in: their floors are left out of the graph. */
 const NOT_WALKABLE = /^(shaft|void|tank|duct|riser)$/i;
@@ -518,8 +519,15 @@ export function parseTopologicLOD1(cellComplexJson, { circulation = null, adjace
     return seq.map(xyz).filter(Boolean);
   };
 
-  const complex = records.find((r) => r.type === "CellComplex");
-  const cells = complex ? complex.cells.map((u) => byId.get(u)).filter(Boolean) : records.filter((r) => r.type === "Cell");
+  // Every building in the file: the cells of each CellComplex, then those no complex lists.
+  const complexes = records.filter((r) => r.type === "CellComplex");
+  const complex = complexes[0];
+  const cells = [...new Set(complexes.flatMap((c) => c.cells || []))].map((u) => byId.get(u)).filter(Boolean);
+  const listed = new Set(cells);
+  const loose = records.filter((r) => r.type === "Cell" && !listed.has(r));
+  cells.push(...loose);
+  if (complexes.length > 1) warnings.push(`The file holds ${complexes.length} cell complexes; all were opened together. If one is a simpler copy of another, export it alone.`);
+  if (complexes.length && loose.length) warnings.push(`${loose.length} cell${loose.length === 1 ? "" : "s"} in no cell complex opened too.`);
   const rooms = [];
   cells.forEach((cell, i) => {
     const d = cell.dictionary || {};
@@ -563,6 +571,11 @@ export function parseTopologicLOD1(cellComplexJson, { circulation = null, adjace
       walkable: isWalkableClass(cls),
     });
   });
+  const known = new Set();
+  for (const r of rooms) {
+    if (known.has(r.id)) warnings.push(`Room id ${r.id} is used twice.`);
+    known.add(r.id);
+  }
   // Rooms without a level id: by floor level.
   for (const r of rooms) if (r.level === null) r.level = `L${r.ffl.toFixed(2)}`;
   const levels = levelsFromRooms(rooms);
@@ -590,6 +603,86 @@ function graphParts(graph) {
   const index = new Map(keys ? keys.map((k, i) => [k, i]) : []);
   const ends = (e) => [e.src ?? index.get(e.source), e.dst ?? index.get(e.target)];
   return { vertices, edges, ends };
+}
+
+/** Metres from a plan's value: a number, or text such as "3,50" or "+3.00 m"; null when it is neither. */
+function metresOf(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string") return null;
+  const m = /^\s*([+\-\u2212\u00b1]?)\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(?:m|metres?|meters?)?\s*$/i.exec(v);
+  if (!m) return null;
+  const n = Number(m[2].replace(",", "."));
+  return Number.isFinite(n) ? (m[1] === "-" || m[1] === "\u2212" ? -n : n) : null;
+}
+
+/**
+ * The levels a GeoJSON plan declares. A level that gives no floor level (ffl)
+ * takes the lowest its own rooms give. With several levels and none for one of
+ * them the plan is refused: read as 0 m, its storeys lay on top of each other
+ * and the building was checked as one storey. A level that gives no height
+ * reaches to the next one up.
+ */
+function declaredLevels(list, features, warnings) {
+  const levels = (list || []).filter((l) => l?.id !== undefined && l?.id !== null);
+  const out = levels.map((l) => {
+    const id = String(l.id), name = l.name ?? id;
+    let ffl = metresOf(l.ffl);
+    if (ffl === null) {
+      const own = features.map((f) => f?.properties).filter((p) => p && (String(p.level) === id || String(p.level) === String(name))).map((p) => metresOf(p.ffl)).filter((z) => z !== null);
+      if (own.length) ffl = Math.min(...own);
+    }
+    return { id, name, ffl, height: metresOf(l.height) };
+  });
+  const without = out.filter((l) => l.ffl === null);
+  if (without.length && out.length > 1) {
+    throw new Error(`This plan gives no floor level for ${without.length === 1 ? "level" : "levels"} ${without.map((l) => l.name).join(", ")}. Give each level an "ffl": its floor's height in metres.`);
+  }
+  for (const l of without) l.ffl = 0;
+  const heights = [...new Set(out.map((l) => l.ffl))].sort((a, b) => a - b);
+  if (heights.length < out.length) warnings.push("Two levels of this plan have the same floor level (ffl), so their rooms lie at one height.");
+  for (const l of out) {
+    if (l.height > 0) continue;
+    const next = heights.find((z) => z - l.ffl >= 2);
+    l.height = next === undefined ? 3 : next - l.ffl;
+  }
+  return new Map(out.map((l) => [l.id, l]));
+}
+
+/** Whether two rooms lie over each other in plan: a point inside one is inside the other. */
+function overEachOther(a, b) {
+  if (!boxOverlap(bboxOf(a.footprint), bboxOf(b.footprint))) return false;
+  const inside = (r, s) => {
+    const [cx, cy] = roomPoint(r);
+    if (pointInRoom(cx, cy, s)) return true;
+    return r.footprint.some(([x, y], k) => {
+      const [x1, y1] = r.footprint[(k + 1) % r.footprint.length];
+      return [[x, y], [(x + x1) / 2, (y + y1) / 2]].some(([px, py]) => {
+        const d = Math.hypot(cx - px, cy - py) || 1;
+        return pointInRoom(px + ((cx - px) / d) * 0.1, py + ((cy - py) / d) * 0.1, s);
+      });
+    });
+  };
+  return inside(a, b) || inside(b, a);
+}
+
+/**
+ * A room a little higher than the floor over it ends at that floor. Its
+ * ceiling slab otherwise lay on top of the storey above, which then counted as
+ * a roof and lost its rooms. A room more than half a storey taller keeps its
+ * height: a hall with a gallery in it.
+ */
+function underTheFloorAbove(rooms, warnings) {
+  let lowered = 0, most = 0;
+  for (const r of rooms) {
+    const top = r.ffl + r.height;
+    let floor = Infinity;
+    for (const q of rooms) if (q.ffl > r.ffl + 1.5 && q.ffl < top - 0.01 && top - q.ffl < 1.5 && q.ffl < floor && overEachOther(r, q)) floor = q.ffl;
+    if (floor === Infinity) continue;
+    lowered += 1;
+    most = Math.max(most, top - floor);
+    r.height = floor - r.ffl;
+  }
+  if (lowered) warnings.push(`${lowered} room${lowered === 1 ? " reaches" : "s reach"} up to ${most.toFixed(2)} m above the floor over ${lowered === 1 ? "it" : "them"}; lowered to it.`);
 }
 
 /** Room index of each graph vertex: by id, else by position (in the footprint, between floor and ceiling). */
@@ -775,11 +868,15 @@ export function parseGeoJSONPlan(fc) {
   const props = data.properties || {};
   const inner = props.boundary === "inner";
   const warnings = [];
-  const declared = new Map();
-  for (const l of props.levels || []) {
-    if (l?.id === undefined) continue;
-    declared.set(String(l.id), { id: String(l.id), name: l.name ?? String(l.id), ffl: Number(l.ffl) || 0, height: Number(l.height) || 3 });
-  }
+  const declared = declaredLevels(props.levels, data.features, warnings);
+  // A level by its id, or by its name where that is what the feature gives.
+  const levelNamed = new Map();
+  for (const l of declared.values()) levelNamed.set(String(l.name), levelNamed.has(String(l.name)) ? null : l.id);
+  const levelId = (v) => {
+    const said = String(v).trim();
+    return declared.has(said) ? said : levelNamed.get(said) ?? said;
+  };
+  const given = (v) => v !== undefined && v !== null && String(v).trim() !== "";
   const only = declared.size === 1 ? [...declared.keys()][0] : null;
   const ring = (coords) => {
     const pts = (coords || []).map((p) => [Number(p[0]), Number(p[1])]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
@@ -799,14 +896,15 @@ export function parseGeoJSONPlan(fc) {
           warnings.push(`Feature ${i}: a room with no area; left out.`);
           return;
         }
-        const level = p.level !== undefined && p.level !== null ? String(p.level) : only;
+        const level = given(p.level) ? levelId(p.level) : only;
         if (level === null) {
           warnings.push(`Feature ${i}: a room with no level; left out.`);
           return;
         }
         const lv = declared.get(level);
-        const ffl = p.ffl !== undefined && p.ffl !== null && Number.isFinite(Number(p.ffl)) ? Number(p.ffl) : lv?.ffl;
-        const height = Number(p.height) > 0 ? Number(p.height) : lv?.height;
+        const ffl = metresOf(p.ffl) ?? lv?.ffl;
+        const own = metresOf(p.height);
+        const height = own > 0 ? own : lv?.height;
         if (!Number.isFinite(ffl) || !(height > 0)) {
           warnings.push(`Feature ${i}: no floor level or height for level ${level}; left out.`);
           return;
@@ -826,6 +924,7 @@ export function parseGeoJSONPlan(fc) {
     if (ids.has(r.id)) warnings.push(`Room id ${r.id} is used twice.`);
     ids.add(r.id);
   }
+  underTheFloorAbove(rooms, warnings);
   const levels = [...declared.values()];
   for (const l of levelsFromRooms(rooms)) if (!declared.has(l.id)) levels.push(l);
   levels.sort((a, b) => a.ffl - b.ffl);
@@ -847,18 +946,25 @@ export function parseGeoJSONPlan(fc) {
     const first = [Number(pts[0][0]), Number(pts[0][1])];
     const last = [Number(pts[pts.length - 1][0]), Number(pts[pts.length - 1][1])];
     const mid = [(first[0] + last[0]) / 2, (first[1] + last[1]) / 2];
-    const level = p.level !== undefined && p.level !== null ? String(p.level) : only;
+    const level = given(p.level) ? levelId(p.level) : only;
     if (level === null || !levelIndex.has(level)) {
       warnings.push(`Feature ${i}: a ${kind} on an unknown level; left out.`);
       continue;
     }
     if (kind === "stair" || kind === "lift" || kind === "ramp") {
-      let chain = Array.isArray(p.levels) ? p.levels.map(String) : null;
+      const asked = Array.isArray(p.levels) ? p.levels : typeof p.levels === "string" && given(p.levels) ? p.levels.split(",") : null;
+      let chain = asked?.length ? asked.filter(given).map(levelId) : null;
       if (!chain) {
-        const up = p.toLevel !== undefined ? String(p.toLevel) : levels[levelIndex.get(level) + 1]?.id;
+        // An empty toLevel is one not given: table tools write null for a blank cell.
+        const up = given(p.toLevel) ? levelId(p.toLevel) : levels[levelIndex.get(level) + 1]?.id;
         chain = up === undefined ? [level] : [level, up];
       }
+      const unknown = chain.filter((l) => !levelIndex.has(l));
       chain = chain.filter((l) => levelIndex.has(l));
+      if (chain.length < 2) {
+        warnings.push(`Feature ${i}: a ${kind} on ${level} with no level to go to${unknown.length ? ` (${unknown.join(", ")} is not a level of the plan)` : ""}; left out, so nothing leads up or down there.`);
+        continue;
+      }
       let footprint = null;
       if (g.type === "LineString") {
         const xs = pts.map((q) => Number(q[0])), ys = pts.map((q) => Number(q[1]));
@@ -871,6 +977,10 @@ export function parseGeoJSONPlan(fc) {
         const upper = given?.[1] || roomUnder(...last, chain[k + 1]) || roomUnder(...mid, chain[k + 1]);
         if (!lower || !upper) {
           warnings.push(`Feature ${i}: no room under the ${kind} on ${lower ? chain[k + 1] : chain[k]}; that flight is left out.`);
+          continue;
+        }
+        if (Math.abs(upper.ffl - lower.ffl) < 0.5) {
+          warnings.push(`Feature ${i}: the ${kind} joins two rooms ${Math.abs(upper.ffl - lower.ffl).toFixed(2)} m apart in height; that flight is left out.`);
           continue;
         }
         model.links.push({
@@ -1108,7 +1218,7 @@ export function lod1FromIfcSpaces({ spaces = [], doors = [], stairs = [], semant
     if (last && f - last[last.length - 1] <= 1.0) last.push(f);
     else clusters.push([f]);
   }
-  const storeys = (semantics?.storeys || []).map((s) => ({ name: s.name, z: s.elevation + storeyShift }));
+  const storeys = storeysAt(semantics?.storeys, storeyShift).map((s) => ({ name: s.name, z: s.elevation }));
   const levels = clusters.map((c, k) => {
     const ffl = c[0];
     const named = storeys.filter((s) => Math.abs(s.z - ffl) <= 1.0).sort((p, q) => Math.abs(p.z - ffl) - Math.abs(q.z - ffl))[0];

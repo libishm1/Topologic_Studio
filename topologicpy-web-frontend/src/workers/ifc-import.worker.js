@@ -40,6 +40,7 @@ import * as WEBIFC from "web-ifc";
 import { trimImporter } from "../core/importSettings.js";
 import { ifcSemantics } from "../core/ifcSemantics.js";
 import { memoryKind } from "../core/memoryNotice.js";
+import { fillStars } from "../core/stepStars.js";
 
 // The loader's tape is reserved up front, 64 MiB by default. Reading the
 // relations needs far less: with 4 MiB the heap is 16 MiB after the Duplex
@@ -72,6 +73,7 @@ self.onmessage = (event) => {
 
 async function convert({ bytes: buffer, name = "the file", wasm = {}, webIfc = {} }) {
   const bytes = new Uint8Array(buffer);
+  fillStars(bytes);
   try {
     const importer = new IfcImporter();
     importer.wasm = { path: wasm.path ?? "", absolute: Boolean(wasm.absolute) };
@@ -118,6 +120,7 @@ async function convert({ bytes: buffer, name = "the file", wasm = {}, webIfc = {
 /** Read the egress semantics with a fresh web-ifc and post them. */
 async function semantics(bytes, wasm = {}) {
   try {
+    fillStars(bytes);
     const api = new WEBIFC.IfcAPI();
     api.SetWasmPath(wasm.path ?? "", Boolean(wasm.absolute));
     await api.Init();

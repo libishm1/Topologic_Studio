@@ -21,9 +21,10 @@
  * 8: fans, fire/smoke dampers and smoke-extract air terminals (`semantics.smokeControl`).
  * 9: how a door opens read from its type, so double doors have two leaves; a storey's
  * empty Elevation unknown rather than 0 m. 10: a map conversion read in its CRS's
- * own unit.
+ * own unit. 11: "*" written for an empty field read as empty (core/stepStars.js);
+ * PredefinedTypes stated on the type only (`semantics.predefined`).
  */
-export const IMPORT_SETTINGS = 10;
+export const IMPORT_SETTINGS = 11;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {

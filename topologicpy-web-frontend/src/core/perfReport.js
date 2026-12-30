@@ -42,9 +42,11 @@ export function planDetection(plan, { fromRun, typed }) {
  * @param {object} graph
  * @param {object} plan      the forecast worker's result: deadlines, deadlinesBlocked, exitsLeft, blockedExit, detectionSlowest
  * @param {object} opts      performanceCheck's options for the base case (exits, detection, ...), and
- *                           criterion, sensitivity (rsetPresets.js RSET_CRITERIA entries), fromCeiling
+ *                           criterion, sensitivity (rsetPresets.js RSET_CRITERIA entries), fromCeiling,
+ *                           blockedAsked (the user asked for the case with an exit blocked), pickedOnly
+ *                           (the plan leads to one exit picked of several)
  */
-export function planCases(check, graph, plan, { criterion, sensitivity, fromCeiling = false, ...common }) {
+export function planCases(check, graph, plan, { criterion, sensitivity, fromCeiling = false, blockedAsked = false, pickedOnly = false, ...common }) {
   const cases = [
     {
       id: "base",
@@ -60,7 +62,20 @@ export function planCases(check, graph, plan, { criterion, sensitivity, fromCeil
       label: "The exit nearest the fire blocked (SFEG 2025 test 5)",
       criterion: sensitivity.label,
       detection: common.detection,
-      result: check(graph, plan.deadlinesBlocked, { ...common, exits: plan.exitsLeft, factor: sensitivity.factor, margin: sensitivity.margin }),
+      result: check(graph, plan.deadlinesBlocked, { ...common, exits: plan.exitsLeft, exitsBefore: common.exits, factor: sensitivity.factor, margin: sensitivity.margin }),
+    });
+  } else if (blockedAsked && (plan.noOtherExit || common.exits?.length === 1)) {
+    // The case has nothing to work out, and is not one to leave out: nobody has another way.
+    cases.push({
+      id: "exit-blocked",
+      label: "The exit nearest the fire blocked (SFEG 2025 test 5)",
+      criterion: sensitivity.label,
+      detection: common.detection,
+      result: null,
+      status: pickedOnly ? "cannot tell" : "fail",
+      note: pickedOnly
+        ? "the plan leads to the exit you picked only: plan with every exit out of the building to judge this case"
+        : "the building has one exit: with it blocked nobody has a way out",
     });
   }
   if (fromCeiling) {
@@ -81,8 +96,8 @@ export function planCases(check, graph, plan, { criterion, sensitivity, fromCeil
   return cases;
 }
 
-/** A case's status: its result's, or cannot tell when it has none. */
-export const caseStatus = (c) => c.result?.status ?? "cannot tell";
+/** A case's status: its result's, else its own, or cannot tell when it has neither. */
+export const caseStatus = (c) => c.result?.status ?? c.status ?? "cannot tell";
 
 /** The report's verdict over every case of every fire. */
 export function reportStatus(entries) {
@@ -111,7 +126,7 @@ const VERDICT = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell" };
 
 /**
  * The report as a standalone HTML page.
- * @param {Array} entries  {label, model, detectionFrom, cases}
+ * @param {Array} entries  {label, model, detectionFrom, cases, coverage (what the fire run left out, in words, or null)}
  * @param {object} meta    title, model (file name), date (text), inputs: [[name, value, source]], limits: [text]
  */
 export function reportHtml(entries, meta) {
@@ -139,7 +154,9 @@ export function reportHtml(entries, meta) {
           return `<h4>${escape(c.label)}</h4><p>Occupants must be able to set off up to ${seconds(c.result.start)} after ignition (detection at ${seconds(c.detection)}, the alarm at ${seconds(c.result.cue)}). ${escape(c.criterion)}.</p><ul>${items}</ul>`;
         })
         .join("");
-      return `<section><h3>${escape(e.label)}</h3><p>${escape(e.model)}; detection ${escape(e.detectionFrom)}.</p>${parts}</section>`;
+      const unsolved = e.cases.filter((c) => !c.result && c.note).map((c) => `<h4>${escape(c.label)}</h4><p>${VERDICT[caseStatus(c)]}: ${escape(c.note)}.</p>`).join("");
+      const covered = e.coverage ? `<p>${escape(e.coverage)}.</p>` : "";
+      return `<section><h3>${escape(e.label)}</h3><p>${escape(e.model)}; detection ${escape(e.detectionFrom)}.</p>${covered}${parts}${unsolved}</section>`;
     })
     .join("\n");
   const inputs = meta.inputs.map(([name, value, source]) => `<tr><th>${escape(name)}</th><td>${escape(value)}</td><td><small>${escape(source || "")}</small></td></tr>`).join("\n");

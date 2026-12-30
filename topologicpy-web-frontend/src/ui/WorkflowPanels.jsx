@@ -80,6 +80,8 @@ import {
   IgnitionPoints,
   LinkedModels,
   NavigationCheckSection,
+  GapsNotice,
+  NoGraphNotice,
   OutdoorNotice,
   PartsNotice,
   PeopleLeaving,
@@ -454,6 +456,7 @@ export function RunPanel({
               </div>
             )}
 
+            <NoGraphNotice graph={graph} />
             <p className="field__hint" role="note">
               Research tool only. Not for code compliance or life-safety design; results have a stated calibration scope (see Methods).
             </p>
@@ -691,11 +694,6 @@ export function RunPanel({
             <Button block busy={graphBusy} disabled={!modelInfo} onClick={onBuildGraph}>
               {graphBusy ? "Building graph..." : graph ? "Rebuild graph" : "Build walkable graph"}
             </Button>
-            {graph && !graph.stats.nodes && (
-              <Notice tone="warning">
-                <strong>No walkable graph.</strong> {graph.emptyCause}
-              </Notice>
-            )}
             {graph && graph.stats.nodes > 0 && (
               <>
                 <div className="stats">
@@ -707,6 +705,7 @@ export function RunPanel({
                 <PartsNotice stats={graph.stats} />
                 <CoresNotice cores={graph.cores} stats={graph.stats} storeys={modelInfo?.stats?.storeys ?? 0} useLifts={graph.useLifts} />
                 <OutdoorNotice spaces={graph.outdoorSpaces} />
+                <GapsNotice graph={graph} />
               </>
             )}
             <Slider
@@ -1483,7 +1482,7 @@ export function ResultsPanel({
       <div className="step-body">
         {!hasAnyResult ? (
           <>
-            <Empty>No analysis has run yet. Open a model and click Run analysis or Quick preview.</Empty>
+            {graph && !graph.stats?.nodes ? <NoGraphNotice graph={graph} /> : <Empty>No analysis has run yet. Open a model and click Run analysis or Quick preview.</Empty>}
             <Button variant="primary" block onClick={() => onGoTo("run")}>
               Go to Run
             </Button>

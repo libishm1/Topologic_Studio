@@ -783,16 +783,19 @@ export function simulateCrowd(graph, opts = {}) {
   const areaWeight = graph.areaWeight || null;
   const rand = random(seed);
   const places = [];
-  let unreached = 0;
+  let unreached = 0, outdoors = 0;
   for (let v = 0; v < n; v += 1) {
     if (
       kinds[v] !== KIND_FLOOR ||
       wallFace?.[v] ||
       landing?.[v] ||
       (areaWeight && !(areaWeight[v] > 0)) ||
-      isExit[v] ||
-      exterior?.[v]
+      isExit[v]
     ) {
+      continue;
+    }
+    if (exterior?.[v]) {
+      outdoors += 1;
       continue;
     }
     if (Number.isFinite(dist[v])) places.push(v);
@@ -1547,6 +1550,8 @@ export function simulateCrowd(graph, opts = {}) {
     lastOut,
     longestWait,
     capped: wanted > people,
+    // Floor where nobody was placed because it is outdoors, m².
+    outdoorArea: outdoors * cell,
     doorCapacity: capacity,
     goneAt,
     shelter,

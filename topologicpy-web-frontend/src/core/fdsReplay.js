@@ -208,7 +208,10 @@ export function storedRunFromReplay(replay, nodes = null) {
     inGrid = inside;
   }
   inGrid = Math.max(0, Math.min(n, Math.round(inGrid)));
+  const boxAxes = grid.axes || [0, 1, 2];
+  const domain = Array.isArray(box?.origin) && Array.isArray(box?.size) ? { origin: box.origin.map((o, k) => o + (shift?.[boxAxes[k]] ?? 0)), size: box.size, axes: boxAxes } : null;
   const info = {
+    domain,
     backend: { kind: "fds", name: replay.source }, solver: "fds", policy: "imported", budget: cells,
     grid: [grid.nx, grid.ny, grid.nz], cell: grid.h, cells, clipped: Boolean(box?.clipped), box,
     contents: null, designFire: null,

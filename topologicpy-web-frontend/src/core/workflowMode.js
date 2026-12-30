@@ -7,6 +7,7 @@
 import { astar, astarToAny, componentLabels, snap } from "./route.js";
 import { farthestFromExits, guidedOrigin } from "./guided.js";
 import { graphIsSplit, reachablePct } from "./graph.js";
+import { lostFloorText } from "./lostFloor.js";
 import { describeExcludedSpaces } from "./outdoorSpaces.js";
 import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
@@ -464,6 +465,8 @@ export function summarizeResults({
     const pct = reachablePct(graph.stats);
     notSimulated.push(`${100 - pct}% of walkable nodes sit in ${graph.stats.components - 1} disconnected part${graph.stats.components - 1 === 1 ? "" : "s"}`);
   }
+  const lostText = lostFloorText(graph?.lost, graph?.levelShift || 0);
+  if (lostText) notSimulated.push(lostText);
   if (combustionInfo?.clipped) {
     notSimulated.push("Spaces outside the clipped fire domain are not simulated");
   }
@@ -481,12 +484,17 @@ export function summarizeResults({
       exits: "exits",
       separation: "separation",
       doors: "door widths",
+      offgraph: "floor not on the graph",
+      missing: "storeys not on the graph",
     };
     const labelOf = (c) => KIND_LABELS[c.id] || c.id || "check";
     const checks = (codeResult.storeys || []).flatMap((s) => s.checks || []);
     if (codeResult.doors && codeResult.doors.status) {
       checks.push({ id: "doors", ...codeResult.doors });
     }
+    // A level the graph lacks was not judged, and neither was a building with no storey on it.
+    for (const level of codeResult.missing || []) checks.push({ id: "missing", status: level.status });
+    const noStorey = Array.isArray(codeResult.storeys) && !codeResult.storeys.length;
     const failChecks = checks.filter((c) => c.status === "fail");
     const unknownChecks = checks.filter((c) => c.status === "cannot tell");
     const limit = Number.isFinite(codeResult.limit) ? `${codeResult.limit.toFixed(1)} m` : "";
@@ -499,6 +507,9 @@ export function summarizeResults({
       const unknownKinds = [...new Set(unknownChecks.map(labelOf))];
       codePass = false;
       codeSummary = `Cannot tell: ${unknownKinds.join(", ")}`;
+    } else if (noStorey) {
+      codePass = false;
+      codeSummary = "Cannot tell: no storey could be judged";
     } else {
       codePass = true;
       codeSummary = limit ? `Pass (limit ${limit})` : "Pass";

@@ -139,6 +139,8 @@ self.onmessage = (event) => {
       deadlinesBlocked: mapBlocked?.deadline ?? null,
       blockedExit: mapBlocked ? cut.blocked : null,
       exitsLeft: mapBlocked ? cut.rest : null,
+      // Asked to block the exit nearest the fire, and the building has no other.
+      noOtherExit: Boolean(withMap && blockNearExit && exits.length && !(cut?.rest.length > 0)),
       ms: { forecast: tForecast - t0, plan: tPlan - tForecast, map: tMap - tPlan, total: tMap - t0 },
     };
     const transfers = [];

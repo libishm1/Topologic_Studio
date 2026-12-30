@@ -3,7 +3,8 @@
  * (src/viewer/categories.js), from web-ifc's Node build.
  */
 import { coreItems } from "../topologicpy-web-frontend/src/core/cores.js";
-import { ifcSemantics } from "../topologicpy-web-frontend/src/core/ifcSemantics.js";
+import { ifcSemantics, predefinedByType } from "../topologicpy-web-frontend/src/core/ifcSemantics.js";
+import { fillStars } from "../topologicpy-web-frontend/src/core/stepStars.js";
 import { classifyWalkableElement } from "../topologicpy-web-frontend/src/core/walkableFilter.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -197,7 +198,10 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
   const api = new WebIFC.IfcAPI();
   api.SetWasmPath(path.join(HERE, "../topologicpy-web-frontend/node_modules/web-ifc/"), true);
   await api.Init();
-  const model = api.OpenModel(new Uint8Array(readFileSync(ifcPath)), { COORDINATE_TO_ORIGIN: true });
+  const bytes = new Uint8Array(readFileSync(ifcPath));
+  fillStars(bytes);
+  const model = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: true });
+  const typed = predefinedByType(api, model, WebIFC);
   const out = {};
 
   // Parts aggregated into stairs and ramps are stair geometry, unless they
@@ -217,7 +221,7 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
         itemId: id,
         type: name,
         name: [value(line.Name), value(line.LongName), value(line.ObjectType)].filter(Boolean).join(" "),
-        predefined: value(line.PredefinedType) || value(line.OperationType) || "",
+        predefined: typed[id] || value(line.PredefinedType) || value(line.OperationType) || "",
         parts: partsOf.get(id) || [],
       });
     }
@@ -253,7 +257,7 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
     const type = api.GetNameFromTypeCode(api.GetLineType(model, id));
     return classifyWalkableElement({
       type,
-      predefinedType: value(line?.PredefinedType) ?? "",
+      predefinedType: typed[id] ?? value(line?.PredefinedType) ?? "",
       name: value(line?.Name) ?? "",
       objectType: value(line?.ObjectType) ?? "",
     });

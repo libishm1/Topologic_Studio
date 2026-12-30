@@ -11,6 +11,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 
 import { graphIsSplit, reachablePct } from "../core/graph.js";
 import { describeExcludedSpaces } from "../core/outdoorSpaces.js";
+import { gridText, lostFloorText } from "../core/lostFloor.js";
 import { RL_MAX_STEPS } from "../core/rl.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
@@ -25,7 +26,7 @@ import { GAS_MEASURES, SHOW_GROUPS, SMOKE_MEASURES } from "../core/measures.js";
 import { IGNITION_CONTEXTS } from "../core/ignitionContexts.js";
 import { DOOR_MODES, doorsLabel } from "../core/doorStates.js";
 import { MEASURED_PRE, NO_RESPONSE_SOURCE, RSET_CRITERIA, RSET_PRESETS, criterionOf, measuredOf, presetOf } from "../core/rsetPresets.js";
-import { worstStatus } from "../core/perfReport.js";
+import { caseStatus, worstStatus } from "../core/perfReport.js";
 import { healthReason } from "../core/runHealth.js";
 import { COVERED, validationLine, validationSummary, validationVerdict } from "../core/calibrationStatus.js";
 import {
@@ -114,6 +115,29 @@ export function OutdoorNotice({ spaces }) {
     <p className="field__hint">
       Not walked on: {parts.join(", and ")}.{hasOutside ? " A roof, terrace or balcony with a door onto it stays walkable." : ""}
     </p>
+  );
+}
+
+/** Floor the model has and the graph lacks, and a grid coarser than asked (core/lostFloor.js). */
+export function GapsNotice({ graph }) {
+  const lost = lostFloorText(graph?.lost, graph?.levelShift || 0);
+  const grid = gridText(graph?.lattice, graph?.lattice?.asked);
+  if (!lost && !grid) return null;
+  return (
+    <Notice tone="warning">
+      {lost ? `${lost}. The code check cannot judge it, and nobody is counted on it. ` : ""}
+      {grid}
+    </Notice>
+  );
+}
+
+/** A model with nothing to walk on, and why. */
+export function NoGraphNotice({ graph }) {
+  if (!graph || graph.stats?.nodes) return null;
+  return (
+    <Notice tone="warning">
+      <strong>No walkable graph.</strong> {graph.emptyCause}
+    </Notice>
   );
 }
 
@@ -600,11 +624,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
           {graphBusy ? "Building graph" : graph ? "Rebuild graph" : "Build egress graph"}
         </Button>
 
-        {graph && !graph.stats.nodes && (
-          <Notice tone="warning">
-            <strong>No walkable graph.</strong> {graph.emptyCause}
-          </Notice>
-        )}
+        <NoGraphNotice graph={graph} />
         {graph && graph.stats.nodes > 0 && (
           <>
             <div className="stats">
@@ -616,6 +636,7 @@ export function GraphPanel({ studio, onBuildGraph, onNavigationCheck, onExportTo
             <PartsNotice stats={graph.stats} />
             <CoresNotice cores={graph.cores} stats={graph.stats} storeys={modelInfo?.stats?.storeys ?? 0} useLifts={graph.useLifts} />
             <OutdoorNotice spaces={graph.outdoorSpaces} />
+            <GapsNotice graph={graph} />
             <Toggle
               label="Show the walking grid"
               checked={settings.showGraph}
@@ -709,7 +730,7 @@ export function NavigationCheckSection({ studio, onRun }) {
   const route = navCheck?.route;
 
   return (
-    <Section title="Cross-check with TopologicPy" defaultOpen={false} badge={navCheck ? pct(navCheck.studio_covered) : null}>
+    <Section title="Cross-check with TopologicPy" defaultOpen={false} badge={navCheck ? pct(Math.min(navCheck.studio_covered, navCheck.navigation_covered)) : null}>
       <Notes summary="How it works">
         Uploads the IFC to the server to build an independent TopologicPy <code>Navigation</code> graph for comparison.
       </Notes>
@@ -1063,11 +1084,21 @@ export function CodeCheck({ code, settings, setSettings, onRun, onShow, ready })
       </Button>
       {result && (
         <>
-          <Notice tone={result.building.highRise ? "warning" : "neutral"}>
-            <strong>{result.building.highRise ? "High-rise." : "Not high-rise."}</strong> {result.building.text}.
+          <Notice tone={result.building.highRise || result.building.highRiseOpen ? "warning" : "neutral"}>
+            <strong>{result.building.highRise ? "High-rise." : result.building.highRiseOpen ? "Cannot tell whether high-rise." : "Not high-rise."}</strong> {result.building.text}.
             {result.building.provisions.length > 0 && ` Check by hand: ${result.building.provisions.join("; ")}.`}
           </Notice>
           <ul className="code-list">
+            {(result.missing || []).map((m) => (
+              <li key={`missing ${m.elevation}`} className="code-list__storey">
+                <strong>A level that is not on the graph</strong>
+                <ul>
+                  <li data-tone="neutral">
+                    <span className="pill">{mark[m.status]}</span> {m.text}.
+                  </li>
+                </ul>
+              </li>
+            ))}
             {result.storeys.map((s) => (
               <li key={s.index} className="code-list__storey">
                 <strong>
@@ -1350,8 +1381,8 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
           {perf.cases?.length > 1 && (
             <ul className="code-list">
               {perf.cases.slice(1).map((c) => (
-                <li key={c.id} className="code-list__storey" data-tone={tone[c.result?.status] || "neutral"}>
-                  <span className="pill">{mark[c.result?.status ?? "cannot tell"]}</span> <strong>{c.label}</strong>{" "}
+                <li key={c.id} className="code-list__storey" data-tone={tone[caseStatus(c)] || "neutral"}>
+                  <span className="pill">{mark[caseStatus(c)]}</span> <strong>{c.label}</strong>{" "}
                   <span className="field__hint">
                     {c.result ? `${c.criterion}; detection at ${Math.round(c.detection)} s; the worst storey: ${c.result.storeys.find((s) => s.status === c.result.status)?.text ?? ""}.` : `${c.note}.`}
                   </span>
@@ -1359,8 +1390,9 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
               ))}
             </ul>
           )}
+          {perf.coverage && <Notice tone="warning">{perf.coverage}.</Notice>}
           {perf.blockedAsked && !perf.cases?.some((c) => c.id === "exit-blocked") && (
-            <p className="field__hint">The case with an exit blocked needs a plan made with that switch on and at least two exits: plan again.</p>
+            <p className="field__hint">The case with an exit blocked needs a plan made with that switch on: plan again.</p>
           )}
           <Notes summary="How the times are worked out">
             ASET comes from the forecast (ISO 13571 dose limit); RSET sums detection, alarm, 99th-percentile pre-movement (PD 7974-6), walk time, and door queues. Single walk speed; fire room judged like other spaces.
@@ -1373,13 +1405,13 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
           {report.length > 0 && (
             <ul className="code-list">
               {report.map((e, i) => (
-                <li key={i} className="code-list__storey" data-tone={tone[worstStatus(e.cases.map((c) => c.result?.status ?? "cannot tell"))] || "neutral"}>
+                <li key={i} className="code-list__storey" data-tone={tone[worstStatus(e.cases.map(caseStatus))] || "neutral"}>
                   <strong>{e.label}</strong>{" "}
                   <span className="field__hint">
                     {e.cases
                       .map((c) => {
                         const worst = c.result?.storeys.reduce((m, s) => Math.min(m, s.worstMargin), Infinity);
-                        return `${c.id === "base" ? "base case" : c.id === "exit-blocked" ? "exit blocked" : "detector fails"}: ${mark[c.result?.status ?? "cannot tell"].toLowerCase()}${
+                        return `${c.id === "base" ? "base case" : c.id === "exit-blocked" ? "exit blocked" : "detector fails"}: ${mark[caseStatus(c)].toLowerCase()}${
                           c.result ? ` (worst margin ${seconds(worst)})` : ""
                         }`;
                       })
@@ -1657,6 +1689,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {result.unreached > 0
                   ? ` Not counted above: about ${result.trapped.toLocaleString()} more people, on ${result.unreached.toLocaleString()} walkable places that reach no exit on this graph. They could not leave; often a door or a stair is missing from the model.`
                   : ""}
+                {result.outdoorArea >= 1 ? ` Nobody starts on the ${Math.round(result.outdoorArea).toLocaleString()} m² of floor that is outdoors.` : ""}
                 {upperOut > 0 ? ` ${upperOut.toLocaleString()} left by an exit more than ${UPPER_EXIT} m above the lowest: the model shows no way down from it, so they stand at its level.` : ""}
                 {Number.isFinite(result.shelter) ? ` Each gathering place holds ${result.shelter}; ${Array.from(result.goneAt).filter(Number.isFinite).length} leave a full one.` : ""}
                 {result.cutOff > 0 ? ` ${result.cutOff} cut off by the fire stay where they are.` : ""}
@@ -3232,7 +3265,7 @@ export function SprinklerLayout({ plan, busy, onRedo }) {
     plan.source === "ifc"
       ? "read from the IFC"
       : plan.source === "rooms"
-        ? `placed by NFPA 13 in ${rooms.length} rooms`
+        ? `placed by NFPA 13 in ${rooms.length - (plan.bareStoreys?.length || 0)} rooms${plan.bareStoreys?.length ? `, and on a lattice over ${plan.bareStoreys.length} storey${plan.bareStoreys.length === 1 ? "" : "s"} with no rooms` : ""}`
         : plan.source === "storeys"
           ? "placed on a lattice over the walkable floor (the model has no rooms)"
           : "none";
@@ -3248,6 +3281,11 @@ export function SprinklerLayout({ plan, busy, onRedo }) {
         {plan.obstructions &&
           ` Against ${plan.obstructions.notes?.[0] || "the beams and ducts"}: ${plan.obstructions.failing} heads fail the beam or three times rule${plan.obstructions.wide ? `, ${plan.obstructions.wide} obstructions wider than 1.2 m` : ""}.`}
       </Notice>
+      {plan.roomless?.length > 0 && (
+        <Notice tone="warning">
+          {plan.roomless.map((r) => `${Math.round(r.area)} m² of floor on storey ${r.index + 1}`).join(", ")} {plan.roomless.length === 1 && plan.roomless[0].area < 2 ? "is" : "are"} in no room (IfcSpace) and have no heads.
+        </Notice>
+      )}
       {(plan.requirement || []).length > 0 && (
         <ul className="code-list">
           {plan.requirement.map((r, i) => (
