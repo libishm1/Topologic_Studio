@@ -52,7 +52,10 @@ import { DEFAULTS } from "./flamescapes.js";
 // 13 (2026-11-12): plan 13's physics, walls conducting through their layers,
 // soot settling on surfaces, a pressure for each sealed region and leakage
 // from it (fire-calibration-plan-2026-11-11.md, 13.8 to 13.13).
-export const RUN_CACHE_VERSION = 14;
+// 15 (2026-12-30): the first item burns only in cells joined to it
+// (flamescapesRun.js itemBurner): beside a thin wall it also heated the room
+// behind.
+export const RUN_CACHE_VERSION = 15;
 export const BUDGET = 256 * 2 ** 20;
 export const MAX_RUN = 96 * 2 ** 20;
 
