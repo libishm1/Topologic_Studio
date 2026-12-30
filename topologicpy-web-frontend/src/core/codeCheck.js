@@ -27,6 +27,7 @@
  *   gross area the code divides, so it is a lower bound.
  */
 
+import { settleOutdoors } from "./openFloor.js";
 import { csr, edgeLengths } from "./route.js";
 
 const KIND_FLOOR = 0;
@@ -35,6 +36,8 @@ const KIND_DOOR = 2;
 const KIND_ESCALATOR = 4;
 /** Exit entrances closer than this (m) are one exit: double doors, two doors into one lobby. */
 const MERGE_M = 2;
+/** A flight that ends more than this (m) below every floor it joins has no floor drawn at its foot. */
+const LOOSE_FOOT_M = 1.5;
 /** Plan bounding-box gap (m) within which stacked stair flights on a shared floor component belong to one enclosure. */
 const STAIR_ENCLOSURE_GAP = 1.8;
 
@@ -202,12 +205,19 @@ export function storeysOf(graph, levels = []) {
  * one exit. Shared with the egress map (egressMap.js), which closes exits in
  * turn.
  *
+ * Two things a model can leave open, and how they are read here:
+ * - `unsureOutdoors`: floor in no IfcSpace that nothing settles (openFloor.js)
+ *   counts as indoors, or as outdoors when this is true.
+ * - `looseStairs`: a flight with no floor at its foot counts as an exit stair
+ *   (terrain is often not modelled), or not when this is false.
+ * codeCheck judges both readings and reports "cannot tell" where they differ.
+ *
  * @returns {{storeyOf: Int32Array, floors: number[], entrances: Array<Map<number, string>>,
- *            discharge: Set<number>, dischargePocket: Uint8Array, stairPiece: Int32Array,
- *            stairReachesExit: Uint8Array, indptr, neighbours, edgeIds, blocked}}
+ *            discharge: Set<number>, dischargePocket: Uint8Array, floorComp: Int32Array,
+ *            stairPiece: Int32Array, stairReachesExit: Uint8Array, indptr, neighbours, edgeIds, blocked}}
  *          entrances: per storey, node -> exit id ("door v" or "stair k")
  */
-export function exitEntrances(graph, { exits = [], levels = [], useWalls = true, streetElevation = null } = {}) {
+export function exitEntrances(graph, { exits = [], levels = [], useWalls = true, streetElevation = null, unsureOutdoors = false, looseStairs = true } = {}) {
   const n = graph.nodes.length / 3;
   const up = upIndex(graph.upAxis || "y");
   const h0 = up === 0 ? 1 : 0;
@@ -219,6 +229,157 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
   const { indptr, neighbours, edgeIds } = csr(graph);
   const floors = sortedFloors(levels);
   const storeyOf = storeysOf(graph, levels);
+  const exitSet = new Set(exits);
+  const settled = settleOutdoors(graph, { storeyOf, indptr, neighbours, edgeIds, blocked, exitSet, discharge: dischargeOf(exitSet, storeyOf, floors, streetElevation) });
+  const exterior = settled.outdoor;
+  if (unsureOutdoors) for (let v = 0; v < n; v += 1) if (settled.unsure[v]) exterior[v] = 1;
+
+  // Walkable connected components per storey (respecting walls), kept as-is
+  // for merging stacked stair flights across storeys.
+  const floorParent = Int32Array.from({ length: n }, (_, i) => i);
+  const findFloor = (x) => {
+    while (floorParent[x] !== x) x = floorParent[x] = floorParent[floorParent[x]];
+    return x;
+  };
+  for (let u = 0; u < n; u += 1) {
+    const su = storeyOf[u];
+    if (su < 0) continue;
+    for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+      const w = neighbours[k];
+      if (w <= u || storeyOf[w] !== su || (blocked && blocked[edgeIds[k]])) continue;
+      floorParent[findFloor(u)] = findFloor(w);
+    }
+  }
+  const floorComp = new Int32Array(n).fill(-1);
+  for (let v = 0; v < n; v += 1) {
+    if (storeyOf[v] >= 0) floorComp[v] = findFloor(v);
+  }
+
+  // A floor pocket is an unflagged stair landing ONLY
+  // if it joins flights of the SAME stair, at least one going up and at least
+  // one going down, with no room/exit/other door opening onto it. Size alone
+  // never decides it, two stairs are never merged through a foyer (EX-3 A),
+  // and sunken rooms with no down-flight never disappear (EX-3 B, RD-2).
+  const rawFlight = new Int32Array(n).fill(-1);
+  let rawFlightCount = 0;
+  for (let v = 0; v < n; v += 1) {
+    if (kinds[v] !== KIND_STAIR || rawFlight[v] >= 0) continue;
+    const stack = [v];
+    rawFlight[v] = rawFlightCount;
+    while (stack.length) {
+      const u = stack.pop();
+      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        if ((kinds[w] === KIND_STAIR || (landing && landing[w])) && rawFlight[w] < 0) {
+          rawFlight[w] = rawFlightCount;
+          stack.push(w);
+        }
+      }
+    }
+    rawFlightCount += 1;
+  }
+  const rawBox = Array.from({ length: rawFlightCount }, () => ({
+    x0: Infinity,
+    x1: -Infinity,
+    z0: Infinity,
+    z1: -Infinity,
+    y0: Infinity,
+    y1: -Infinity,
+  }));
+  for (let v = 0; v < n; v += 1) {
+    const f = rawFlight[v];
+    if (f < 0) continue;
+    const b = rawBox[f];
+    const x = graph.nodes[v * 3 + h0], z = graph.nodes[v * 3 + h1], y = graph.nodes[v * 3 + up] - lift;
+    if (x < b.x0) b.x0 = x;
+    if (x > b.x1) b.x1 = x;
+    if (z < b.z0) b.z0 = z;
+    if (z > b.z1) b.z1 = z;
+    if (y < b.y0) b.y0 = y;
+    if (y > b.y1) b.y1 = y;
+  }
+
+  const unflaggedLanding = new Uint8Array(n);
+  if (floors.length > 0 && rawFlightCount >= 2) {
+    const byComp = new Map();
+    for (let v = 0; v < n; v += 1) {
+      const s = storeyOf[v];
+      if (s < 0) continue;
+      const c = floorComp[v];
+      let rec = byComp.get(c);
+      if (!rec) {
+        rec = {
+          s,
+          nodes: [],
+          minH: Infinity,
+          maxH: -Infinity,
+          x0: Infinity,
+          x1: -Infinity,
+          z0: Infinity,
+          z1: -Infinity,
+          hasExit: false,
+          hasDoor: false,
+          hasExterior: false,
+          flights: new Set(),
+        };
+        byComp.set(c, rec);
+      }
+      rec.nodes.push(v);
+      const x = graph.nodes[v * 3 + h0], z = graph.nodes[v * 3 + h1], h = graph.nodes[v * 3 + up] - lift;
+      if (h < rec.minH) rec.minH = h;
+      if (h > rec.maxH) rec.maxH = h;
+      if (x < rec.x0) rec.x0 = x;
+      if (x > rec.x1) rec.x1 = x;
+      if (z < rec.z0) rec.z0 = z;
+      if (z > rec.z1) rec.z1 = z;
+      if (exitSet.has(v)) rec.hasExit = true;
+      if (kinds[v] === KIND_DOOR) rec.hasDoor = true;
+      if (exterior?.[v]) rec.hasExterior = true;
+      for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        if (kinds[w] === KIND_DOOR) rec.hasDoor = true;
+        if (rawFlight[w] >= 0) rec.flights.add(rawFlight[w]);
+      }
+    }
+    for (const rec of byComp.values()) {
+      if (rec.hasExit || rec.hasDoor || rec.hasExterior) continue;
+      if (rec.flights.size < 2) continue;
+      // Must be an intermediate/recessed landing below storey s, not the storey slab itself.
+      if (!(floors[rec.s] - rec.maxH > 0.05)) continue;
+      const fList = [...rec.flights];
+      let hasUp = false;
+      let hasDown = false;
+      for (const f of fList) {
+        if (rawBox[f].y1 > rec.maxH + 0.15) hasUp = true;
+        if (rawBox[f].y0 < rec.minH - 0.15) hasDown = true;
+      }
+      if (!hasUp || !hasDown) continue;
+      // All flights touching this landing must belong to the same stair shaft
+      // (within STAIR_ENCLOSURE_GAP horizontally); never bridge two stairs across a foyer.
+      let sameStair = true;
+      for (let i = 0; i < fList.length && sameStair; i += 1) {
+        const a = rawBox[fList[i]];
+        for (let j = i + 1; j < fList.length; j += 1) {
+          const b = rawBox[fList[j]];
+          const dx = Math.max(0, a.x0 - b.x1, b.x0 - a.x1);
+          const dz = Math.max(0, a.z0 - b.z1, b.z0 - a.z1);
+          if (Math.hypot(dx, dz) > STAIR_ENCLOSURE_GAP) {
+            sameStair = false;
+            break;
+          }
+        }
+      }
+      if (!sameStair) continue;
+      // Landing footprint itself must stay compact within the stairwell (not a corridor/foyer).
+      if (Math.hypot(rec.x1 - rec.x0, rec.z1 - rec.z0) > STAIR_ENCLOSURE_GAP * 2) continue;
+      for (const v of rec.nodes) {
+        unflaggedLanding[v] = 1;
+        storeyOf[v] = -1;
+      }
+    }
+  }
 
   // Stairs as exits: first find connected KIND_STAIR flight pieces (bridging
   // across intermediate stair landings attached to them), then group
@@ -235,7 +396,7 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
       for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
         if (blocked && blocked[edgeIds[k]]) continue;
         const w = neighbours[k];
-        if ((kinds[w] === KIND_STAIR || (landing && landing[w])) && stairPiece[w] < 0) {
+        if ((kinds[w] === KIND_STAIR || (landing && landing[w]) || unflaggedLanding[w]) && stairPiece[w] < 0) {
           stairPiece[w] = pieces;
           stack.push(w);
         }
@@ -244,23 +405,8 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
     pieces += 1;
   }
 
+  let mergedPieces = pieces;
   if (pieces > 1) {
-    // Walkable connected components per storey (respecting walls), so flights
-    // across a party wall never merge into one enclosure.
-    const floorParent = Int32Array.from({ length: n }, (_, i) => i);
-    const findFloor = (x) => {
-      while (floorParent[x] !== x) x = floorParent[x] = floorParent[floorParent[x]];
-      return x;
-    };
-    for (let u = 0; u < n; u += 1) {
-      const su = storeyOf[u];
-      if (su < 0) continue;
-      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
-        const w = neighbours[k];
-        if (w <= u || storeyOf[w] !== su || (blocked && blocked[edgeIds[k]])) continue;
-        floorParent[findFloor(u)] = findFloor(w);
-      }
-    }
     const boxes = Array.from({ length: pieces }, () => ({
       x0: Infinity,
       x1: -Infinity,
@@ -269,8 +415,27 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
       y0: Infinity,
       y1: -Infinity,
       comps: new Set(),
+      storeys: new Set(),
     }));
     const P = graph.nodes;
+    // Floor larger than a landing: a lobby, a raised ground floor, a room.
+    const compBox = new Map();
+    for (let v = 0; v < n; v += 1) {
+      if (storeyOf[v] < 0) continue;
+      const x = P[v * 3 + h0], z = P[v * 3 + h1];
+      const c = compBox.get(floorComp[v]);
+      if (!c) compBox.set(floorComp[v], [x, x, z, z]);
+      else {
+        if (x < c[0]) c[0] = x;
+        if (x > c[1]) c[1] = x;
+        if (z < c[2]) c[2] = z;
+        if (z > c[3]) c[3] = z;
+      }
+    }
+    const isRoomy = (c) => {
+      const b = compBox.get(c);
+      return Math.hypot(b[1] - b[0], b[3] - b[2]) > STAIR_ENCLOSURE_GAP * 2;
+    };
     for (let v = 0; v < n; v += 1) {
       const p = stairPiece[v];
       if (p < 0) continue;
@@ -284,9 +449,15 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
       if (y > b.y1) b.y1 = y;
       for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
         const w = neighbours[k];
-        if (storeyOf[w] >= 0 && !(blocked && blocked[edgeIds[k]])) b.comps.add(findFloor(w));
+        if (storeyOf[w] >= 0 && !(blocked && blocked[edgeIds[k]])) {
+          b.comps.add(floorComp[w]);
+          b.storeys.add(storeyOf[w]);
+        }
       }
     }
+    // Steps between two real floors of one storey (entry steps up to a raised
+    // ground floor) are never part of the exit stair beside them.
+    const isSteps = boxes.map((b) => b.storeys.size === 1 && b.comps.size > 1 && [...b.comps].every(isRoomy));
     const pieceParent = Int32Array.from({ length: pieces }, (_, i) => i);
     const findPiece = (x) => {
       while (pieceParent[x] !== x) x = pieceParent[x] = pieceParent[pieceParent[x]];
@@ -294,10 +465,10 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
     };
     for (let p = 0; p < pieces; p += 1) {
       const a = boxes[p];
-      if (!a.comps.size) continue;
+      if (!a.comps.size || isSteps[p]) continue;
       for (let q = p + 1; q < pieces; q += 1) {
         const b = boxes[q];
-        if (!b.comps.size) continue;
+        if (!b.comps.size || isSteps[q]) continue;
         let shared = false;
         for (const c of a.comps) if (b.comps.has(c)) { shared = true; break; }
         if (!shared) continue;
@@ -317,38 +488,141 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
       if (remap[r] < 0) remap[r] = merged++;
       remap[p] = remap[r];
     }
+    mergedPieces = merged;
     for (let v = 0; v < n; v += 1) if (stairPiece[v] >= 0) stairPiece[v] = remap[stairPiece[v]];
+  }
+
+  // Steps inside one storey (no other storey reached
+  // by that flight) never split a part, whatever their rise (1B, EX-2 A/B).
+  const interiorStep = new Int32Array(n).fill(-1);
+  const interiorStepPiece = new Uint8Array(Math.max(1, mergedPieces));
+  const loosePiece = new Uint8Array(Math.max(1, mergedPieces));
+  const pieceAdjIndoor = Array.from({ length: mergedPieces }, () => []);
+  if (mergedPieces > 0) {
+    const pieceStoreys = Array.from({ length: mergedPieces }, () => new Set());
+    const foot = new Float64Array(mergedPieces).fill(Infinity);
+    const lowestFloor = new Float64Array(mergedPieces).fill(Infinity);
+    for (let v = 0; v < n; v += 1) {
+      const p = stairPiece[v];
+      if (p < 0) continue;
+      foot[p] = Math.min(foot[p], graph.nodes[v * 3 + up] - lift);
+      for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        if (storeyOf[w] >= 0) {
+          // Count outdoor ground (`exterior`) when measuring the
+          // storeys a flight reaches (an outside stair from storey 2 to outdoor
+          // ground reaches 2 storeys), while never joining outdoor nodes into
+          // indoor parts.
+          pieceStoreys[p].add(storeyOf[w]);
+          lowestFloor[p] = Math.min(lowestFloor[p], graph.nodes[w * 3 + up] - lift);
+          if (!exterior?.[w] && !exitSet.has(w)) pieceAdjIndoor[p].push(w);
+        }
+      }
+    }
+    for (let p = 0; p < mergedPieces; p += 1) {
+      if (pieceStoreys[p].size && foot[p] < lowestFloor[p] - LOOSE_FOOT_M) loosePiece[p] = 1;
+      else if (pieceStoreys[p].size === 1) {
+        interiorStepPiece[p] = 1;
+        const [s] = pieceStoreys[p];
+        for (let v = 0; v < n; v += 1) if (stairPiece[v] === p) interiorStep[v] = s;
+      }
+    }
+  }
+
+  // Separate indoor grouping for exit checks (SEP-3): parts of a
+  // storey must not join through a final exit door or through outdoor ground,
+  // while interior steps inside one storey stay connected. An inner fire door
+  // in the exit list (touching >= 2 tentative indoor parts that each reach a
+  // true 1-sided final exit door beyond it) does not split a hall in two and
+  // is not counted as a separate final exit (SEP-3).
+  const buildIndoorParent = (stopSet) => {
+    const par = Int32Array.from({ length: n }, (_, i) => i);
+    const find = (x) => {
+      while (par[x] !== x) x = par[x] = par[par[x]];
+      return x;
+    };
+    const ok = (v) => storeyOf[v] >= 0 && !exterior?.[v] && !stopSet.has(v);
+    for (let u = 0; u < n; u += 1) {
+      if (!ok(u)) continue;
+      const su = storeyOf[u];
+      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        const w = neighbours[k];
+        if (w <= u || !ok(w) || storeyOf[w] !== su || (blocked && blocked[edgeIds[k]])) continue;
+        par[find(u)] = find(w);
+      }
+    }
+    for (let p = 0; p < mergedPieces; p += 1) {
+      if (!interiorStepPiece[p] || pieceAdjIndoor[p].length < 2) continue;
+      const first = pieceAdjIndoor[p][0];
+      if (!ok(first)) continue;
+      for (let i = 1; i < pieceAdjIndoor[p].length; i += 1) {
+        const other = pieceAdjIndoor[p][i];
+        if (ok(other)) par[find(first)] = find(other);
+      }
+    }
+    return { find, ok };
+  };
+
+  const tentative = buildIndoorParent(exitSet);
+  const touchedTentative = (d) => {
+    const sd = storeyOf[d];
+    const comps = new Set();
+    // A door may open straight onto entrance steps: what those steps lead to is what it touches.
+    const seenStep = new Set([d]);
+    const q = [d];
+    for (let head = 0; head < q.length; head += 1) {
+      for (let k = indptr[q[head]]; k < indptr[q[head] + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        if (interiorStep[w] === sd && storeyOf[w] < 0) {
+          if (!seenStep.has(w)) {
+            seenStep.add(w);
+            q.push(w);
+          }
+        } else if (storeyOf[w] === sd && tentative.ok(w)) comps.add(tentative.find(w));
+      }
+    }
+    return comps;
+  };
+  const touchesExterior = (d) => {
+    for (let k = indptr[d]; k < indptr[d + 1]; k += 1) {
+      if (blocked && blocked[edgeIds[k]]) continue;
+      if (exterior[neighbours[k]]) return true;
+    }
+    return false;
+  };
+  const compsWithFinalExit = new Set();
+  const exitTouched = new Map();
+  for (const d of exitSet) {
+    if (storeyOf[d] < 0) continue;
+    const comps = touchedTentative(d);
+    exitTouched.set(d, comps);
+    if (comps.size === 1) for (const c of comps) compsWithFinalExit.add(c);
+  }
+  const innerFireExits = new Set();
+  for (const [d, comps] of exitTouched) {
+    if (comps.size >= 2 && !touchesExterior(d) && [...comps].every((c) => compsWithFinalExit.has(c))) {
+      innerFireExits.add(d);
+    }
+  }
+  const effectiveExitSet = innerFireExits.size ? new Set([...exitSet].filter((d) => !innerFireExits.has(d))) : exitSet;
+  const finalIndoor = innerFireExits.size ? buildIndoorParent(effectiveExitSet) : tentative;
+  const indoorComp = new Int32Array(n).fill(-1);
+  for (let v = 0; v < n; v += 1) {
+    if (finalIndoor.ok(v)) indoorComp[v] = finalIndoor.find(v);
   }
 
   // Exit entrances per storey: only the street-level storey is the level of
   // exit discharge; other storeys holding exterior fire-exit doors keep both
   // those doors and their stair entrances.
-  const exitSet = new Set(exits);
-  const exitStoreys = [...new Set([...exitSet].map((v) => storeyOf[v]).filter((s) => s >= 0))];
-  const discharge = new Set();
-  if (exitStoreys.length) {
-    const datum = Number.isFinite(streetElevation) ? streetElevation : 0;
-    let best = exitStoreys[0];
-    let bestDist = Math.abs(floors[best] - datum);
-    for (const s of exitStoreys) {
-      const d = Math.abs(floors[s] - datum);
-      if (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && s < best)) {
-        best = s;
-        bestDist = d;
-      }
-    }
-    discharge.add(best);
-  }
+  const discharge = dischargeOf(effectiveExitSet, storeyOf, floors, streetElevation);
+  // Open ground on that storey: a stair that comes down to it has led people out.
+  const outside = (v) => Boolean(exterior[v]) && discharge.has(storeyOf[v]);
   const entrances = floors.map(() => new Map()); // node -> exit id
-  for (const v of exitSet) if (storeyOf[v] >= 0) entrances[storeyOf[v]].set(v, `door ${v}`);
-  for (let v = 0; v < n; v += 1) {
-    const s = storeyOf[v];
-    if (s < 0 || discharge.has(s)) continue;
-    for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
-      const w = neighbours[k];
-      if (stairPiece[w] >= 0 && !(blocked && blocked[edgeIds[k]])) entrances[s].set(v, `stair ${stairPiece[w]}`);
-    }
-  }
+  for (const v of effectiveExitSet) if (storeyOf[v] >= 0) entrances[storeyOf[v]].set(v, `door ${v}`);
+
+  const walkStoreyOf = (v) => (storeyOf[v] >= 0 ? storeyOf[v] : interiorStep[v]);
 
   // Discharge-storey pockets that cannot reach any discharge exit door on
   // their own storey, and which KIND_STAIR nodes actually lead by floors and
@@ -365,31 +639,37 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
   }
   for (let head = 0; head < queue.length; head += 1) {
     const u = queue[head];
-    const su = storeyOf[u];
+    const su = walkStoreyOf(u);
     for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
       const w = neighbours[k];
-      if (storeyOf[w] !== su || reachedByDoor[w] || (blocked && blocked[edgeIds[k]])) continue;
+      if (walkStoreyOf(w) !== su || reachedByDoor[w] || (blocked && blocked[edgeIds[k]])) continue;
       reachedByDoor[w] = 1;
       queue.push(w);
     }
   }
   const dischargePocket = new Uint8Array(n);
   for (let v = 0; v < n; v += 1) {
-    if (discharge.has(storeyOf[v]) && !reachedByDoor[v]) dischargePocket[v] = 1;
+    if (discharge.has(storeyOf[v]) && !exterior?.[v] && !reachedByDoor[v]) dischargePocket[v] = 1;
   }
 
   const visited = new Uint8Array(n);
   const stairReachesExit = new Uint8Array(n);
   const exitQueue = [];
-  for (const v of exitSet) {
+  for (const v of effectiveExitSet) {
     if (v >= 0 && v < n && !visited[v]) {
+      visited[v] = 1;
+      exitQueue.push(v);
+    }
+  }
+  for (let v = 0; v < n; v += 1) {
+    if (outside(v) && !visited[v]) {
       visited[v] = 1;
       exitQueue.push(v);
     }
   }
   for (let head = 0; head < exitQueue.length; head += 1) {
     const u = exitQueue[head];
-    if (stairPiece[u] >= 0) stairReachesExit[u] = 1;
+    if (stairPiece[u] >= 0 && !interiorStepPiece[stairPiece[u]]) stairReachesExit[u] = 1;
     for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
       const w = neighbours[k];
       if (visited[w] || dischargePocket[w] || (blocked && blocked[edgeIds[k]])) continue;
@@ -400,17 +680,557 @@ export function exitEntrances(graph, { exits = [], levels = [], useWalls = true,
     }
   }
 
-  return { storeyOf, floors, entrances, discharge, dischargePocket, stairPiece, stairReachesExit, indptr, neighbours, edgeIds, blocked };
+  // On each non-discharge storey s, a stair piece p counts as an exit entrance
+  // only if p reaches a final exit door or open ground without crossing storey s again AND
+  // without relying on any OTHER stair piece q that also serves storey s
+  // (P4-01 / 5A: an up-only stair that depends on the sole stair to ground
+  // cannot be counted as a second exit on either storey). A stair may start on
+  // an outdoor gallery: codeCheck credits it to the parts that open onto that.
+  const stairAdjByStorey = floors.map(() => []);
+  for (let v = 0; v < n; v += 1) {
+    const s = storeyOf[v];
+    if (s < 0 || discharge.has(s)) continue;
+    for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
+      const w = neighbours[k];
+      if (stairPiece[w] >= 0 && !interiorStepPiece[stairPiece[w]] && !(blocked && blocked[edgeIds[k]])) {
+        stairAdjByStorey[s].push([v, w]);
+      }
+    }
+  }
+  const seen = new Int32Array(n).fill(-1);
+  const bfs = new Int32Array(n);
+  let stamp = 0;
+  for (let s = 0; s < floors.length; s += 1) {
+    const pairs = stairAdjByStorey[s];
+    if (!pairs.length) continue;
+    const storeyPieces = new Set();
+    const byPiece = new Map();
+    for (const pair of pairs) {
+      const p = stairPiece[pair[1]];
+      storeyPieces.add(p);
+      let list = byPiece.get(p);
+      if (!list) {
+        list = [];
+        byPiece.set(p, list);
+      }
+      list.push(pair);
+    }
+    for (const [p, list] of byPiece) {
+      stamp += 1;
+      let tail = 0;
+      let reachesExit = looseStairs && loosePiece[p] === 1;
+      for (const [, w] of list) {
+        if (seen[w] !== stamp) {
+          seen[w] = stamp;
+          bfs[tail++] = w;
+        }
+      }
+      for (let head = 0; head < tail && !reachesExit; head += 1) {
+        const u = bfs[head];
+        for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+          const w = neighbours[k];
+          if (seen[w] === stamp || dischargePocket[w] || (blocked && blocked[edgeIds[k]])) continue;
+          if (walkStoreyOf(w) === s) continue;
+          const pw = stairPiece[w];
+          if (pw >= 0 && pw !== p && storeyPieces.has(pw)) continue;
+          const kw = kinds[w];
+          if (kw !== KIND_FLOOR && kw !== KIND_DOOR && kw !== KIND_STAIR) continue;
+          if (effectiveExitSet.has(w) || outside(w)) {
+            reachesExit = true;
+            break;
+          }
+          seen[w] = stamp;
+          bfs[tail++] = w;
+        }
+      }
+      if (reachesExit) {
+        for (const [v] of list) entrances[s].set(v, `stair ${p}`);
+      }
+    }
+  }
+
+  return { storeyOf, floors, entrances, discharge, dischargePocket, floorComp, indoorComp, interiorStep, stairPiece, loosePiece, stairReachesExit, outdoor: exterior, unsure: settled.unsure, anyUnsure: settled.anyUnsure, indptr, neighbours, edgeIds, blocked };
 }
 
-export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true, streetElevation = null } = {}) {
+/** The level of exit discharge: of the storeys that hold exit doors, the one nearest the street. */
+function dischargeOf(exitNodes, storeyOf, floors, streetElevation) {
+  const datum = Number.isFinite(streetElevation) ? streetElevation : 0;
+  let best = -1;
+  let bestDist = Infinity;
+  for (const v of exitNodes) {
+    const s = storeyOf[v];
+    if (!(s >= 0)) continue;
+    const d = Math.abs(floors[s] - datum);
+    if (best < 0 || d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && s < best)) {
+      best = s;
+      bestDist = d;
+    }
+  }
+  return new Set(best < 0 ? [] : [best]);
+}
+
+/**
+ * Pure exit-count and separation rule for one storey (Sections A & B):
+ * - Parts are indoor walkable components not joined through a final exit door
+ *   or outdoor ground.
+ * - Each part has the set of canonical physical exits its people can reach on
+ *   that storey (door group merged at MERGE_M or stair, counted once each).
+ * - Groups are connected components of parts that share any exit, directly or
+ *   through a chain of parts.
+ * - Every part needs enough exits for its own people and walk; every group
+ *   needs enough distinct exits for all its people together and its longest
+ *   walk. The single-exit allowance is tested on the group, not on the part.
+ * - A part with people and no exit is "fail" if the storey has other exits it
+ *   is walled off from, unless its area is under smallPocketM2 (10 m2), where
+ *   it is "cannot tell" and named.
+ * - So is a room under smallPocketM2 with a way out but fewer than its group
+ *   needs: a WC opening straight onto a landing shares that stair with the
+ *   hall beside it, but whether its one or two people need a second way out is
+ *   not for the count to settle. The group must still have exits enough for all.
+ * - Exit separation is judged only where two or more exits are required (never
+ *   on a voluntary second door), measured against the diagonal of the whole
+ *   group's floor area.
+ */
+export function judgeStoreyExits(
+  rawParts,
+  { exits = new Map(), rank = 0, sprinklered = false, limits = EGRESS_B, smallPocketM2 = 10 } = {},
+) {
+  const exitPos = exits instanceof Map ? exits : new Map(Object.entries(exits || {}));
+  const single = rank === 0 || rank === -1 ? limits.singleExit.first : rank === 1 ? limits.singleExit.second : null;
+  const singleTravelLimit = single ? (sprinklered ? limits.singleExit.sprinkleredTravel : single.travel) : 0;
+  const fraction = sprinklered ? limits.separation.sprinklered : limits.separation.unsprinklered;
+  const requiredFor = (occ) => (occ > 0 ? limits.exitsPerStorey.rows.find(([upTo]) => occ <= upTo)[1] : 0);
+
+  const normalized = (rawParts || []).map((p, idx) => {
+    const area = Number.isFinite(p.area) ? p.area : null;
+    const occupants = Number.isFinite(p.occupants)
+      ? p.occupants
+      : area !== null && area > 0
+        ? Math.ceil(area / limits.occupantArea.value)
+        : 0;
+    const exitSet = new Set(p.exitIds || []);
+    const defaultName = area !== null ? `pocket #${idx + 1} (${area.toFixed(1)} m²)` : `part #${idx + 1}`;
+    return {
+      id: p.id ?? idx,
+      name: p.name || defaultName,
+      places: p.places ?? (p.points ? p.points.length : 0),
+      area,
+      occupants,
+      maxTravel: Number.isFinite(p.maxTravel) ? p.maxTravel : 0,
+      unreached: p.unreached || 0,
+      exitSet,
+      exitIds: [...exitSet],
+      exits: exitSet.size,
+      points: p.points || [],
+      groupId: -1,
+      needed: 0,
+      oneAllowed: false,
+      exitsOk: true,
+      status: "pass",
+      diag: 0,
+      apart: 0,
+      sepReq: 0,
+      sepOk: null,
+    };
+  });
+
+  const withPeople = normalized.filter((p) => (p.area !== null ? p.area > 0 : p.occupants > 0));
+  const activeParts = withPeople.length ? withPeople : normalized;
+
+  if (!activeParts.length) {
+    return {
+      exits: 0,
+      parts: [],
+      groups: [],
+      exitsCheck: {
+        id: "exits",
+        status: "pass",
+        text: "0 exits for 0 occupants; 0 needed",
+        clause: limits.exitsPerStorey.clause,
+      },
+      separationCheck: {
+        id: "separation",
+        status: "n/a",
+        text: "fewer than two exits",
+        clause: limits.separation.clause,
+      },
+    };
+  }
+
+  const storeyExitIds = new Set();
+  for (const p of activeParts) for (const eid of p.exitSet) storeyExitIds.add(eid);
+  const found = storeyExitIds.size;
+
+  // Bipartite connected components of parts sharing any canonical exit.
+  const par = Int32Array.from({ length: activeParts.length }, (_, i) => i);
+  const find = (x) => {
+    while (par[x] !== x) x = par[x] = par[par[x]];
+    return x;
+  };
+  const exitOwner = new Map();
+  for (let i = 0; i < activeParts.length; i += 1) {
+    for (const eid of activeParts[i].exitSet) {
+      if (exitOwner.has(eid)) par[find(i)] = find(exitOwner.get(eid));
+      else exitOwner.set(eid, i);
+    }
+  }
+
+  const groupBuckets = new Map();
+  const zeroExitParts = [];
+  for (let i = 0; i < activeParts.length; i += 1) {
+    const p = activeParts[i];
+    if (p.exitSet.size === 0) {
+      zeroExitParts.push(p);
+      continue;
+    }
+    const r = find(i);
+    let list = groupBuckets.get(r);
+    if (!list) {
+      list = [];
+      groupBuckets.set(r, list);
+    }
+    list.push(p);
+  }
+
+  const groups = [];
+  for (const memberParts of groupBuckets.values()) {
+    const gIndex = groups.length;
+    const gExitSet = new Set();
+    let gMaxTravel = 0;
+    let gUnreached = 0;
+    let gPlaces = 0;
+    const gPoints = [];
+    const allHaveArea = memberParts.every((p) => p.area !== null);
+    let gArea = 0;
+    let gOccSum = 0;
+    for (const p of memberParts) {
+      p.groupId = gIndex;
+      for (const eid of p.exitSet) gExitSet.add(eid);
+      gMaxTravel = Math.max(gMaxTravel, p.maxTravel);
+      gUnreached += p.unreached;
+      gPlaces += p.places;
+      if (allHaveArea) gArea += p.area;
+      gOccSum += p.occupants;
+      for (const pt of p.points) gPoints.push(pt);
+    }
+    const gOccupants = allHaveArea
+      ? (gArea > 0 ? Math.ceil(gArea / limits.occupantArea.value) : 0)
+      : gOccSum;
+    const gExits = gExitSet.size;
+    // Single-exit allowance is tested on the group, not on the part (A.4).
+    const gOneAllowed = Boolean(
+      single && gOccupants > 0 && gOccupants <= single.occupants && gMaxTravel <= singleTravelLimit && !gUnreached,
+    );
+    const gNeeded = gOccupants > 0 ? (gOneAllowed ? 1 : requiredFor(gOccupants)) : 0;
+    const gExitsOk = gExits >= gNeeded;
+
+    const gSpots = [...gExitSet].map((id) => exitPos.get(id)).filter(Boolean);
+    // Separation judged only where >= 2 exits are required, on the whole group
+    // (B.1, B.2) AND on every individual part that needs >= 2 exits (K2).
+    const sepJudged = gNeeded >= 2 && gExits >= 2 && gSpots.length >= 2 && gPoints.length >= 2;
+    const gDiag = sepJudged ? diagonal(gPoints) : 0;
+    const gApart = sepJudged ? diagonal(gSpots) : 0;
+    const gSepReq = sepJudged ? fraction * gDiag : 0;
+    const gSepOk = sepJudged ? gApart >= gSepReq : null;
+
+    for (const p of memberParts) {
+      p.oneAllowed = gOneAllowed;
+      p.needed = p.occupants > 0 ? (gOneAllowed ? 1 : requiredFor(p.occupants)) : 0;
+      p.exitsOk = p.exits >= p.needed;
+      p.status = p.exitsOk ? "pass" : p.area !== null && p.area < smallPocketM2 ? "cannot tell" : "fail";
+      const pSpots = [...p.exitSet].map((id) => exitPos.get(id)).filter(Boolean);
+      const pSepJudged = p.needed >= 2 && p.exits >= 2 && pSpots.length >= 2 && p.points.length >= 2;
+      p.sepJudged = pSepJudged;
+      p.diag = pSepJudged ? diagonal(p.points) : 0;
+      p.apart = pSepJudged ? diagonal(pSpots) : 0;
+      p.sepReq = pSepJudged ? fraction * p.diag : 0;
+      p.sepOk = pSepJudged ? p.apart >= p.sepReq : null;
+    }
+
+    groups.push({
+      id: gIndex,
+      parts: memberParts,
+      places: gPlaces,
+      area: allHaveArea ? gArea : null,
+      occupants: gOccupants,
+      exitIds: [...gExitSet],
+      exits: gExits,
+      needed: gNeeded,
+      oneAllowed: gOneAllowed,
+      maxTravel: gMaxTravel,
+      unreached: gUnreached,
+      exitsOk: gExitsOk,
+      sepJudged,
+      diag: gDiag,
+      apart: gApart,
+      sepReq: gSepReq,
+      sepOk: gSepOk,
+    });
+  }
+
+  // Zero-exit parts (A.5): "fail" if walled off from other exits on the storey
+  // (or if the storey has no exits at all), unless under 10 m2 where "cannot
+  // tell" and named.
+  for (const p of zeroExitParts) {
+    if (!(p.occupants > 0)) continue;
+    p.oneAllowed = false;
+    p.needed = requiredFor(p.occupants);
+    p.exitsOk = false;
+    if (found > 0 && p.area !== null && p.area < smallPocketM2) {
+      p.status = "cannot tell";
+    } else {
+      p.status = "fail";
+    }
+  }
+
+  const allHaveArea = activeParts.every((p) => p.area !== null);
+  const totalArea = allHaveArea ? activeParts.reduce((a, p) => a + p.area, 0) : null;
+  const totalOccupants = allHaveArea
+    ? (totalArea > 0 ? Math.ceil(totalArea / limits.occupantArea.value) : 0)
+    : activeParts.reduce((a, p) => a + p.occupants, 0);
+
+  const failedGroups = groups.filter((g) => !g.exitsOk);
+  const failedParts = activeParts.filter((p) => p.status === "fail");
+  const cannotTellParts = activeParts.filter((p) => p.status === "cannot tell");
+  const anyUnreachedInGroup = groups.some((g) => g.unreached > 0);
+  const multiPart = activeParts.length > 1;
+  const oneAllowedAny = groups.some((g) => g.oneAllowed);
+
+  let exitsStatus;
+  let exitsText;
+  if (found === 0 && totalOccupants > 0) {
+    exitsStatus = "fail";
+    const need = single && totalOccupants <= single.occupants ? 1 : requiredFor(totalOccupants);
+    exitsText = multiPart
+      ? `0 exits for at least ${totalOccupants} occupants across ${activeParts.length} parts`
+      : `0 exits for at least ${totalOccupants} occupants; ${need} needed`;
+  } else if (failedGroups.length > 0 || failedParts.length > 0) {
+    exitsStatus = "fail";
+    if (!multiPart && groups.length === 1) {
+      const g = groups[0];
+      exitsText = `${g.exits} exit${g.exits === 1 ? "" : "s"} for at least ${g.occupants} occupants; ${g.needed} needed${g.oneAllowed ? " (one is allowed here)" : ""}`;
+    } else if (failedGroups.length > 0) {
+      const worst = failedGroups
+        .slice()
+        .sort((a, b) => (b.needed - b.exits) - (a.needed - a.exits) || b.occupants - a.occupants)[0];
+      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts (${groups.length} exit group${groups.length === 1 ? "" : "s"}); group of ${worst.parts.length} part${worst.parts.length === 1 ? "" : "s"} has ${worst.exits} exit${worst.exits === 1 ? "" : "s"} for at least ${worst.occupants} occupants (${worst.needed} needed)`;
+    } else {
+      const shortInGroup = failedParts.filter((p) => p.exits > 0);
+      const walledOff = failedParts.filter((p) => p.exits === 0);
+      if (shortInGroup.length > 0) {
+        const worst = shortInGroup
+          .slice()
+          .sort((a, b) => (b.needed - b.exits) - (a.needed - a.exits) || b.occupants - a.occupants)[0];
+        exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; ${shortInGroup.length} part${shortInGroup.length === 1 ? "" : "s"} short (worst has ${worst.exits} exit${worst.exits === 1 ? "" : "s"} for at least ${worst.occupants} occupants, ${worst.needed} needed)`;
+      } else {
+        const names = walledOff.slice(0, 3).map((p) => p.name).join(", ");
+        exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; ${walledOff.length} walled-off part${walledOff.length === 1 ? "" : "s"} (${names}) reach${walledOff.length === 1 ? "es" : ""} no exit`;
+      }
+    }
+  } else if (cannotTellParts.length > 0 || anyUnreachedInGroup) {
+    exitsStatus = "cannot tell";
+    if (cannotTellParts.length > 0) {
+      const named = (list) => list.slice(0, 4).map((p) => p.name).join(", ");
+      const cutOff = cannotTellParts.filter((p) => p.exits === 0);
+      const oneWay = cannotTellParts.filter((p) => p.exits > 0);
+      const why = [];
+      if (cutOff.length) why.push(`${named(cutOff)} (under ${smallPocketM2} m², reaches no exit on the graph)`);
+      if (oneWay.length) why.push(`${named(oneWay)} (under ${smallPocketM2} m², has one way out, shared with other parts)`);
+      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; cannot tell for ${why.join("; ")}`;
+    } else {
+      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts; some places reach no exit on the graph`;
+    }
+  } else {
+    exitsStatus = "pass";
+    if (!multiPart && groups.length === 1) {
+      const g = groups[0];
+      exitsText = `${g.exits} exit${g.exits === 1 ? "" : "s"} for at least ${g.occupants} occupants; ${g.needed} needed${g.oneAllowed ? " (one is allowed here)" : ""}`;
+    } else {
+      exitsText = `${found} exit${found === 1 ? "" : "s"} across ${activeParts.length} parts (${groups.length} exit group${groups.length === 1 ? "" : "s"}); every part and group meets its exit requirement`;
+    }
+  }
+
+  const exitsCheck = {
+    id: "exits",
+    status: exitsStatus,
+    text: exitsText,
+    clause: oneAllowedAny || found < 2 || multiPart
+      ? `${limits.exitsPerStorey.clause}; ${limits.singleExit.clause}`
+      : limits.exitsPerStorey.clause,
+  };
+
+  const sepCandidates = [];
+  for (const g of groups) {
+    if (g.sepJudged) {
+      const label = g.parts.length === 1 ? g.parts[0].name : `exit group #${g.id + 1} (${g.parts.length} parts)`;
+      sepCandidates.push({
+        kind: g.parts.length === 1 ? "part" : "group",
+        label,
+        diag: g.diag,
+        apart: g.apart,
+        sepReq: g.sepReq,
+        sepOk: g.sepOk,
+      });
+    }
+    if (g.parts.length > 1) {
+      for (const p of g.parts) {
+        if (p.sepJudged) {
+          sepCandidates.push({
+            kind: "part",
+            label: p.name,
+            diag: p.diag,
+            apart: p.apart,
+            sepReq: p.sepReq,
+            sepOk: p.sepOk,
+          });
+        }
+      }
+    }
+  }
+  const sepGroups = groups.filter((g) => g.sepJudged);
+  const hasVoluntaryExtra = groups.some((g) => g.exits >= 2 && g.needed < 2);
+  let separationCheck;
+  if (!sepCandidates.length) {
+    separationCheck = {
+      id: "separation",
+      status: "n/a",
+      text: hasVoluntaryExtra
+        ? "only one exit is required here (voluntary extra doors are not judged)"
+        : groups.length > 1
+          ? "no exit group requires two or more exits"
+          : "fewer than two exits",
+      clause: limits.separation.clause,
+    };
+  } else {
+    const failedSep = sepCandidates.filter((c) => !c.sepOk);
+    const rep = (failedSep.length ? failedSep : sepCandidates)
+      .slice()
+      .sort((a, b) => (b.sepReq - b.apart) - (a.sepReq - a.apart))[0];
+    const baseText = `exits ${rep.apart.toFixed(1)} m apart; ${rep.sepReq.toFixed(1)} m needed (${sprinklered ? "1/3" : "1/2"} of the ${rep.diag.toFixed(1)} m diagonal)`;
+    const suffix = failedSep.length
+      ? multiPart
+        ? ` (failed for ${rep.label})`
+        : ""
+      : groups.length > 1
+        ? ` (checked per exit group across ${sepGroups.length} group${sepGroups.length === 1 ? "" : "s"})`
+        : "";
+    separationCheck = {
+      id: "separation",
+      status: failedSep.length ? "fail" : "pass",
+      text: baseText + suffix,
+      clause: limits.separation.clause,
+    };
+  }
+
+  // Return public part summaries without internal Set / raw point arrays.
+  const outParts = activeParts.map((p) => ({
+    id: p.id,
+    name: p.name,
+    places: p.places,
+    area: p.area,
+    occupants: p.occupants,
+    maxTravel: p.maxTravel,
+    unreached: p.unreached,
+    exitIds: p.exitIds,
+    exits: p.exits,
+    groupId: p.groupId,
+    needed: p.needed,
+    oneAllowed: p.oneAllowed,
+    exitsOk: p.exitsOk,
+    status: p.status,
+    diag: p.diag,
+    apart: p.apart,
+    sepReq: p.sepReq,
+    sepOk: p.sepOk,
+  }));
+  const outGroups = groups.map((g) => ({
+    id: g.id,
+    partIds: g.parts.map((p) => p.id),
+    places: g.places,
+    area: g.area,
+    occupants: g.occupants,
+    exitIds: g.exitIds,
+    exits: g.exits,
+    needed: g.needed,
+    oneAllowed: g.oneAllowed,
+    maxTravel: g.maxTravel,
+    unreached: g.unreached,
+    exitsOk: g.exitsOk,
+    sepJudged: g.sepJudged,
+    diag: g.diag,
+    apart: g.apart,
+    sepReq: g.sepReq,
+    sepOk: g.sepOk,
+  }));
+
+  return { exits: found, parts: outParts, groups: outGroups, exitsCheck, separationCheck };
+}
+
+/** Square metres, short. */
+const m2 = (a) => `${a < 10 ? a.toFixed(1) : Math.round(a)} m\u00b2`;
+
+/**
+ * The code check, judged each way the model can be read (exitEntrances:
+ * floor in no IfcSpace, stairs with no floor at the foot). A check that comes
+ * out the same every way stands; one that does not is "cannot tell", and says
+ * why. Figures are those of the first reading: that floor indoors, that stair
+ * an exit.
+ */
+export function codeCheck(graph, opts = {}) {
+  const first = judgeReading(graph, opts, {});
+  const { unsureArea, looseCount } = first.open;
+  delete first.open;
+  const readings = [];
+  const floorOpen = unsureArea.some((a) => a > 0);
+  const stairOpen = looseCount.some((c) => c > 0);
+  if (floorOpen) readings.push([true, false]);
+  if (stairOpen) readings.push([false, true]);
+  if (floorOpen && stairOpen) readings.push([true, true]);
+  if (!readings.length) return first;
+  const others = readings.map(([floor, stair]) => ({
+    floor,
+    stair,
+    storeys: new Map(judgeReading(graph, opts, { unsureOutdoors: floor, looseStairs: !stair }).storeys.map((s) => [s.index, s])),
+  }));
+  const failsSomewhere = (s) => Boolean(s) && s.checks.some((c) => c.status === "fail");
+  for (const s of first.storeys) {
+    // Failing every way, if not always on the same check, is failing.
+    const alwaysFails = failsSomewhere(s) && others.every((o) => failsSomewhere(o.storeys.get(s.index)));
+    for (const c of s.checks) {
+      if (c.status === "cannot tell" || (c.status === "fail" && alwaysFails)) continue;
+      const differs = others.filter((o) => {
+        const there = o.storeys.get(s.index);
+        const other = there?.checks.find((x) => x.id === c.id)?.status;
+        // A storey with no indoor floor in that reading has nothing to fail there.
+        if (!there) return c.status === "fail";
+        if (other === undefined) return false;
+        return (c.status === "fail") !== (other === "fail") || other === "cannot tell";
+      });
+      if (!differs.length) continue;
+      const why = [];
+      if (differs.some((o) => o.floor)) {
+        const here = unsureArea[s.index] > 0;
+        const area = here ? unsureArea[s.index] : unsureArea.reduce((a, b) => a + b, 0);
+        why.push(`${m2(area)} of floor ${here ? "here" : "on other storeys"} is in no IfcSpace and may be indoors or outdoors`);
+      }
+      if (differs.some((o) => o.stair)) why.push("a stair has no floor at its foot in the model");
+      c.status = "cannot tell";
+      c.text = `${c.text}; cannot tell: ${why.join(", and ")}`;
+    }
+  }
+  return first;
+}
+
+/** One reading of the model, judged. `open`: per storey, the floor (m2) and the stairs the model leaves open. */
+function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true, streetElevation = null } = {}, reading = {}) {
   const L = EGRESS_B;
   const n = graph.nodes.length / 3;
   const up = upIndex(graph.upAxis || "y");
   const kinds = graph.kinds || new Uint8Array(n);
   const lengths = edgeLengths(graph);
   const limit = sprinklered ? L.travel.sprinklered : L.travel.unsprinklered;
-  const { storeyOf, floors, entrances, discharge, dischargePocket, stairPiece, stairReachesExit, indptr, neighbours, edgeIds, blocked } = exitEntrances(graph, { exits, levels, useWalls, streetElevation });
+  const { storeyOf, floors, entrances, discharge, dischargePocket, indoorComp, interiorStep, stairPiece, loosePiece, stairReachesExit, outdoor, unsure, indptr, neighbours, edgeIds, blocked } = exitEntrances(graph, { exits, levels, useWalls, streetElevation, ...reading });
+  const walkStoreyOf = (v) => (storeyOf[v] >= 0 ? storeyOf[v] : interiorStep[v]);
 
   // Walking distance on each storey to its nearest exit entrance (Dijkstra from all of them).
   const travel = new Float64Array(n).fill(Infinity);
@@ -453,9 +1273,10 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
     while (heap.length) {
       const [d, v] = pop();
       if (d > travel[v]) continue;
+      const sv = walkStoreyOf(v);
       for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
         const w = neighbours[k];
-        if (storeyOf[w] !== storeyOf[v] || (blocked && blocked[edgeIds[k]])) continue;
+        if (walkStoreyOf(w) !== sv || (blocked && blocked[edgeIds[k]])) continue;
         const nd = d + lengths[edgeIds[k]];
         if (nd < travel[w]) {
           travel[w] = nd;
@@ -486,48 +1307,153 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
 
   // Per storey. Rank is counted over non-empty storeys only, so an empty level
   // in `levels` (such as a roof/footing datum or filtered landing) never shifts
-  // real upper storeys out of single-exit eligibility.
+  // real upper storeys out of single-exit eligibility. Outdoor ground is not an
+  // indoor floor to judge, but a storey it stands on still counts in the rank:
+  // over an open ground floor, the storey above is still the second.
   const cell = (graph.spacing || 0.5) ** 2;
   const storeyNodes = floors.map(() => []);
+  const hasFloor = new Uint8Array(floors.length);
+  const unsureArea = new Float64Array(floors.length);
+  const looseCount = floors.map(() => new Set());
   for (let v = 0; v < n; v += 1) {
     const s = storeyOf[v];
-    if (s >= 0 && kinds[v] === KIND_FLOOR) storeyNodes[s].push(v);
+    if (s < 0) continue;
+    for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
+      const p = stairPiece[neighbours[k]];
+      if (p >= 0 && loosePiece[p] && !discharge.has(s) && !(blocked && blocked[edgeIds[k]])) looseCount[s].add(p);
+    }
+    if (kinds[v] !== KIND_FLOOR) continue;
+    hasFloor[s] = 1;
+    if (unsure[v]) unsureArea[s] += nodeAreaWeight(graph, v) * cell;
+    if (!outdoor[v]) storeyNodes[s].push(v);
   }
   const activeStoreys = [];
   for (let s = 0; s < floors.length; s += 1) {
     if (storeyNodes[s].length) activeStoreys.push(s);
   }
   const groundIndex = discharge.size ? Math.min(...discharge) : (activeStoreys[0] ?? 0);
-  let groundActivePos = activeStoreys.indexOf(groundIndex);
-  if (groundActivePos < 0) {
-    groundActivePos = activeStoreys.findIndex((s) => s >= groundIndex);
-    if (groundActivePos < 0) groundActivePos = 0;
-  }
-  const storeys = activeStoreys.map((s, activePos) => {
+  const ranked = floors.map((_, s) => s).filter((s) => storeyNodes[s].length || (hasFloor[s] && s >= groundIndex) || (discharge.size && s === groundIndex));
+  const groundPos = Math.max(0, ranked.indexOf(groundIndex));
+  const h0 = up === 0 ? 1 : 0;
+  const h1 = up === 2 ? 1 : 2;
+  const canonicalizeExits = (entries, partsByRawId = null) => {
+    const where = new Map();
+    for (const [v, id] of entries) {
+      const p = where.get(id) || { x: 0, z: 0, k: 0 };
+      p.x += graph.nodes[v * 3 + h0];
+      p.z += graph.nodes[v * 3 + h1];
+      p.k += 1;
+      where.set(id, p);
+    }
+    const rawList = [...where.entries()].map(([id, p]) => ({ id, x: p.x / p.k, z: p.z / p.k }));
+    const par = Int32Array.from({ length: rawList.length }, (_, i) => i);
+    const find = (x) => {
+      while (par[x] !== x) x = par[x] = par[par[x]];
+      return x;
+    };
+    // Merge two exits closer than MERGE_M only when at least
+    // one indoor part touches both; doors or stairs of walled-apart parts stay
+    // separate exits and never join the parts into one group.
+    const sharesPart = (idA, idB) => {
+      if (!partsByRawId) return true;
+      const a = partsByRawId.get(idA);
+      const b = partsByRawId.get(idB);
+      if (!a || !b || !a.size || !b.size) return false;
+      for (const c of a) if (b.has(c)) return true;
+      return false;
+    };
+    for (let i = 0; i < rawList.length; i += 1) {
+      for (let j = i + 1; j < rawList.length; j += 1) {
+        if (
+          Math.hypot(rawList[i].x - rawList[j].x, rawList[i].z - rawList[j].z) < MERGE_M &&
+          sharesPart(rawList[i].id, rawList[j].id)
+        ) {
+          par[find(i)] = find(j);
+        }
+      }
+    }
+    const clusters = new Map();
+    for (let i = 0; i < rawList.length; i += 1) {
+      const r = find(i);
+      let list = clusters.get(r);
+      if (!list) {
+        list = [];
+        clusters.set(r, list);
+      }
+      list.push(rawList[i]);
+    }
+    const canonicalExits = new Map();
+    const rawToCanonical = new Map();
+    let idx = 0;
+    for (const list of clusters.values()) {
+      const cid = `exit-${idx++}`;
+      const cx = list.reduce((a, q) => a + q.x, 0) / list.length;
+      const cz = list.reduce((a, q) => a + q.z, 0) / list.length;
+      canonicalExits.set(cid, [cx, cz]);
+      for (const item of list) rawToCanonical.set(item.id, cid);
+    }
+    return { canonicalExits, rawToCanonical };
+  };
+  // Collect the distinct indoor parts touched by an entrance node on storey s
+  // (without merging across final exit doors or outdoor ground).
+  const galleries = new Map(); // outdoor node -> the parts its gallery serves
+  const partsOnGallery = (v, s) => {
+    if (galleries.has(v)) return galleries.get(v);
+    const comps = new Set();
+    const q = [v];
+    galleries.set(v, comps);
+    for (let head = 0; head < q.length; head += 1) {
+      for (let k = indptr[q[head]]; k < indptr[q[head] + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        if (storeyOf[w] !== s) continue;
+        // An exit door onto the gallery is already that part's exit: not counted again by the stair.
+        if (indoorComp[w] >= 0) comps.add(indoorComp[w]);
+        else if (outdoor[w] && !galleries.has(w)) {
+          galleries.set(w, comps);
+          q.push(w);
+        }
+      }
+    }
+    return comps;
+  };
+  const touchedIndoorParts = (v, s) => {
+    if (indoorComp[v] >= 0) return [indoorComp[v]];
+    if (outdoor[v]) return [...partsOnGallery(v, s)];
+    const comps = new Set();
+    const seenDoor = new Set([v]);
+    const q = [v];
+    let doorsPassed = 1;
+    for (let head = 0; head < q.length; head += 1) {
+      const u = q[head];
+      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        if (blocked && blocked[edgeIds[k]]) continue;
+        const w = neighbours[k];
+        // Entrance steps inside the storey: the door opens onto what they lead to.
+        const onSteps = storeyOf[w] < 0 && interiorStep[w] === s;
+        if (onSteps && !seenDoor.has(w)) {
+          seenDoor.add(w);
+          q.push(w);
+        }
+        if (storeyOf[w] !== s || outdoor[w]) continue;
+        if (indoorComp[w] >= 0) comps.add(indoorComp[w]);
+        else if (kinds[w] === KIND_DOOR && !seenDoor.has(w) && doorsPassed < 16) {
+          doorsPassed += 1;
+          seenDoor.add(w);
+          q.push(w);
+        }
+      }
+    }
+    return [...comps];
+  };
+
+  const rawPartsByStorey = floors.map(() => null);
+  const storeys = activeStoreys.map((s) => {
     const elevation = floors[s];
     const nodes = storeyNodes[s];
     let area = 0;
     for (const v of nodes) area += nodeAreaWeight(graph, v) * cell;
     const occupants = Math.ceil(area / L.occupantArea.value);
-    // Exit entrances, one per exit: a door's nodes, or a stair's, and any
-    // within MERGE_M of each other (double doors, two doors into one lobby).
-    const where = new Map();
-    for (const [v, id] of entrances[s]) {
-      const p = where.get(id) || { x: 0, z: 0, k: 0 };
-      p.x += graph.nodes[v * 3];
-      p.z += graph.nodes[v * 3 + (up === 1 ? 2 : 1)];
-      p.k += 1;
-      where.set(id, p);
-    }
-    const groups = [];
-    for (const p of where.values()) {
-      const at = [p.x / p.k, p.z / p.k];
-      const g = groups.find((q) => q.some((r) => Math.hypot(r[0] - at[0], r[1] - at[1]) < MERGE_M));
-      if (g) g.push(at);
-      else groups.push([at]);
-    }
-    const found = groups.length;
-    const required = L.exitsPerStorey.rows.find(([upTo]) => occupants <= upTo)[1];
     let maxTravel = 0, over = 0, unreached = 0;
     for (const v of nodes) {
       if (!Number.isFinite(travel[v])) unreached += 1;
@@ -538,16 +1464,110 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
     }
     // One exit is allowed only on the discharge storey, first basement, or
     // second storey above discharge, for few people and short travel.
-    const rank = activePos - groundActivePos; // 0: discharge; -1: first basement; 1: second storey above discharge
-    const single = rank === 0 || rank === -1 ? L.singleExit.first : rank === 1 ? L.singleExit.second : null;
-    const oneAllowed = Boolean(single && occupants <= single.occupants && maxTravel <= (sprinklered ? L.singleExit.sprinkleredTravel : single.travel) && !unreached);
-    const needed = oneAllowed ? 1 : required;
-    // Exit separation: the two exits farthest apart, against the storey's diagonal.
-    const spots = groups.map((g) => [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length]);
-    const plan = nodes.map((v) => [graph.nodes[v * 3], graph.nodes[v * 3 + (up === 1 ? 2 : 1)]]);
-    const diag = diagonal(plan);
-    const apart = diagonal(spots);
-    const fraction = sprinklered ? L.separation.sprinklered : L.separation.unsprinklered;
+    const rank = ranked.indexOf(s) - groundPos; // 0: discharge; -1: first basement; 1: second storey above discharge
+
+    // Group floor nodes into indoor parts (never crossing final exit doors or
+    // outdoor ground; every floor node in storeyNodes[s] belongs to exactly
+    // one part so judged floor area is conserved).
+    const partMap = new Map();
+    const ensurePart = (c) => {
+      let p = partMap.get(c);
+      if (!p) {
+        p = { comp: c, nodes: [], exitIds: new Set() };
+        partMap.set(c, p);
+      }
+      return p;
+    };
+    const exitFloorNodes = [];
+    for (const v of nodes) {
+      const c = indoorComp[v];
+      if (c >= 0) ensurePart(c).nodes.push(v);
+      else exitFloorNodes.push(v);
+    }
+    for (const v of exitFloorNodes) {
+      const touched = touchedIndoorParts(v, s);
+      if (touched.length >= 1) ensurePart(touched[0]).nodes.push(v);
+      else ensurePart(v).nodes.push(v);
+    }
+
+    // Record which indoor parts touch each raw exit id before merging at
+    // MERGE_M, so doors or stairs of walled-apart parts never merge (K1).
+    const partsByRawId = new Map();
+    const entranceParts = [];
+    for (const [v, rawId] of entrances[s]) {
+      const touched = touchedIndoorParts(v, s);
+      const owners = touched.length ? touched.filter((c) => partMap.has(c)) : partMap.has(v) ? [v] : [];
+      entranceParts.push([rawId, owners]);
+      if (owners.length) {
+        let set = partsByRawId.get(rawId);
+        if (!set) {
+          set = new Set();
+          partsByRawId.set(rawId, set);
+        }
+        for (const c of owners) set.add(c);
+      }
+    }
+    rawPartsByStorey[s] = partsByRawId;
+
+    // Canonical physical exits on storey s (door groups sharing a part merged
+    // at MERGE_M and stair enclosures, each counted once).
+    const { canonicalExits, rawToCanonical } = canonicalizeExits(entrances[s], partsByRawId);
+    for (const [rawId, owners] of entranceParts) {
+      const cid = rawToCanonical.get(rawId);
+      if (!cid) continue;
+      for (const c of owners) {
+        const p = partMap.get(c);
+        if (p) p.exitIds.add(cid);
+      }
+    }
+
+    let partOrdinal = 0;
+    const rawParts = [];
+    for (const p of partMap.values()) {
+      partOrdinal += 1;
+      let pArea = 0;
+      let pMaxTravel = 0;
+      let pUnreached = 0;
+      let cx = 0;
+      let cz = 0;
+      const points = [];
+      for (const v of p.nodes) {
+        pArea += nodeAreaWeight(graph, v) * cell;
+        if (!Number.isFinite(travel[v])) pUnreached += 1;
+        else pMaxTravel = Math.max(pMaxTravel, travel[v]);
+        const x = graph.nodes[v * 3 + h0];
+        const z = graph.nodes[v * 3 + h1];
+        cx += x;
+        cz += z;
+        points.push([x, z]);
+      }
+      const k = p.nodes.length || 1;
+      const labelKind = p.exitIds.size > 0 ? "part" : "pocket";
+      const partName = `${labelKind} #${partOrdinal} (${pArea.toFixed(1)} m² at (${(cx / k).toFixed(1)}, ${(cz / k).toFixed(1)}))`;
+      rawParts.push({
+        id: p.comp,
+        name: partName,
+        places: p.nodes.length,
+        area: pArea,
+        maxTravel: pMaxTravel,
+        unreached: pUnreached,
+        exitIds: p.exitIds,
+        points,
+      });
+    }
+
+    const judged = judgeStoreyExits(rawParts, {
+      exits: canonicalExits,
+      rank,
+      sprinklered,
+      limits: L,
+    });
+    // No exit door anywhere in the model is a gap in the model, not a count of none.
+    if (!exits.length && occupants > 0) {
+      judged.exitsCheck.status = "cannot tell";
+      judged.exitsCheck.text = "the model shows no door out of the building, so the exits cannot be counted";
+    }
+
     const checks = [
       {
         id: "travel",
@@ -570,46 +1590,107 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
             },
           ]
         : []),
-      {
-        id: "exits",
-        status: found >= needed ? "pass" : "fail",
-        text: `${found} exit${found === 1 ? "" : "s"} for at least ${occupants} occupants; ${needed} needed${oneAllowed ? " (one is allowed here)" : ""}`,
-        clause: oneAllowed || found < 2 ? `${L.exitsPerStorey.clause}; ${L.singleExit.clause}` : L.exitsPerStorey.clause,
-      },
-      found >= 2
-        ? {
-            id: "separation",
-            status: apart >= fraction * diag ? "pass" : "fail",
-            text: `exits ${apart.toFixed(1)} m apart; ${(fraction * diag).toFixed(1)} m needed (${sprinklered ? "1/3" : "1/2"} of the ${diag.toFixed(1)} m diagonal)`,
-            clause: L.separation.clause,
-          }
-        : { id: "separation", status: "n/a", text: "fewer than two exits", clause: L.separation.clause },
+      judged.exitsCheck,
+      judged.separationCheck,
     ];
     return {
       index: s,
-      name: storeyNames[s] || `Storey ${activePos + 1}`,
+      name: storeyNames[s] || `Storey ${ranked.indexOf(s) + 1}`,
       elevation,
       discharge: discharge.has(s),
       places: nodes.length,
       area,
       occupants,
-      exits: found,
+      exits: judged.exits,
       maxTravel,
       unreached,
+      parts: judged.parts,
+      groups: judged.groups,
       checks,
     };
   });
 
   // Exit door widths, where the IFC gives them.
-  // A double door passes on one leaf's clear width (1010.1.1), not both.
-  const widths = exitDoors.map((d) => (d.leafM > 0 ? d.leafM : d.widthM)).filter((w) => w > 0);
-  const narrow = widths.filter((w) => w < L.doorWidth.value);
+  // - Compare door records against distinct exit doors on the graph (2A-i).
+  // - A double door passes on one leaf's clear width (1010.1.1); without a
+  //   leaf width it yields "cannot tell" (2A-ii, DW-4).
+  // - Estimated clear widths cannot prove a fail or pass near the limit:
+  //   frame < limit -> fail; estimated clear >= limit -> pass (estimated);
+  //   frame >= limit and estimated clear < limit -> "cannot tell" with frame
+  //   width shown.
+  let graphExitDoors = 0;
+  for (let s = 0; s < floors.length; s += 1) {
+    const doorEntries = [...entrances[s]].filter(([, id]) => id.startsWith("door "));
+    graphExitDoors += canonicalizeExits(doorEntries, rawPartsByStorey[s]).canonicalExits.size;
+  }
+  const missingRecords = Math.max(0, graphExitDoors - exitDoors.length);
+  const doorLimit = L.doorWidth.value;
+  const classifyExitDoor = (d) => {
+    if (!d) return { status: "missing", clear: null, frame: null, estimated: false };
+    const leaves = d.leaves > 1 || /DOUBLE/i.test(d.operation || "") ? Math.max(2, Number(d.leaves) || 2) : 1;
+    const hasLeafProp = "leafM" in d && d.leafM !== undefined;
+    if (leaves > 1 && !Number.isFinite(d.leafM)) return { status: "missing-leaf", clear: null, frame: null, estimated: false };
+    if (hasLeafProp && d.leafM !== null && !Number.isFinite(d.leafM)) return { status: "missing", clear: null, frame: null, estimated: false };
+    const clear = Number.isFinite(d.leafM) ? d.leafM : Number.isFinite(d.widthM) ? d.widthM : null;
+    if (clear === null) return { status: "missing", clear: null, frame: null, estimated: false };
+    const rawFrame = Number.isFinite(d.frameWidthM) ? d.frameWidthM : Number.isFinite(d.overallWidthM) ? d.overallWidthM / leaves : null;
+    const estimated = Boolean(d.widthEstimated);
+    if (estimated) {
+      if (rawFrame !== null && rawFrame < doorLimit - 1e-6) return { status: "fail", clear, frame: rawFrame, estimated: true };
+      if (clear >= doorLimit - 1e-6) return { status: "pass-estimated", clear, frame: rawFrame, estimated: true };
+      return { status: "cannot-tell-estimated", clear, frame: rawFrame, estimated: true };
+    }
+    return { status: clear < doorLimit - 1e-6 ? "fail" : "pass", clear, frame: rawFrame, estimated: false };
+  };
+  const doorChecks = exitDoors.map(classifyExitDoor);
+  const failedDoors = doorChecks.filter((c) => c.status === "fail");
+  const uncertainDoors = doorChecks.filter((c) => c.status === "cannot-tell-estimated");
+  const missingLeafDoors = doorChecks.filter((c) => c.status === "missing-leaf");
+  const missingOtherDoors = doorChecks.filter((c) => c.status === "missing");
+  const missingDoors = doorChecks.filter((c) => c.status === "missing" || c.status === "missing-leaf");
+  const estimatedPassDoors = doorChecks.filter((c) => c.status === "pass-estimated");
+  const measuredCount = doorChecks.filter((c) => c.clear !== null).length;
+  const totalExitDoors = Math.max(exitDoors.length, graphExitDoors);
+  const totalMissing = missingDoors.length + missingRecords;
+  const doorsStatus = failedDoors.length
+    ? "fail"
+    : !totalExitDoors || totalMissing > 0 || uncertainDoors.length > 0
+      ? "cannot tell"
+      : "pass";
+  const doorsText = (() => {
+    if (!exitDoors.length) return "the exit doors' widths are not in the file";
+    if (!measuredCount) {
+      if (missingLeafDoors.length) {
+        const partsText = [
+          `${missingLeafDoors.length} double exit door${missingLeafDoors.length === 1 ? "" : "s"} without a single-leaf clear width (cannot tell)`,
+        ];
+        if (missingOtherDoors.length) partsText.push(`${missingOtherDoors.length} without a width (cannot tell)`);
+        if (missingRecords) partsText.push(`${missingRecords} exit${missingRecords === 1 ? "" : "s"} on the graph without a door width record (cannot tell)`);
+        return partsText.join("; ");
+      }
+      return "the exit doors' widths are not in the file";
+    }
+    const partsText = [];
+    const estNote = estimatedPassDoors.length || uncertainDoors.length || failedDoors.some((c) => c.estimated) ? " (estimated from frame width)" : "";
+    if (failedDoors.length) {
+      partsText.push(`${failedDoors.length} narrower than ${doorLimit} m`);
+    } else if (!uncertainDoors.length && !totalMissing) {
+      partsText.push(`all at least ${doorLimit} m${estimatedPassDoors.length ? " (estimated)" : ""}`);
+    }
+    if (uncertainDoors.length) {
+      const frames = [...new Set(uncertainDoors.map((c) => (c.frame !== null ? `${c.frame.toFixed(3)} m` : `${c.clear.toFixed(3)} m est.`)))];
+      partsText.push(`${uncertainDoors.length} cannot tell (frame ${frames.slice(0, 3).join(", ")}; estimated clear below ${doorLimit} m)`);
+    }
+    if (missingLeafDoors.length) {
+      partsText.push(`${missingLeafDoors.length} double exit door${missingLeafDoors.length === 1 ? "" : "s"} without a single-leaf clear width (cannot tell)`);
+    }
+    if (missingOtherDoors.length) partsText.push(`${missingOtherDoors.length} without a clear width (cannot tell)`);
+    if (missingRecords) partsText.push(`${missingRecords} exit${missingRecords === 1 ? "" : "s"} on the graph without a door width record (cannot tell)`);
+    return `${measuredCount} of ${totalExitDoors} exit doors with a width${estNote}; ${partsText.join("; ")}`;
+  })();
   const doors = {
-    status: !widths.length ? "cannot tell" : narrow.length ? "fail" : "pass",
-    text: !widths.length
-      ? "the exit doors' widths are not in the file"
-      : `${widths.length} exit doors with a width (clear width estimated from the frame width); ${narrow.length ? `${narrow.length} narrower than` : "all at least"} ${L.doorWidth.value} m` +
-        (widths.length < exitDoors.length ? `; ${exitDoors.length - widths.length} without one` : ""),
+    status: doorsStatus,
+    text: doorsText,
     clause: L.doorWidth.clause,
   };
 
@@ -627,5 +1708,5 @@ export function codeCheck(graph, { exits = [], levels = [], storeyNames = [], ex
     sprinklered,
   };
 
-  return { limits: L, building, storeys, doors, travel, limit };
+  return { limits: L, building, storeys, doors, travel, limit, open: { unsureArea: [...unsureArea], looseCount: looseCount.map((x) => x.size) } };
 }

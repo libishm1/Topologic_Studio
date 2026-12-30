@@ -4,7 +4,7 @@
  * Section 22 results-first summaries. Pure logic with no DOM/WebGL imports so
  * every rule is tested directly under `npm test`.
  */
-import { findRoute, snap } from "./route.js";
+import { astar, astarToAny, componentLabels, snap } from "./route.js";
 import { farthestFromExits, guidedOrigin } from "./guided.js";
 import { graphIsSplit, reachablePct } from "./graph.js";
 import { describeExcludedSpaces } from "./outdoorSpaces.js";
@@ -283,8 +283,29 @@ export function pickAutoPoints(graph, exits, { existing = {}, candidates = [], u
   const ptOf = (idx) => (idx >= 0 && idx < n ? [P[idx * 3], P[idx * 3 + 1], P[idx * 3 + 2]] : null);
   const exitList = exits?.final?.length ? exits.final : exits?.nodes || [];
 
+  const nearestNode = (point) => {
+    const { labels, sizes } = componentLabels(graph);
+    let best = -1;
+    let bestD = Infinity;
+    let bestSize = -1;
+    for (let i = 0; i < n; i += 1) {
+      const dx = P[i * 3] - point[0];
+      const dy = P[i * 3 + 1] - point[1];
+      const dz = P[i * 3 + 2] - point[2];
+      const d = dx * dx + dy * dy + dz * dz;
+      const sz = sizes[labels[i]] || 0;
+      if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && sz > bestSize)) {
+        bestD = d;
+        best = i;
+        bestSize = sz;
+      }
+    }
+    const maxSnap = Math.max(1.5, 2 * (graph.spacing || 0.5));
+    return best >= 0 && bestD <= maxSnap * maxSnap ? best : snap(graph, point);
+  };
+
   let start = existing.start || null;
-  let startNode = start ? snap(graph, start) : -1;
+  let startNode = start ? nearestNode(start) : -1;
   if (!start) {
     startNode = exitList.length ? farthestFromExits(graph, exitList) : 0;
     if (startNode < 0) startNode = 0;
@@ -294,22 +315,21 @@ export function pickAutoPoints(graph, exits, { existing = {}, candidates = [], u
   let exit = existing.exit || null;
   let routeNodes = [];
   if (!exit && exitList.length) {
-    let bestLen = Infinity;
     let bestExit = exitList[0];
     let bestIds = [];
-    for (const ex of exitList) {
-      const r = findRoute(graph, startNode, ex, { useWalls });
-      if (r.found && r.length < bestLen) {
-        bestLen = r.length;
-        bestExit = ex;
-        bestIds = r.node_ids || [];
+    if (startNode >= 0 && startNode < n) {
+      const res = astarToAny(graph, startNode, exitList, { useWalls });
+      if (res) {
+        bestExit = res.end;
+        bestIds = res.nodes || [];
       }
     }
     exit = ptOf(bestExit);
     routeNodes = bestIds;
-  } else if (exit && startNode >= 0) {
-    const r = findRoute(graph, startNode, snap(graph, exit), { useWalls });
-    if (r.found) routeNodes = r.node_ids || [];
+  } else if (exit && startNode >= 0 && startNode < n) {
+    const exitNode = nearestNode(exit);
+    const res = exitNode >= 0 && exitNode < n ? astar(graph, startNode, exitNode, { useWalls }) : null;
+    if (res) routeNodes = res.nodes || [];
   }
 
   let fire = existing.fire || null;

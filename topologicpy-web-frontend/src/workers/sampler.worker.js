@@ -53,6 +53,8 @@ self.onmessage = (event) => {
       landing: graph.landing,
       // 1 on exterior floor nodes (patios, entrance aprons): walkable as routes, excluded from crowd start places.
       exterior: graph.exterior,
+      // 1 where that floor is open to the sky, or null (core/openFloor.js).
+      openAir: graph.openAir,
       blocked: graph.blocked,
       angle: graph.angle,
       spacing: graph.spacing,
@@ -84,6 +86,7 @@ self.onmessage = (event) => {
       result.wallFace.buffer,
       result.landing.buffer,
       result.exterior.buffer,
+      ...(result.openAir ? [result.openAir.buffer] : []),
       result.blocked.buffer,
       ...result.sections.map((section) => section.segs.buffer),
     ]);

@@ -41,7 +41,20 @@ for (const file of models) {
   const spaceNames = new Map((geo.semantics?.spaces || []).map((s) => [s.id, s.longName || s.name]));
   const outside = new Set(outdoorSpaces(geo.spaces, { names: spaceNames, overhead: [...(geo.floors || []), ...(geo.roofs || [])], ceilings: geo.ceilings || [], walls: geo.walls, doors: geo.doors, upAxis: "y" }).map((s) => s.id));
   const built = buildLatticeGraph({ ...geo, spaces: geo.spaces.filter((m) => !outside.has(m.itemId)), upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
-  const graph = { nodes: built.points, edges: built.edges, blocked: built.blocked, kinds: built.kinds, doors: built.doorReport, spacing: 0.5, agentHeight: 0.75, upAxis: "y" };
+  const graph = {
+    nodes: built.points,
+    edges: built.edges,
+    blocked: built.blocked,
+    kinds: built.kinds,
+    landing: built.landing,
+    wallFace: built.wallFace,
+    exterior: built.exterior,
+    openAir: built.openAir,
+    doors: built.doorReport,
+    spacing: 0.5,
+    agentHeight: 0.75,
+    upAxis: "y",
+  };
   const n = graph.nodes.length / 3;
   const exits = exitDoors(built.doorReport, geo.semantics, graph);
   const exitNodes = exits.final?.length ? exits.final : exits.nodes;
@@ -69,10 +82,26 @@ for (const file of models) {
     levels = groups.filter((g) => g.n >= 50).map((g) => g.best);
   }
   const names = new Map((geo.semantics?.spaces || []).map((s) => [s.id, s.longName || s.name]));
-  const declared = new Map((geo.semantics?.doors || []).map((d) => [d.id, d.widthM]));
+  const semById = new Map((geo.semantics?.doors || []).map((d) => [d.id, d]));
   const doorWidth = new Float32Array(n);
-  for (const d of graph.doors || []) if (d.node >= 0) doorWidth[d.node] = declared.get(d.itemId) > 0 ? declared.get(d.itemId) : d.width || 0;
-  const opts = { exits: exitNodes, levels, useWalls: true, limit: EGRESS_B.travel.unsprinklered, sprinklered: false, occupantArea: EGRESS_B.occupantArea.value, doorWidth, profile, cell, fastMarching: true };
+  const doorFrameWidth = new Float32Array(n);
+  const doorEstimated = new Uint8Array(n);
+  for (const d of graph.doors || []) {
+    if (!(d.node >= 0)) continue;
+    const sem = semById.get(d.itemId);
+    const semClear = sem && (sem.leafM > 0 ? sem.leafM : sem.widthM > 0 ? sem.widthM : 0);
+    if (semClear > 0) {
+      const leaves = sem.leaves > 1 ? sem.leaves : 1;
+      doorWidth[d.node] = semClear;
+      if (sem.overallWidthM > 0) doorFrameWidth[d.node] = sem.overallWidthM / leaves;
+      if (sem.widthEstimated) doorEstimated[d.node] = 1;
+    } else if (d.width > 0) {
+      doorFrameWidth[d.node] = d.width;
+      doorWidth[d.node] = Math.max(0, d.width - 0.14);
+      doorEstimated[d.node] = 1;
+    }
+  }
+  const opts = { exits: exitNodes, levels, useWalls: true, limit: EGRESS_B.travel.unsprinklered, sprinklered: false, occupantArea: EGRESS_B.occupantArea.value, doorWidth, doorFrameWidth, doorEstimated, profile, cell, fastMarching: true };
   console.log(`\n${name}: ${n} nodes, ${exitNodes.length} exit nodes, ${levels.length} storeys, ${geo.spaces.length} spaces`);
   const t0 = performance.now();
   const roomList = rooms(geo, names, "y");
@@ -92,7 +121,7 @@ for (const file of models) {
     const a = s.audit;
     const fm = s.fastMarching ? `, FM ${(s.fastMarching.mean * 100).toFixed(1)} % (max ${(s.fastMarching.max * 100).toFixed(1)} %)` : "";
     console.log(`    storey ${s.storey} at ${r1(s.level)} m, ${s.cell} m cells: walk ${Math.round(s.walkArea)} m² (body ${Math.round(s.bodyArea)}), farthest ${r1(s.farthest)} m against the graph's ${r1(s.graphFarthest)} m${fm}; no way out ${r1(s.noWayOut)} m²`);
-    console.log(`      wheelchair: ${a.rooms.byChair} of ${a.rooms.onFoot} rooms reached on foot (${a.rooms.turnable} with turning space); issues ${a.issues.length} (${a.issues.filter((i) => i.severity === "high").length} high); act: ${a.act.map((x) => `${x.kind} ${x.label} +${x.gain}`).join(", ") || "none"}; accessible egress ok in ${a.egress.filter((e) => e.ok).length} of ${a.egress.length} rooms`);
+    console.log(`      wheelchair: ${a.rooms.byChair} of ${a.rooms.onFoot} rooms reached on foot${a.rooms.cannotTell ? ` (${a.rooms.cannotTell} cannot tell)` : ""} (${a.rooms.turnable} with turning space); issues ${a.issues.length} (${a.issues.filter((i) => i.severity === "high").length} high); act: ${a.act.map((x) => `${x.kind} ${x.label} +${x.gain}`).join(", ") || "none"}; accessible egress ok in ${a.egress.filter((e) => e.ok).length} of ${a.egress.length} rooms`);
   }
   results.push({
     model: name,

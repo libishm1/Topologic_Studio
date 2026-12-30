@@ -128,6 +128,36 @@ function slimeDoorWidths(graph, semantics) {
   }
   return widths;
 }
+
+/**
+ * Door clear width, frame width, and estimated flag per graph door node for
+ * the accessibility audit: keeps single-leaf clear width,
+ * overall frame width per leaf, and widthEstimated (including geometry-measured
+ * door widths with the same 0.14 m deduction).
+ */
+function accessDoorWidthMeta(graph, semantics) {
+  const n = graph.nodes.length / 3;
+  const doorWidth = new Float32Array(n);
+  const doorFrameWidth = new Float32Array(n);
+  const doorEstimated = new Uint8Array(n);
+  const byId = new Map((semantics?.doors || []).map((d) => [d.id, d]));
+  for (const d of graph.doors || []) {
+    if (!(d.node >= 0)) continue;
+    const sem = byId.get(d.itemId);
+    const semClear = sem && (sem.leafM > 0 ? sem.leafM : sem.widthM > 0 ? sem.widthM : 0);
+    if (semClear > 0) {
+      const leaves = sem.leaves > 1 ? sem.leaves : 1;
+      doorWidth[d.node] = semClear;
+      if (sem.overallWidthM > 0) doorFrameWidth[d.node] = sem.overallWidthM / leaves;
+      if (sem.widthEstimated) doorEstimated[d.node] = 1;
+    } else if (d.width > 0) {
+      doorFrameWidth[d.node] = d.width;
+      doorWidth[d.node] = Math.max(0, d.width - 0.14);
+      doorEstimated[d.node] = 1;
+    }
+  }
+  return { doorWidth, doorFrameWidth, doorEstimated };
+}
 // How long a step is on screen, with nothing running, before its hint shows.
 const HINT_SETTLE_MS = 2500;
 // The code's occupancy group for the performance check's occupants setting
@@ -1067,6 +1097,8 @@ export default function App() {
         landing: local.landing,
         // Exterior floor slabs (patios, entrance aprons): walkable as routes, excluded from crowd start places (J2).
         exterior: local.exterior,
+        // Of these, open to the sky (core/openFloor.js): the exit rules tell a patio from a corridor with no space.
+        openAir: local.openAir ?? null,
         blocked: local.blocked,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
@@ -3497,6 +3529,7 @@ export default function App() {
         if (d.node >= 0 && sem?.name) doorNames[d.node] = sem.name;
       }
       const limit = settings.codeSprinklered ? EGRESS_B.travel.sprinklered : EGRESS_B.travel.unsprinklered;
+      const doorMeta = accessDoorWidthMeta(graph, studio.semantics);
       const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice() }));
       const payload = {
         kind,
@@ -3506,6 +3539,8 @@ export default function App() {
           kinds: graph.kinds ? graph.kinds.slice() : null,
           wallFace: graph.wallFace ? graph.wallFace.slice() : null,
           landing: graph.landing ? graph.landing.slice() : null,
+          exterior: graph.exterior ? graph.exterior.slice() : null,
+          openAir: graph.openAir ? graph.openAir.slice() : null,
           blocked: graph.blocked ? graph.blocked.slice() : null,
           upAxis: graph.upAxis,
           spacing: graph.spacing,
@@ -3519,7 +3554,9 @@ export default function App() {
           limit,
           sprinklered: Boolean(settings.codeSprinklered),
           occupantArea: settings.perfOccupantArea,
-          doorWidth: slimeDoorWidths(graph, studio.semantics),
+          doorWidth: doorMeta.doorWidth,
+          doorFrameWidth: doorMeta.doorFrameWidth,
+          doorEstimated: doorMeta.doorEstimated,
           doorNames,
           spaceNames: names,
           profile: settings.accessProfile,
@@ -4563,6 +4600,7 @@ export default function App() {
             deadEnds: egress.result.deadEnds?.corridors.length,
             byChair: storeys.reduce((n, s) => n + s.audit.rooms.byChair, 0),
             onFoot: storeys.reduce((n, s) => n + s.audit.rooms.onFoot, 0),
+            cannotTell: storeys.reduce((n, s) => n + (s.audit.rooms.cannotTell || 0), 0),
           }
         : null,
     });

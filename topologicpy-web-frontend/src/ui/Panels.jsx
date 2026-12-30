@@ -1834,7 +1834,11 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
   const r = egress?.result;
   const fine = egress?.fine;
   const m = (x) => (Number.isFinite(x) ? `${x.toFixed(1)} m` : "none");
-  const worstRoom = r?.rooms?.find((x) => Number.isFinite(x.dist));
+  // The room the farthest walk starts in: a room with a corner cut off from the exits still has its longest walk.
+  const walkOf = (x) => x.maxReachedDist ?? -1;
+  const longest = r?.rooms?.length ? r.rooms.reduce((a, b) => (walkOf(b) > walkOf(a) ? b : a)) : null;
+  const worstRoom = longest && walkOf(longest) >= r.summary.farthest - 0.05 ? longest : null;
+  const cutOff = r ? r.rooms.filter((x) => x.unreached > 0).length : 0;
   const near = r ? r.rooms.filter((x) => x.near).length : 0;
   const singles = r ? [...r.sweep.single].sort((a, b) => b.unreachedArea - a.unreachedArea || b.farthest - a.farthest) : [];
   const cascade = r?.sweep.cascade || [];
@@ -1854,8 +1858,9 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
       {r && (
         <Notice>
           Farthest walk {m(r.summary.farthest)}
-          {worstRoom ? `, from ${worstRoom.name || "an unnamed space"} to ${worstRoom.exitLabel}` : ""}, against {m(r.limit)}; {r.rooms.length} rooms routed
-          {near ? `; ${near} within 5 % of the limit: measure them on site` : ""}.
+          {worstRoom ? `, from ${worstRoom.name || "an unnamed space"} to ${worstRoom.reachedLabel}` : ""}, against {m(r.limit)}; {r.rooms.length} rooms routed
+          {near ? `; ${near} within 5 % of the limit: measure them on site` : ""}
+          {cutOff ? `; ${cutOff} with a place that reaches no exit` : ""}.
           {singles[0]
             ? ` Closing one exit at a time, the worst is ${singles[0].label}: the farthest walk ${m(singles[0].farthest)}, ${singles[0].roomsRerouted} rooms rerouted${singles[0].unreachedArea ? `, ${Math.round(singles[0].unreachedArea)} m² left with no way out` : ""}.`
             : ""}
@@ -1939,13 +1944,26 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
       </Button>
       {fine && !stale && (
         <>
-          {storeys.map((s) => (
-            <p key={s.storey} className="field__hint">
-              {(s.label || "A floor").replace(/^the/, "The")}: a wheelchair reaches {s.audit.rooms.byChair} of {s.audit.rooms.onFoot} rooms ({s.audit.rooms.turnable} with a turning circle)
-              {s.audit.rooms.byChair === 0 ? "; no lift on the graph reaches it (switch lifts on in Graph)" : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
-              {s.audit.required === 2 ? "two" : "one"} accessible way{s.audit.required === 2 ? "s" : ""} out.
-            </p>
-          ))}
+          {storeys.map((s) => {
+            const unknownEgressEntries = s.audit.egress.filter((e) => e.status === "cannot tell");
+            const unknownEgress = unknownEgressEntries.length;
+            const egressReasons = [...new Set(unknownEgressEntries.map((e) => e.reason).filter(Boolean))];
+            const egressReasonText = egressReasons.length ? `: ${egressReasons.join("; ")}` : "";
+            const uncertainRooms = s.audit.rooms.cannotTell || 0;
+            const roomReasons = s.audit.rooms.cannotTellReasons?.length
+              ? s.audit.rooms.cannotTellReasons
+              : [...new Set(s.audit.issues.filter((i) => i.severity === "medium" && i.kind.includes("(cannot tell)")).map((i) => i.kind.replace(/\s*\(cannot tell\)\s*/i, "").toLowerCase()))];
+            const roomReasonText = roomReasons.length ? `: ${roomReasons.join("; ")}` : "";
+            return (
+              <p key={s.storey} className="field__hint">
+                {(s.label || "A floor").replace(/^the/, "The")}: a wheelchair reaches {s.audit.rooms.byChair} of {s.audit.rooms.onFoot} rooms
+                {uncertainRooms ? ` (${uncertainRooms} cannot tell${roomReasonText})` : ""} ({s.audit.rooms.turnable} with a turning circle)
+                {s.audit.rooms.byChair === 0 && !uncertainRooms ? "; no lift on the graph reaches it (switch lifts on in Graph)" : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
+                {s.audit.required === 2 ? "two" : "one"} accessible way{s.audit.required === 2 ? "s" : ""} out
+                {unknownEgress ? ` (${unknownEgress} cannot tell${egressReasonText})` : ""}.
+              </p>
+            );
+          })}
           {issues.length > 0 && (
             <ul className="code-list">
               {issues
@@ -1959,7 +1977,7 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
             </ul>
           )}
           {act.length > 0 && <p className="field__hint">First changes: {act.map((a) => `${a.kind.toLowerCase()} ${a.label} (+${a.gain} room${a.gain === 1 ? "" : "s"})`).join("; ")}.</p>}
-          <Toggle label="Show it on the floors" checked={settings.accessOverlay} onChange={(accessOverlay) => setSettings({ accessOverlay })} hint="Green a wheelchair, darker where it turns; amber on foot only; red neither." />
+          <Toggle label="Show it on the floors" checked={settings.accessOverlay} onChange={(accessOverlay) => setSettings({ accessOverlay })} hint="Green a wheelchair, darker where it turns; blue cannot tell (estimated door width); amber on foot only; red neither." />
           {issues.length > 0 && (
             <Button size="sm" variant="ghost" onClick={download}>
               Download the issues (CSV)
