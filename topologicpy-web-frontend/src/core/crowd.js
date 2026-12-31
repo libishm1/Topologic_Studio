@@ -1401,12 +1401,30 @@ export function simulateCrowd(graph, opts = {}) {
     return options[options.length - 1];
   };
 
+  // The way out with the fire as it was at the last look, worked out only when
+  // someone goes by it and a place has closed since it was last worked out.
+  const closings = closes === null ? null : Float64Array.from(closes).filter((at) => at < Infinity).sort();
+  let lookedAt = -1, shutThen = -1;
+  const refreshTree = () => {
+    let lo = 0, hi = closings.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (closings[mid] <= lookedAt) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === shutThen) return;
+    ({ time: dist, next } = openTree(lookedAt));
+    shutThen = lo;
+  };
   let t = 0;
   const every = Math.max(1, Math.round(replan / dt));
   for (let step = 0; left > 0 && t < horizon; step += 1, t = step * dt) {
     // With a fire, the ways out over the places still open, now and then.
-    if (closes !== null && step > 0 && step % every === 0) ({ time: dist, next } = openTree(t));
     if (trees && step > 0 && step % every === 0) weigh(t);
+    if (closes !== null && step > 0 && step % every === 0) {
+      lookedAt = t;
+      if (!trees || order.some((i) => exitOf[i] < 0 && goal[i] < 0)) refreshTree();
+    }
     if (step % 10 === 0) sortOrder();
     for (const i of order) {
       if (exitOf[i] >= 0 || ready[i] > t + 1e-9) continue;
@@ -1529,6 +1547,7 @@ export function simulateCrowd(graph, opts = {}) {
   for (let i = 0; i < people; i += 1) if (Number.isFinite(outAt[i])) lastOut = Math.max(lastOut, outAt[i]);
   // Still inside with no open way out at the end: cut off by the fire.
   let cutOff = 0, outThroughFire = 0, afterFire = 0;
+  if (closes !== null && left > 0 && lookedAt >= 0) refreshTree();
   if (closes !== null) for (let i = 0; i < people; i += 1) {
     if (exitOf[i] < 0 && dist[at[i]] >= FIRE_PENALTY) cutOff += 1;
     // Out, but only by passing through places already untenable: not out safely.

@@ -2435,7 +2435,7 @@ export default function App() {
     const viewer = viewerRef.current;
     if (!graph) return;
     try {
-      const [{ topologicGraph, frameChange, viewerToIfc }, coordination] = await Promise.all([
+      const [{ topologicGraphBlob, frameChange, viewerToIfc }, coordination] = await Promise.all([
         import("./core/topologicExport.js"),
         viewer?.getCoordinationMatrix?.() ?? null,
       ]);
@@ -2450,7 +2450,7 @@ export default function App() {
         agentHeight: graph.agentHeight,
       };
       const origin = points.fire ? viewerToIfc(Float32Array.from(points.fire), frameChange(coordination, graph.upAxis || "y", graph.agentHeight || 0)) : null;
-      const json = topologicGraph({
+      const { blob, nodes } = topologicGraphBlob({
         graph: shape,
         coordination,
         route: path?.node_ids?.length ? path.node_ids : null,
@@ -2478,7 +2478,6 @@ export default function App() {
             : {}),
         },
       });
-      const blob = new Blob([JSON.stringify(json)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `${(file?.name || "model").replace(/\.ifc(\.gz)?$/i, "")}-topologicpy.json`;
@@ -2486,7 +2485,7 @@ export default function App() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      toast(`Exported ${Object.keys(json.vertices).length.toLocaleString()} nodes${flamescapesRun ? " with the fire's results" : ""} for TopologicPy.`, { variant: "info", ttl: 3500 });
+      toast(`Exported ${nodes.toLocaleString()} nodes${flamescapesRun ? " with the fire's results" : ""} for TopologicPy.`, { variant: "info", ttl: 3500 });
     } catch (error) {
       reportError(error, "Exporting for TopologicPy");
     }

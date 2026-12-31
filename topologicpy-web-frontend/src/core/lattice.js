@@ -390,10 +390,17 @@ function heightRanges(meshes, up) {
   return { lo, hi };
 }
 
+/** Up to this many cells (500 m x 500 m) the index lies in one flat grid; a wall drawn far from the building goes over it. */
+const FLAT_CELLS = 250000;
+
 /**
  * A uniform grid over plan segments, for edge and point queries. `owners`
  * numbers the element each segment belongs to, from 0; without it all segments
  * count as one element's.
+ *
+ * A build asks it hundreds of thousands of questions, so the segments of all
+ * cells lie in one list (`list`, cell k from start[k] to start[k + 1]) and the
+ * questions are plain loops that stop at the first answer.
  */
 export class SegmentIndex {
   constructor(segs, cell = 1.0, owners = null) {
@@ -401,53 +408,116 @@ export class SegmentIndex {
     this.owners = owners;
     this.odd = new Uint8Array(owners ? owners.reduce((m, o) => Math.max(m, o + 1), 0) : 1);
     this.cell = cell;
-    this.cells = new Map();
-    this.stamp = new Int32Array(segs.length / 4);
+    const n = Math.floor(segs.length / 4);
+    this.stamp = new Int32Array(n);
     this.tick = 0;
-    for (let s = 0; s < segs.length / 4; s += 1) {
-      const [x0, y0, x1, y1] = segs.subarray(s * 4, s * 4 + 4);
-      this.forCells(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), (k) => {
-        let list = this.cells.get(k);
-        if (!list) this.cells.set(k, (list = []));
-        list.push(s);
+    // Each segment's first and last cell in both directions.
+    const box = new Int32Array(n * 4);
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    for (let s = 0; s < n; s += 1) {
+      const o = s * 4, x0 = segs[o], y0 = segs[o + 1], x1 = segs[o + 2], y1 = segs[o + 3];
+      if (!Number.isFinite(x0 + y0 + x1 + y1)) {
+        box[o] = 1; // in no cell
+        continue;
+      }
+      box[o] = Math.floor(Math.min(x0, x1) / cell);
+      box[o + 1] = Math.floor(Math.max(x0, x1) / cell);
+      box[o + 2] = Math.floor(Math.min(y0, y1) / cell);
+      box[o + 3] = Math.floor(Math.max(y0, y1) / cell);
+      i0 = Math.min(i0, box[o]);
+      i1 = Math.max(i1, box[o + 1]);
+      j0 = Math.min(j0, box[o + 2]);
+      j1 = Math.max(j1, box[o + 3]);
+    }
+    if (i1 < i0) {
+      i0 = j0 = 0;
+      i1 = j1 = -1;
+    }
+    this.i0 = i0;
+    this.i1 = i1;
+    this.j0 = j0;
+    this.j1 = j1;
+    this.wide = i1 - i0 + 1;
+    const flat = this.wide * (j1 - j0 + 1);
+    // Cell numbers of the filled cells alone, where the flat grid would be too large.
+    this.sparse = flat > FLAT_CELLS ? new Map() : null;
+    const each = (fn) => {
+      for (let s = 0; s < n; s += 1) {
+        const o = s * 4;
+        for (let i = box[o]; i <= box[o + 1]; i += 1) for (let j = box[o + 2]; j <= box[o + 3]; j += 1) fn(i, j, s);
+      }
+    };
+    if (this.sparse) {
+      each((i, j) => {
+        const k = key(i, j);
+        if (!this.sparse.has(k)) this.sparse.set(k, this.sparse.size);
       });
     }
-    this.cx0 = Infinity;
-    this.cx1 = -Infinity;
-    for (const k of this.cells.keys()) {
-      const cx = Math.floor(k / 2 ** 21) - KEY_OFFSET;
-      if (cx < this.cx0) this.cx0 = cx;
-      if (cx > this.cx1) this.cx1 = cx;
+    const start = new Int32Array((this.sparse ? this.sparse.size : flat) + 1);
+    each((i, j) => {
+      start[this.at(i, j) + 1] += 1;
+    });
+    for (let k = 1; k < start.length; k += 1) start[k] += start[k - 1];
+    const next = start.slice(), list = new Int32Array(start[start.length - 1]);
+    each((i, j, s) => {
+      list[next[this.at(i, j)]++] = s;
+    });
+    this.start = start;
+    this.list = list;
+    // The filled cells of each row, west to east: a ray visits these, not every empty metre on the way to a far wall.
+    this.rows = null;
+    if (this.sparse) {
+      this.rows = new Map();
+      for (const k of this.sparse.keys()) {
+        const i = Math.floor(k / 2 ** 21) - KEY_OFFSET, j = (k % 2 ** 21) - KEY_OFFSET;
+        const row = this.rows.get(j);
+        if (row) row.push(i);
+        else this.rows.set(j, [i]);
+      }
+      for (const row of this.rows.values()) row.sort((a, b) => a - b);
     }
   }
 
-  forCells(x0, y0, x1, y1, fn) {
-    const c = this.cell;
-    for (let i = Math.floor(x0 / c); i <= Math.floor(x1 / c); i += 1) {
-      for (let j = Math.floor(y0 / c); j <= Math.floor(y1 / c); j += 1) fn(key(i, j));
-    }
+  /** The number of cell (i, j), which lies within the index's bounds; -1 for an empty one of a sparse index. */
+  at(i, j) {
+    if (this.sparse) return this.sparse.get(key(i, j)) ?? -1;
+    return (j - this.j0) * this.wide + i - this.i0;
   }
 
   /** Each segment near the box, once. */
   near(x0, y0, x1, y1, fn) {
-    this.tick += 1;
-    this.forCells(x0, y0, x1, y1, (k) => {
-      for (const s of this.cells.get(k) || []) {
-        if (this.stamp[s] === this.tick) continue;
-        this.stamp[s] = this.tick;
-        fn(s);
+    const { cell: c, start, list, stamp } = this;
+    const tick = (this.tick += 1);
+    const iEnd = Math.min(this.i1, Math.floor(x1 / c)), jFrom = Math.max(this.j0, Math.floor(y0 / c)), jEnd = Math.min(this.j1, Math.floor(y1 / c));
+    for (let i = Math.max(this.i0, Math.floor(x0 / c)); i <= iEnd; i += 1) {
+      for (let j = jFrom; j <= jEnd; j += 1) {
+        const k = this.at(i, j);
+        if (k < 0) continue;
+        for (let q = start[k]; q < start[k + 1]; q += 1) {
+          const s = list[q];
+          if (stamp[s] === tick) continue;
+          stamp[s] = tick;
+          fn(s);
+        }
       }
-    });
+    }
   }
 
   /** Whether the segment a-b properly crosses any outline segment; only those of elements numbered under `elements`, if given. */
   crosses(ax, ay, bx, by, elements = Infinity) {
-    let hit = false;
-    const g = this.segs, owners = this.owners;
-    this.near(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), (s) => {
-      if (!hit && (!owners || owners[s] < elements) && segmentsCross(ax, ay, bx, by, g[s * 4], g[s * 4 + 1], g[s * 4 + 2], g[s * 4 + 3])) hit = true;
-    });
-    return hit;
+    const { cell: c, start, list, segs: g, owners } = this;
+    const iEnd = Math.min(this.i1, Math.floor(Math.max(ax, bx) / c)), jFrom = Math.max(this.j0, Math.floor(Math.min(ay, by) / c)), jEnd = Math.min(this.j1, Math.floor(Math.max(ay, by) / c));
+    for (let i = Math.max(this.i0, Math.floor(Math.min(ax, bx) / c)); i <= iEnd; i += 1) {
+      for (let j = jFrom; j <= jEnd; j += 1) {
+        const k = this.at(i, j);
+        if (k < 0) continue;
+        for (let q = start[k]; q < start[k + 1]; q += 1) {
+          const s = list[q], o = s * 4;
+          if ((!owners || owners[s] < elements) && segmentsCross(ax, ay, bx, by, g[o], g[o + 1], g[o + 2], g[o + 3])) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Fraction along a-b of the first outline crossing, or Infinity. */
@@ -467,6 +537,59 @@ export class SegmentIndex {
     return best;
   }
 
+  /** Whether any outline segment lies within `reach` of (x, y). */
+  close(x, y, reach) {
+    const { cell: c, start, list, segs: g } = this;
+    const iEnd = Math.min(this.i1, Math.floor((x + reach) / c)), jFrom = Math.max(this.j0, Math.floor((y - reach) / c)), jEnd = Math.min(this.j1, Math.floor((y + reach) / c));
+    for (let i = Math.max(this.i0, Math.floor((x - reach) / c)); i <= iEnd; i += 1) {
+      for (let j = jFrom; j <= jEnd; j += 1) {
+        const k = this.at(i, j);
+        if (k < 0) continue;
+        for (let q = start[k]; q < start[k + 1]; q += 1) {
+          const o = list[q] * 4;
+          if (withinReach(x, y, g[o], g[o + 1], g[o + 2], g[o + 3], reach)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** The elements whose outline the ray from (x, y) to the east or west crosses an odd number of times. */
+  oddTo(x, y, east) {
+    const { cell: c, start, list, stamp, segs: g, owners, odd } = this;
+    const j = Math.floor(y / c);
+    if (j < this.j0 || j > this.j1) return NONE;
+    const tick = (this.tick += 1);
+    const met = [];
+    const visit = (k) => {
+      for (let q = start[k]; q < start[k + 1]; q += 1) {
+        const s = list[q], o = s * 4;
+        const y0 = g[o + 1], y1 = g[o + 3];
+        if (y0 > y === y1 > y || stamp[s] === tick) continue;
+        stamp[s] = tick;
+        const x0 = g[o], x1 = g[o + 2];
+        if (x0 + ((y - y0) * (x1 - x0)) / (y1 - y0) > x !== east) continue;
+        const e = owners ? owners[s] : 0;
+        met.push(e);
+        odd[e] ^= 1;
+      }
+    };
+    const i = Math.floor(x / c);
+    if (this.rows) {
+      for (const w of this.rows.get(j) || NONE) if (east ? w >= i : w <= i) visit(this.at(w, j));
+    } else {
+      const from = this.at(Math.max(this.i0, east ? i : this.i0), j), to = this.at(Math.min(this.i1, east ? this.i1 : i), j);
+      for (let k = from; k <= to; k += 1) visit(k);
+    }
+    if (!met.length) return NONE;
+    const out = [];
+    for (const e of met) {
+      if (odd[e]) out.push(e);
+      odd[e] = 0;
+    }
+    return out;
+  }
+
   /**
    * Whether (x, y) is inside a closed outline: one element's outline crossed
    * an odd number of times on the ray along +x and on the ray along -x. Only
@@ -479,38 +602,16 @@ export class SegmentIndex {
    * two walls that overlap are still solid where they do.
    */
   inside(x, y, reach = 0.6) {
-    let near = false;
-    const g = this.segs;
-    this.near(x - reach, y - reach, x + reach, y + reach, (s) => {
-      if (!near && distanceToSegment(x, y, [[g[s * 4], g[s * 4 + 1]], [g[s * 4 + 2], g[s * 4 + 3]]]) <= reach) near = true;
-    });
-    if (!near) return false;
-    const { cell: c, owners, odd } = this;
+    if (!this.close(x, y, reach)) return false;
     // Elements crossed oddly to one side: few, and mostly none, so the far
     // ray is rarely needed.
-    const oddTo = (east) => {
-      const met = [];
-      this.near(east ? x : Math.min(x, this.cx0 * c), y, east ? Math.max(x, (this.cx1 + 1) * c) : x, y, (s) => {
-        const x0 = g[s * 4], y0 = g[s * 4 + 1], x1 = g[s * 4 + 2], y1 = g[s * 4 + 3];
-        if (y0 > y === y1 > y) return;
-        const xi = x0 + ((y - y0) * (x1 - x0)) / (y1 - y0);
-        if (xi > x !== east) return;
-        const o = owners ? owners[s] : 0;
-        met.push(o);
-        odd[o] ^= 1;
-      });
-      return met.filter((o) => {
-        const was = odd[o];
-        odd[o] = 0;
-        return was;
-      });
-    };
-    const east = oddTo(true);
+    const east = this.oddTo(x, y, true);
     if (!east.length) return false;
-    const west = oddTo(false);
-    return west.some((o) => east.includes(o));
+    const west = this.oddTo(x, y, false);
+    return west.some((e) => east.includes(e));
   }
 }
+const NONE = Object.freeze([]);
 
 // ---------------------------------------------------------------- linking
 
@@ -524,17 +625,21 @@ export class SegmentIndex {
 function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
   const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
   const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+  if (!((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))) return false;
   const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
   const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
-  const opposite = (u, v) => (u > 0 && v < 0) || (u < 0 && v > 0);
-  return opposite(d1, d2) && opposite(d3, d4);
+  return (d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0);
 }
 
-function distanceToSegment(px, py, [[x0, y0], [x1, y1]]) {
+/** Whether (px, py) lies within `reach` of the segment. The root is taken only where squaring could round the other way. */
+function withinReach(px, py, x0, y0, x1, y1, reach) {
   const vx = x1 - x0, vy = y1 - y0;
   const len2 = vx * vx + vy * vy;
   const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - x0) * vx + (py - y0) * vy) / len2)) : 0;
-  return Math.hypot(px - (x0 + t * vx), py - (y0 + t * vy));
+  const dx = px - (x0 + t * vx), dy = py - (y0 + t * vy);
+  const d2 = dx * dx + dy * dy, r2 = reach * reach;
+  if (Math.abs(d2 - r2) > 1e-9 * r2) return d2 < r2;
+  return Math.hypot(dx, dy) <= reach;
 }
 
 /**
@@ -1040,15 +1145,31 @@ export function buildLatticeGraph({
   const pairKey = (a, b) => (a < b ? a * 4294967296 + b : b * 4294967296 + a);
   const linked = new Set();
   for (let e = 0; e < edges.length; e += 2) linked.add(pairKey(edges[e], edges[e + 1]));
+  // The lattice's and the stairs' nodes by 2 m of plan, so a door asks those near it and not the whole building's.
+  const byPlan = new Map();
+  const planCell = (v) => Math.floor(v / 2);
+  for (let n = 0; n < stairBase + patches.length; n += 1) {
+    if (n === count) n = stairBase; // skip the wall-face nodes in between
+    if (n >= stairBase + patches.length) break;
+    const k = key(planCell(points[n * 3 + h0]), planCell(points[n * 3 + h1]));
+    const list = byPlan.get(k);
+    if (list) list.push(n);
+    else byPlan.set(k, [n]);
+  }
+  const nodesNear = (x, y, reach) => {
+    const out = [];
+    for (let i = planCell(x - reach); i <= planCell(x + reach); i += 1) {
+      for (let j = planCell(y - reach); j <= planCell(y + reach); j += 1) for (const n of byPlan.get(key(i, j)) || NONE) out.push(n);
+    }
+    return out.sort((a, b) => a - b);
+  };
   for (const [dx, dy, dlow, ux, uy, width, itemId] of doorPoints) {
     const report = { x: dx, y: dy, sill: dlow, width, itemId: itemId ?? null, node: -1, added: false, sides: [0, 0] };
     doorReport.push(report);
     const nx = -uy, ny = ux;
     const half = Math.max(width / 2, s / 2) + 1e-6;
     const local = [];
-    for (let n = 0; n < stairBase + patches.length; n += 1) {
-      if (n === count) n = stairBase; // skip the wall-face nodes in between
-      if (n >= stairBase + patches.length) break;
+    for (const n of nodesNear(dx, dy, Math.hypot(half, 1.0 + s) + 0.01)) {
       if (Math.abs(heights[n] - dlow) > maxEdgeRise + 0.05) continue;
       const rx = points[n * 3 + h0] - dx, ry = points[n * 3 + h1] - dy;
       const along = rx * ux + ry * uy, across = rx * nx + ry * ny;

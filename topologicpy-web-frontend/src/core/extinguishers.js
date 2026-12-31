@@ -805,6 +805,21 @@ export function layoutExtinguishers(graph, opts = {}) {
     touched.length = 0;
   };
 
+  // The places a unit at a node would reach. The choice below asks for the same
+  // nodes over and over, and only which of these are still uncovered changes.
+  const reaches = new Map();
+  const reachOf = (c) => {
+    let list = reaches.get(c);
+    if (!list) {
+      const found = [];
+      ball(c, (v) => {
+        if (isPlace[v]) found.push(v);
+      });
+      reaches.set(c, (list = Int32Array.from(found)));
+    }
+    return list;
+  };
+
   const covered = new Uint8Array(n);
   const sites = [];
   const storeys = [];
@@ -824,22 +839,20 @@ export function layoutExtinguishers(graph, opts = {}) {
     const take = (c, reason) => {
       chosen.push(c);
       sites.push({ node: c, position: [P[c * 3], P[c * 3 + 1], P[c * 3 + 2]], storey: s, rating: nA, reason });
-      ball(c, (v) => {
-        if (isPlace[v] && !covered[v]) {
-          covered[v] = 1;
-          uncovered -= 1;
-        }
-      });
+      for (const v of reachOf(c)) {
+        if (covered[v]) continue;
+        covered[v] = 1;
+        uncovered -= 1;
+      }
     };
     // Lazy greedy over a candidate list: priority -gain M + rank, rank by exit.
     const greedy = (list, reason) => {
       const order = list.slice().sort(byExit);
       const M = order.length + 1;
       const gain = (c) => {
+        const list = reachOf(c);
         let g = 0;
-        ball(c, (v) => {
-          if (isPlace[v] && !covered[v]) g += 1;
-        });
+        for (let k = 0; k < list.length; k += 1) if (!covered[list[k]]) g += 1;
         return g;
       };
       const queue = new Heap();
@@ -867,6 +880,7 @@ export function layoutExtinguishers(graph, opts = {}) {
       greedy(extra, "fallback");
     }
     const fallback = chosen.length - fromCover;
+    reaches.clear(); // no other storey asks for them
     // The count rule: add at the place farthest from the units placed.
     const area = Number.isFinite(areas?.[s]) ? areas[s] : places.length * spacing * spacing;
     const needed = requiredCount(area, H.id, nA);

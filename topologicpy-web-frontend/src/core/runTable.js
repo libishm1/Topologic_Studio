@@ -15,7 +15,20 @@
 import { extinction, limitingCriterion, obscuration, opticalDensity, tenabilityTracker } from "./tenability.js";
 
 const KINDS = ["floor", "stair", "door"];
-const f = (x, digits) => (Number.isFinite(x) ? Number(x.toFixed(digits)).toString() : "");
+const TENS = [1, 10, 100, 1e3, 1e4, 1e5];
+/** x to so many digits, without trailing zeros; "" for a value that is not there. */
+const exact = (x, digits) => (Number.isFinite(x) ? Number(x.toFixed(digits)).toString() : "");
+/**
+ * The same text, faster: the nearest whole number over a power of ten is the
+ * double that text reads as. Near a tie, where toFixed looks at the digits
+ * behind it, and for large values, the exact way.
+ */
+const f = (x, digits) => {
+  if (x === 0) return "0";
+  const scaled = x * TENS[digits], whole = Math.round(scaled);
+  if (!(Math.abs(scaled) < 1e9) || Math.abs(Math.abs(scaled - whole) - 0.5) < 1e-6) return exact(x, digits);
+  return `${whole / TENS[digits]}`;
+};
 
 /**
  * The table's text in chunks (one per frame, header first), so a large run
@@ -33,31 +46,64 @@ export function* runTableChunks({ frames, frameSeconds, n, points, kinds }, opts
   columns.push("co_ppm", "fed_asphyxiant", "fed_heat", "tenability_index", "limiting");
   yield `${columns.join(",")}\n`;
   const tracker = tenabilityTracker(n, opts);
-  const place = Array.from({ length: n }, (_, v) => `${f(points[v * 3], 3)},${f(points[v * 3 + 1], 3)},${f(points[v * 3 + 2], 3)},${KINDS[kinds?.[v] ?? 0] ?? "floor"}`);
+  const place = Array.from({ length: n }, (_, v) => `${v},${f(points[v * 3], 3)},${f(points[v * 3 + 1], 3)},${f(points[v * 3 + 2], 3)},${KINDS[kinds?.[v] ?? 0] ?? "floor"}`);
+  const reading = { T: 0, vis: 0, fedGas: 0, fedHeat: 0 };
   for (let k = 0; k < frames.length; k += 1) {
     const frame = frames[k];
-    const time = Number.isFinite(frame.time) ? frame.time : (k + 1) * frameSeconds;
+    const time = f(Number.isFinite(frame.time) ? frame.time : (k + 1) * frameSeconds, 2);
     const ti = tracker.step(frame, frameSeconds / 60);
-    const rows = new Array(n);
+    let rows = "";
     for (let v = 0; v < n; v += 1) {
-      let row = `${v},${place[v]},${f(time, 2)},${f(frame.T[v], 2)},${f(frame.vis[v], 2)}`;
+      rows += `${place[v]},${time},${f(frame.T[v], 2)},${f(frame.vis[v], 2)}`;
       if (extras) {
         const soot = frame.soot[v];
-        row += `,${f(soot, 3)},${f(extinction(soot), 4)},${f(obscuration(soot), 2)},${f(opticalDensity(soot), 4)},${f(frame.co2[v], 3)},${f(frame.o2[v], 3)}`;
+        rows += `,${f(soot, 3)},${f(extinction(soot), 4)},${f(obscuration(soot), 2)},${f(opticalDensity(soot), 4)},${f(frame.co2[v], 3)},${f(frame.o2[v], 3)}`;
       }
-      const limiting = limitingCriterion({ T: frame.T[v], vis: frame.vis[v], fedGas: tracker.fedGas[v], fedHeat: tracker.fedHeat[v] }, opts);
-      row += `,${f(frame.co[v], 1)},${f(tracker.fedGas[v], 5)},${f(tracker.fedHeat[v], 5)},${f(ti[v], 4)},${limiting}`;
-      rows[v] = row;
+      reading.T = frame.T[v];
+      reading.vis = frame.vis[v];
+      reading.fedGas = tracker.fedGas[v];
+      reading.fedHeat = tracker.fedHeat[v];
+      rows += `,${f(frame.co[v], 1)},${f(reading.fedGas, 5)},${f(reading.fedHeat, 5)},${f(ti[v], 4)},${limitingCriterion(reading, opts)}\n`;
     }
-    yield `${rows.join("\n")}\n`;
+    yield rows;
   }
 }
 
-/** The table as a Blob, gzipped where the browser can (CompressionStream), with its file extension. */
+/** Lets the page draw and answer between two pieces of work. A message, as timers wait a second each in a hidden tab. */
+function breather() {
+  const { port1, port2 } = new MessageChannel();
+  let go = null;
+  port1.onmessage = () => go();
+  return {
+    rest: () => new Promise((resolve) => {
+      go = resolve;
+      port2.postMessage(0);
+    }),
+    close: () => port1.close(),
+  };
+}
+
+/**
+ * The table as a Blob, gzipped where the browser can (CompressionStream), with
+ * its file extension. A frame's text at a time goes into the compressor and the
+ * page gets a turn after each: held whole, a large run's table is hundreds of
+ * megabytes and one long freeze.
+ */
 export async function runTableBlob(run, opts = {}) {
-  const parts = [...runTableChunks(run, opts)];
-  const csv = new Blob(parts, { type: "text/csv" });
-  if (typeof CompressionStream === "undefined") return { blob: csv, extension: "csv" };
-  const gz = await new Response(csv.stream().pipeThrough(new CompressionStream("gzip"))).blob();
-  return { blob: gz, extension: "csv.gz" };
+  const chunks = runTableChunks({ ...run, frames: run.frames.slice() }, opts);
+  if (typeof CompressionStream === "undefined") return { blob: new Blob([...chunks], { type: "text/csv" }), extension: "csv" };
+  const encoder = new TextEncoder(), pause = breather();
+  const text = new ReadableStream({
+    async pull(controller) {
+      await pause.rest();
+      const { value, done } = chunks.next();
+      if (done) controller.close();
+      else controller.enqueue(encoder.encode(value));
+    },
+  });
+  try {
+    return { blob: await new Response(text.pipeThrough(new CompressionStream("gzip"))).blob(), extension: "csv.gz" };
+  } finally {
+    pause.close();
+  }
 }

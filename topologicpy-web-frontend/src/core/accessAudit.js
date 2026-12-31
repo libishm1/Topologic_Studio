@@ -23,7 +23,7 @@
  *   handrails (1009.3.2); its enclosure and an elevator's standby power are
  *   not read.
  */
-import { cellsNear, gridField, opening } from "./floorRaster.js";
+import { cellsNear, gridField, gridReach, opening } from "./floorRaster.js";
 import { edt } from "./floorRaster.js";
 
 /**
@@ -679,8 +679,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       waive = new Uint8Array(R.w * R.h);
       for (const c of state.ramps) for (const k of cellsNear(R, ...centre(c), 1.0, R.walk).cells) waive[k] = 1;
     }
-    const field = gridField(R, waysIn(m, state.doors), { passable: m, ...rule, waive });
-    return roomsReached(R, field.dist);
+    return roomsReached(R, gridReach(R, waysIn(m, state.doors), { passable: m, ...rule, waive }));
   };
   let base = byChairOpt.size;
   for (let round = 0; round < actRounds && candidates.length; round += 1) {

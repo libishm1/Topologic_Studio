@@ -231,7 +231,13 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
   // neighbours of nodes that have had a value need the link loop; the others
   // (nodes the exits do not reach yet, or at all) keep Infinity.
   const live = Uint8Array.from(isExit), reached = new Uint8Array(n);
-  for (let j = J; j >= 0; j -= 1) {
+  // By the closing times alone no one leaves v after hard[v] and gets out, so
+  // later layers have no value there; the loop ends once every place that can
+  // have an answer has it. A hair later, for rounding in either sum.
+  const hard = escapeDeadlines(graph, { exits, untenable: closes, speed, blocked });
+  let unanswered = 0;
+  for (let v = 0; v < n; v += 1) if (hard[v] > 0) unanswered += 1;
+  for (let j = J; j >= 0 && unanswered > 0; j -= 1) {
     const t = j * delta;
     const row = (j % R) * n;
     // Most links start and end inside one forecast frame: then the dose is
@@ -257,7 +263,7 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
       // either: its ring slots are still Infinity, and so is the answer.
       if (!live[v]) continue;
       let value = Infinity;
-      if (leave < closes[v]) {
+      if (leave < closes[v] && t < hard[v] + 1e-6) {
         if (isExit[v]) value = 0;
         else {
           const rv = rate[base + v];
@@ -286,7 +292,10 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
       // grows with t, so the good departures still form an interval from 0.
       if (deadline[v] === -Infinity && value < Infinity) {
         const stood = standFrom !== null && t > standFrom ? linkDose(forecast, v, v, standFrom, t) : 0;
-        if ((value + stood) * (1 + 1e-9) <= limit) deadline[v] = t;
+        if ((value + stood) * (1 + 1e-9) <= limit) {
+          deadline[v] = t;
+          unanswered -= 1;
+        }
       }
     }
   }

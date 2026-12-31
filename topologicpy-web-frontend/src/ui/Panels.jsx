@@ -10,14 +10,14 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 
 import { graphIsSplit, reachablePct } from "../core/graph.js";
-import { describeExcludedSpaces } from "../core/outdoorSpaces.js";
+import { describeExcludedSpaces } from "../core/excludedSpaces.js";
 import { gridText, lostFloorText } from "../core/lostFloor.js";
 import { everyDoorExternal } from "../core/exitEvidence.js";
 import { closingText, criticalText } from "../core/shutDoors.js";
 import { RL_MAX_STEPS } from "../core/rl.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
-import { CROWD_COLOURS } from "../viewer/crowd.js";
+import { CROWD_COLOURS } from "../viewer/crowdColours.js";
 import { afterFireText } from "../core/afterFire.js";
 import { comparisonFacts } from "../core/engineCompare.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";

@@ -8,7 +8,7 @@ import { astar, astarToAny, componentLabels, snap } from "./route.js";
 import { farthestFromExits, guidedOrigin } from "./guided.js";
 import { graphIsSplit, reachablePct } from "./graph.js";
 import { lostFloorText } from "./lostFloor.js";
-import { describeExcludedSpaces } from "./outdoorSpaces.js";
+import { describeExcludedSpaces } from "./excludedSpaces.js";
 import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "./wallMaterials.js";

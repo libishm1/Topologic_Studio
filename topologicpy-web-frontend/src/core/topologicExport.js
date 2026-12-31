@@ -83,20 +83,8 @@ export function viewerToIfc(points, change) {
   return out;
 }
 
-/**
- * The graph, and what a run found on it, as TopologicPy graph JSON.
- *
- * @param {object} args
- *   graph         the walkable graph: points (viewer frame, lifted), edges (pairs), kinds, upAxis, agentHeight
- *   coordination  the model's coordination matrix (ViewerManager.getCoordinationMatrix), or null
- *   route         node indices of the route on screen, start to exit, or null
- *   frames        a Flamescapes run's frames ({time, T, vis, co, hrr}), or null
- *   burning       the graph fire models' burning nodes at the end of the run, or null
- *   tenability    {untenableC, smoke, visibilityLimit, fedCrit, doseForm}: when a node counts as untenable
- *                 (doseForm "purser": the asphyxiant dose as FDS integrates it, and the graph says so)
- *   properties    anything else the graph should carry (file, fire model, settings)
- */
-export function topologicGraph({ graph, coordination = null, route = null, frames = null, burning = null, tenability = {}, properties = {} }) {
+/** What both forms below are made of: the graph's properties, and each vertex and edge when asked for. */
+function graphParts({ graph, coordination = null, route = null, frames = null, burning = null, tenability = {}, properties = {} }) {
   const lift = graph.agentHeight || 0;
   const change = frameChange(coordination, graph.upAxis || "y", lift);
   const ifc = viewerToIfc(graph.points, change);
@@ -119,8 +107,7 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
     });
   }
 
-  const vertices = {};
-  for (let v = 0; v < n; v += 1) {
+  const vertex = (v) => {
     const entry = {
       x: round(ifc[v * 3], 4),
       y: round(ifc[v * 3 + 1], 4),
@@ -160,18 +147,17 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
       entry.fed_asphyxiant = round(tracker.fedGas[v], 5);
       entry.fed_heat = round(tracker.fedHeat[v], 5);
     }
-    vertices[`Vertex_${v}`] = entry;
-  }
+    return entry;
+  };
 
-  const edges = {};
-  const E = graph.edges.length / 2;
-  let exportedEdges = 0;
-  for (let e = 0; e < E; e += 1) {
-    if (graph.blocked?.[e]) continue;
+  const kept = [];
+  for (let e = 0; e < graph.edges.length / 2; e += 1) if (!graph.blocked?.[e]) kept.push(e);
+  const edge = (k) => {
+    const e = kept[k];
     const a = graph.edges[e * 2], b = graph.edges[e * 2 + 1];
     const ka = KIND_NAMES[graph.kinds?.[a] ?? 0] || "floor", kb = KIND_NAMES[graph.kinds?.[b] ?? 0] || "floor";
     const length = Math.hypot(ifc[a * 3] - ifc[b * 3], ifc[a * 3 + 1] - ifc[b * 3 + 1], ifc[a * 3 + 2] - ifc[b * 3 + 2]);
-    edges[`Edge_${exportedEdges}`] = {
+    return {
       source: `Vertex_${a}`,
       target: `Vertex_${b}`,
       src: a,
@@ -180,10 +166,13 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
       length_m: round(length, 4),
       on_route: onRoute.has(a) && onRoute.has(b) && Math.abs(onRoute.get(a) - onRoute.get(b)) === 1 ? 1 : 0,
     };
-    exportedEdges += 1;
-  }
+  };
 
   return {
+    n,
+    vertex,
+    edgeCount: kept.length,
+    edge,
     properties: {
       generator: "Topologic Studio",
       frame: change.exact
@@ -191,7 +180,7 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
         : "IFC axes, metres, Z up, at floor level; the model's coordination matrix was not available, so positions are relative to web-ifc's origin, not the IFC world",
       agent_height_m: round(lift, 3),
       vertex_count: n,
-      edge_count: exportedEdges,
+      edge_count: kept.length,
       ...(K
         ? {
             frame_times_s: frames.map((f) => round(f.time, 2)),
@@ -212,7 +201,50 @@ export function topologicGraph({ graph, coordination = null, route = null, frame
         : {}),
       ...properties,
     },
-    vertices,
-    edges,
   };
+}
+
+/**
+ * The graph, and what a run found on it, as TopologicPy graph JSON.
+ *
+ * @param {object} args
+ *   graph         the walkable graph: points (viewer frame, lifted), edges (pairs), kinds, upAxis, agentHeight
+ *   coordination  the model's coordination matrix (ViewerManager.getCoordinationMatrix), or null
+ *   route         node indices of the route on screen, start to exit, or null
+ *   frames        a Flamescapes run's frames ({time, T, vis, co, hrr}), or null
+ *   burning       the graph fire models' burning nodes at the end of the run, or null
+ *   tenability    {untenableC, smoke, visibilityLimit, fedCrit, doseForm}: when a node counts as untenable
+ *                 (doseForm "purser": the asphyxiant dose as FDS integrates it, and the graph says so)
+ *   properties    anything else the graph should carry (file, fire model, settings)
+ */
+export function topologicGraph(args) {
+  const { properties, n, vertex, edgeCount, edge } = graphParts(args);
+  const vertices = {}, edges = {};
+  for (let v = 0; v < n; v += 1) vertices[`Vertex_${v}`] = vertex(v);
+  for (let k = 0; k < edgeCount; k += 1) edges[`Edge_${k}`] = edge(k);
+  return { properties, vertices, edges };
+}
+
+/**
+ * The same graph as a JSON file, its text put together a megabyte at a time:
+ * with a run's readings on every vertex, the whole object and its text at once
+ * took several times the file's size in memory.
+ *
+ * @returns {{blob: Blob, nodes: number}}
+ */
+export function topologicGraphBlob(args) {
+  const { properties, n, vertex, edgeCount, edge } = graphParts(args);
+  const encoder = new TextEncoder(), pieces = [];
+  let text = `{"properties":${JSON.stringify(properties)},"vertices":{`;
+  const add = (more) => {
+    text += more;
+    if (text.length < 2 ** 20) return;
+    pieces.push(encoder.encode(text));
+    text = "";
+  };
+  for (let v = 0; v < n; v += 1) add(`${v ? "," : ""}"Vertex_${v}":${JSON.stringify(vertex(v))}`);
+  add('},"edges":{');
+  for (let k = 0; k < edgeCount; k += 1) add(`${k ? "," : ""}"Edge_${k}":${JSON.stringify(edge(k))}`);
+  pieces.push(encoder.encode(`${text}}}`));
+  return { blob: new Blob(pieces, { type: "application/json" }), nodes: n };
 }
