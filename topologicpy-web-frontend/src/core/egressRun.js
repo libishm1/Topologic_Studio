@@ -156,6 +156,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
   const statedFlags = opts.doorSizesStated || null;
   const pairWidths = opts.doorPairWidth || null;
   const pairFrames = opts.doorPairFrame || null;
+  const doubts = opts.doorDoubts || {};
   const storeys = [];
   const nodeWidth = new Float32Array(n);
   const images = [];
@@ -207,7 +208,9 @@ export function runFine(graph, opts, geometry, roomList, names) {
       const kind = base.groups[g].kind === "door" ? "exit" : "stair";
       const rx = P[v * 3 + ha], ry = P[v * 3 + hb];
       const pt = kind === "stair" ? walkToBody(R, s, v, rx, ry) : { x: rx, y: ry };
-      ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind, viaDoors: pt.viaDoors || [] });
+      // An exit is passed through its own door, which must be wide enough like any other.
+      const own = kind === "exit" && kinds[v] === KIND_DOOR ? [v] : [];
+      ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind, viaDoors: [...(pt.viaDoors || []), ...own] });
     });
     const sources = ways.map((w) => ({ ...cellsNear(R, w.x, w.y, 0.75, R.body), id: w.g }));
     const field = gridField(R, sources, { passable: R.body, levelChange: 0.35 });
@@ -254,6 +257,7 @@ export function runFine(graph, opts, geometry, roomList, names) {
           sizesStated: Boolean(statedFlags && statedFlags[v]),
           pairWidth: pairWidths && pairWidths[v] > 0 ? pairWidths[v] : null,
           pairFrame: pairFrames && pairFrames[v] > 0 ? pairFrames[v] : null,
+          doubt: doubts[v] || null,
           label: opts.doorNames?.[v] || null,
           node: v,
         });

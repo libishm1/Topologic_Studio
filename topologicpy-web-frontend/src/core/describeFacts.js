@@ -156,7 +156,7 @@ function factLines(s, { roomNames, storeyLines }) {
         ".",
     );
     const assumed = (s.graph?.cores || []).filter((c) => c.kind === "stair" && c.linked > 0).length;
-    if (assumed) lines.push(`Stairs without modelled treads: ${assumed}, walked along an assumed line.`);
+    if (assumed) lines.push(`Stairs with no treads that join the floors: ${assumed}, walked along an assumed line.`);
     // Spaces left out of the floor (core/outdoorSpaces.js).
     const outside = s.graph?.outdoorSpaces || [];
     if (outside.length) {
@@ -194,9 +194,9 @@ function factLines(s, { roomNames, storeyLines }) {
     };
     for (const x of eg.storeys.slice(0, storeyLines)) {
       const reached = x.unreached < x.places;
-      const ways = x.discharge ? `${x.exits} exit${x.exits === 1 ? "" : "s"} (doors out of the building, or stairs down)` : `${x.exits} stair${x.exits === 1 ? "" : "s"} to leave by`;
+      const ways = x.discharge ? `${x.exits} exit${x.exits === 1 ? "" : "s"} (doors out of the building, or stairs down)` : x.ramps ? `${x.exits} way${x.exits === 1 ? "" : "s"} to leave by (${x.ramps === 1 ? "a ramp" : `${x.ramps} ramps`} among them)` : `${x.exits} stair${x.exits === 1 ? "" : "s"} to leave by`;
       lines.push(
-        `${nameOf(x)} (floor at ${round(ifcHeight(x), 1)} m${x.discharge ? ", with doors out of the building" : ""}): ` +
+        `${x.building ? `Building ${x.building}, ` : ""}${nameOf(x)} (floor at ${round(ifcHeight(x), 1)} m${x.discharge ? ", with doors out of the building" : ""}): ` +
           (reached ? `${ways}; the longest walk to one is ${round(x.maxTravel, 1)} m` : "no place reaches a way out on the graph") +
           (reached && x.unreached ? `; ${x.unreached} of ${x.places} places reach none on the graph (often a door or stair the model lacks)` : "") +
           verdict(x) +
@@ -228,6 +228,8 @@ function factLines(s, { roomNames, storeyLines }) {
         `Code check (run by the user): as an office (Group B), each limit the stricter of SBC 801-CR-2018 and IBC 2021, ${eg.building?.sprinklered ? "with" : "without"} sprinklers; ` +
           `walking limit ${round(eg.limit, 2)} m; ${eg.building?.highRise ? "a high-rise building" : eg.building?.highRiseOpen ? "it may be a high-rise building" : "not a high-rise building"}; exit door widths ${eg.doors?.status}: ${eg.doors?.text}.`,
       );
+      const water = eg.building?.sprinklers;
+      if (water && water.status !== "n/a") lines.push(`Code check, sprinklers: ${VERDICT[water.status]}: ${water.text}.`);
     }
   }
   if (s.route) {

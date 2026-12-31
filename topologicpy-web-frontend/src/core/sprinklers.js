@@ -51,6 +51,7 @@
 
 import { EGRESS_B, storeysOf } from "./codeCheck.js";
 import { VOID_NAME } from "./spaceFloors.js";
+import { HIGH_RISE_RULE, TALL } from "./tallBuilding.js";
 
 /** Both codes require NFPA 13; every placement check carries this. */
 const CODES = "SBC 801-CR-2018 903.3.1.1 and IBC 2021 903.3.1.1: installed to NFPA 13 (editions by reference: 2013 through IFC 2015, 2019 in IBC 2021)";
@@ -2552,17 +2553,10 @@ export function sprinklersFromIfc(records, positions, { hazard = "light", rooms 
 
 // ------------------------------------------------------------------ where sprinklers are required
 
-const TALL = Object.freeze({
-  sbc: 17,
-  ibc: 16.764,
-  occupants: 30,
-  clause:
-    "SBC 801-CR-2018 903.2.11.3: a storey with 30 or more occupants 17 m or more above the lowest Civil Defense vehicle access; IBC 2021 903.2.11.3: 55 ft (16.764 m) or more above the lowest fire department vehicle access (open parking structures and Group F-2 excepted)",
-});
 const GROUP_R = "SBC 801-CR-2018 903.2.8; IBC 2021 903.2.8: sprinklers throughout every building with a Group R fire area";
 const STANDARD_R =
   "SBC 801-CR-2018 903.3.1.2: NFPA 13R for Group R up to four storeys and 18 m; IBC 2021 903.3.1.2: up to 4 stories and 60 ft (18.288 m) above grade plane, with the highest story's floor at most 30 ft (9.144 m) above the lowest fire department vehicle access";
-const HIGH_RISE = `${EGRESS_B.highRise.clause}; IBC 2021 403.3: sprinklers throughout a high-rise building (SBC 201 not read)`;
+const HIGH_RISE = `${EGRESS_B.highRise.clause}; ${HIGH_RISE_RULE}`;
 const A3 =
   "SBC 801-CR-2018 903.2.1.3: Group A-3 fire areas over 1,115 m², with 300 or more occupants, or on a floor other than the level of exit discharge (exception: detached mosques of Type I or II construction); IBC 2021 903.2.1.3: the same, without that exception";
 const GROUP_E =

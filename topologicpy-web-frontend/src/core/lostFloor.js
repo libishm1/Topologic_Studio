@@ -134,11 +134,13 @@ export function lostFloor(parts, { wallsAt, overhead, inRoom, minHeadroom = 2, r
   for (const { at, area, why } of parts) {
     if (!(area >= LOST_FLOOR_M2) || !at.length) continue;
     const step = Math.max(1, Math.floor(at.length / most));
-    let seen = 0, walled = 0, low = 0, room = 0, height = 0;
+    let seen = 0, walled = 0, low = 0, room = 0, height = 0, sx = 0, sy = 0;
     for (let k = 0; k < at.length; k += step) {
       const [x, y, h] = at[k];
       seen += 1;
       height += h;
+      sx += x;
+      sy += y;
       const over = overhead(x, y, h);
       if (Number.isFinite(over) && over - h < minHeadroom) low += 1;
       if (inRoom(x, y, h)) room += 1;
@@ -148,7 +150,7 @@ export function lostFloor(parts, { wallsAt, overhead, inRoom, minHeadroom = 2, r
       if (sides >= 3) walled += 1;
     }
     if (low * 2 >= seen || (walled * 2 < seen && room * 2 < seen)) continue;
-    out.push({ height: height / seen, area, why, walled: walled / seen, inRoom: room / seen });
+    out.push({ height: height / seen, area, why, walled: walled / seen, inRoom: room / seen, x: sx / seen, y: sy / seen });
   }
   return out.sort((a, b) => b.height - a.height);
 }

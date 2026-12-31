@@ -850,7 +850,13 @@ export function lod1FromJsonFiles(jsons) {
  *     A LineString runs jamb to jamb: its middle is the door and its length
  *     the width when none is given. rooms: [idA, idB], null for the outside;
  *     without it, the rooms whose outlines pass within 0.3 m of the door.
- *     "exit" is a final exit to the street.
+ *     A room is given by its id, or by its name; the nearest one where a room
+ *     is drawn in parts. A name that is no room of the plan is said, and the
+ *     door joins the rooms it stands between; it is not read as the outside.
+ *     "exit" is a final exit to the street. A plan that marks none has its
+ *     street doors found as in an IFC with no flags (ifcSemantics.js
+ *     exitDoors). Features of any other kind (windows, columns) are left out,
+ *     and said.
  *
  *   Stairs and lifts: Point or LineString features.
  *     properties: {level, kind: "stair" | "lift" | "ramp", toLevel?, levels?, width?, rooms?}
@@ -936,8 +942,27 @@ export function parseGeoJSONPlan(fc) {
     for (const r of rooms) if (r.level === level && pointInRoom(x, y, r) && (!best || r.area < best.area)) best = r;
     return best;
   };
+  // How far a room's outline passes from a point.
+  const gap = (r, [x, y]) => {
+    let d = Infinity;
+    for (const rr of [r.footprint, ...r.holes]) for (let k = 0; k < rr.length; k += 1) d = Math.min(d, toSegment(x, y, rr[k], rr[(k + 1) % rr.length]).d);
+    return d;
+  };
+  // A room as a door names it: by id, else the nearest of its parts (A#1, A#2), else by name.
+  const roomCalled = (said, at, level) => {
+    const name = String(said).trim();
+    if (byId.has(name)) return byId.get(name);
+    const called = rooms.filter((r) => r.level === level && (r.id.startsWith(`${name}#`) || String(r.name).trim() === name));
+    return called.reduce((a, b) => (!a || gap(b, at) < gap(a, at) ? b : a), null);
+  };
+  const unread = new Map();
   for (const { i, g, p } of openings) {
-    const kind = String(p.kind || "door").toLowerCase();
+    const kind = planKind(p.kind);
+    if (!kind) {
+      const said = String(p.kind).trim();
+      unread.set(said, (unread.get(said) || 0) + 1);
+      continue;
+    }
     const pts = g.type === "Point" ? [g.coordinates] : g.coordinates;
     if (!pts?.length || !pts.every((q) => Number.isFinite(Number(q?.[0])) && Number.isFinite(Number(q?.[1])))) {
       warnings.push(`Feature ${i}: no coordinates; left out.`);
@@ -998,17 +1023,26 @@ export function parseGeoJSONPlan(fc) {
     }
     // A door or opening: its rooms given, else those whose outline passes near it.
     let pair;
-    if (Array.isArray(p.rooms)) pair = [p.rooms[0], p.rooms[1]].map((r) => (r === null || r === undefined ? null : byId.get(String(r)) || null));
-    else {
-      const near = [];
-      for (const r of rooms) {
-        if (r.level !== level) continue;
-        let d = Infinity;
-        for (const rr of [r.footprint, ...r.holes]) for (let k = 0; k < rr.length; k += 1) d = Math.min(d, toSegment(mid[0], mid[1], rr[k], rr[(k + 1) % rr.length]).d);
-        if (d <= 0.3) near.push([d, r]);
+    const beside = () => rooms.filter((r) => r.level === level).map((r) => [gap(r, mid), r]).filter(([d]) => d <= 0.3).sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+    if (Array.isArray(p.rooms)) {
+      const said = [p.rooms[0], p.rooms[1]].map((r) => (given(r) && (byId.has(String(r).trim()) || !OUTSIDE_WORD.test(String(r).trim())) ? r : null));
+      pair = said.map((r) => (r === null ? null : roomCalled(r, mid, level)));
+      const unknown = said.filter((r, k) => r !== null && !pair[k]);
+      if (unknown.length) {
+        // The rooms it stands between; one is enough where the other side is said to be outside.
+        const sides = kind === "exit" || said.includes(null) ? 1 : 2;
+        const found = [...new Set([...pair.filter(Boolean), ...beside()])].slice(0, sides);
+        const what = `Feature ${i}: there is no room ${unknown.map((r) => `"${r}"`).join(" or ")} in this plan`;
+        if (found.length < sides) {
+          warnings.push(`${what}, and ${sides === 1 ? `no room is beside the ${kind}` : `the ${kind} does not stand between two rooms`}; left out. For a door to the outside write null.`);
+          continue;
+        }
+        warnings.push(`${what}; the ${kind} is taken to ${sides === 1 ? `lead outside from ${found[0].id}` : `join ${found[0].id} and ${found[1].id}`}, where it is drawn.`);
+        pair = [found[0], found[1] ?? null];
       }
-      near.sort((a, b) => a[0] - b[0]);
-      pair = [near[0]?.[1] || null, near[1]?.[1] || null];
+    } else {
+      const near = beside();
+      pair = [near[0] || null, near[1] || null];
     }
     if (!pair[0] && !pair[1]) {
       warnings.push(`Feature ${i}: a ${kind} with no room beside it; left out.`);
@@ -1025,15 +1059,39 @@ export function parseGeoJSONPlan(fc) {
       position: [at[0], at[1], Math.min(pair[0]?.ffl ?? Infinity, pair[1]?.ffl ?? Infinity)],
       direction: placed?.direction ?? (length > 0.2 ? [(last[0] - first[0]) / length, (last[1] - first[1]) / length] : null),
       level,
-      kind: kind === "exit" ? "exit" : kind === "opening" || kind === "open" ? "opening" : "door",
+      kind,
       rooms: [pair[0]?.id ?? null, pair[1]?.id ?? null],
       width: Number(p.width) > 0 ? Number(p.width) : length > 0.2 ? length : null,
       assumed: Boolean(p.assumed),
     });
   }
+  for (const [kind, count] of unread) warnings.push(`${count} feature${count === 1 ? "" : "s"} of kind "${kind}" left out: a plan's points and lines are doors, exits, openings, stairs, lifts and ramps.`);
+  if (model.doors.length && !model.doors.some((d) => d.kind === "exit")) {
+    warnings.push(
+      model.doors.some((d) => d.rooms.includes(null))
+        ? 'This plan marks no exit, so its outside doors at street level are taken as the ways out. Give the street door the kind "exit".'
+        : 'This plan has no door to the outside, so there is no way out. Give the street door the kind "exit".',
+    );
+  }
   model.meta = { source: "geojson", name: props.name ?? null, north: props.north ?? null, boundary: inner ? "inner" : "shared", counts: countsOf(model), warnings };
   return model;
 }
+
+/** What a feature of a plan is, by its kind: the format's own words and the plain ones beside them. */
+const PLAN_KINDS = [
+  ["stair", /^(stairs?|staircase|stairway)$/],
+  ["lift", /^(lift|elevator)$/],
+  ["ramp", /^ramp$/],
+  ["exit", /^((final|emergency|fire) exit|exit|exit door)$/],
+  ["opening", /^(open|opening|passage|archway)$/],
+  ["door", /^$|\b(doors?|doorway|gate|entrance)$/],
+];
+function planKind(kind) {
+  const said = String(kind ?? "").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+  return PLAN_KINDS.find(([, words]) => words.test(said))?.[0] ?? null;
+}
+/** Words for the outside in a door's `rooms`, where null is meant. */
+const OUTSIDE_WORD = /^(outside|outdoors?|exterior|external|street)$/i;
 
 const round = (v) => Math.round(v * 1e6) / 1e6;
 

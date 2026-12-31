@@ -72,7 +72,10 @@ export function classifyWalkableElement({ type = "", predefinedType = "", predef
 
   if (/^IFCSLAB/i.test(cls)) {
     if (pre === "ROOF") return { walkable: false, bucket: "roof", landing: false, trueRoof: true };
-    if (label && ROOF_OR_CANOPY_NAME.test(label)) return { walkable: false, bucket: "roof", landing: false, trueRoof: false };
+    // The file's own word goes before the name: a slab typed FLOOR and named "Roof terrace" is walked on,
+    // and without it the door onto it opened onto nothing and counted as a way out.
+    const stated = pre === "FLOOR" || pre === "BASESLAB" || pre === "LANDING";
+    if (!stated && label && ROOF_OR_CANOPY_NAME.test(label)) return { walkable: false, bucket: "roof", landing: false, trueRoof: false };
     return { walkable: true, bucket: "floor", landing: pre === "LANDING", trueRoof: false };
   }
 
@@ -189,10 +192,15 @@ export class SurfaceHeightGrid {
    * `(u, v)` satisfies `h >= lo - bottomTol && h <= hi - topClear` (so a canopy
    * sitting on top of a lower room's ceiling is not mistaken for that room's floor).
    */
-  containsSpaceFloor(u, v, h, { bottomTol = 0.35, topClear = 0.5 } = {}) {
-    if (this.empty) return false;
+  containsSpaceFloor(u, v, h, options) {
+    return this.spaceFloorAt(u, v, h, options) !== null;
+  }
+
+  /** The itemId of that space, or null. */
+  spaceFloorAt(u, v, h, { bottomTol = 0.35, topClear = 0.5 } = {}) {
+    if (this.empty) return null;
     const list = this.cells.get(`${Math.floor(u / this.cell)},${Math.floor(v / this.cell)}`);
-    if (!list) return false;
+    if (!list) return null;
     const spans = new Map();
     for (let i = 0; i < list.length; i += 1) {
       const tri = this.tris[list[i]];
@@ -213,14 +221,14 @@ export class SurfaceHeightGrid {
         }
       }
     }
-    for (const [lo, hi] of spans.values()) {
+    for (const [id, [lo, hi]] of spans) {
       if (hi - lo < 0.1) {
         // Flat footprint mesh (no volume top): match floor height directly.
-        if (Math.abs(h - lo) <= bottomTol) return true;
+        if (Math.abs(h - lo) <= bottomTol) return id;
       } else if (h >= lo - bottomTol && h <= hi - topClear) {
-        return true;
+        return id;
       }
     }
-    return false;
+    return null;
   }
 }

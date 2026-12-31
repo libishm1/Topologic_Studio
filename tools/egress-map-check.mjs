@@ -51,7 +51,7 @@ for (const file of models) {
     wallFace: built.wallFace,
     exterior: built.exterior,
     openAir: built.openAir,
-    doors: built.doorReport,
+    doors: built.doorReport.map((d, i) => ({ ...d, ux: built.doorPoints[i][3], uy: built.doorPoints[i][4] })),
     spacing: 0.5,
     agentHeight: 0.75,
     upAxis: "y",

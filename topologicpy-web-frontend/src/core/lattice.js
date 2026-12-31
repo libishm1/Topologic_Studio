@@ -16,8 +16,9 @@
  */
 
 import { CORE_ESCALATOR, CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf, walkingLine } from "./cores.js";
+import { doorRooms } from "./exitEvidence.js";
 import { LOST_FLOOR_M2, farPaving, joinedFloor, lostFloor } from "./lostFloor.js";
-import { stairLinks, stairPatches } from "./stairs.js";
+import { distanceToTread, passingTreads, stairLinks, stairPatches } from "./stairs.js";
 import {
   DEFAULT_MIN_HEADROOM,
   DEFAULT_STOREY_STEP,
@@ -439,12 +440,12 @@ export class SegmentIndex {
     });
   }
 
-  /** Whether the segment a-b properly crosses any outline segment. */
-  crosses(ax, ay, bx, by) {
+  /** Whether the segment a-b properly crosses any outline segment; only those of elements numbered under `elements`, if given. */
+  crosses(ax, ay, bx, by, elements = Infinity) {
     let hit = false;
-    const g = this.segs;
+    const g = this.segs, owners = this.owners;
     this.near(Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by), (s) => {
-      if (!hit && segmentsCross(ax, ay, bx, by, g[s * 4], g[s * 4 + 1], g[s * 4 + 2], g[s * 4 + 3])) hit = true;
+      if (!hit && (!owners || owners[s] < elements) && segmentsCross(ax, ay, bx, by, g[s * 4], g[s * 4 + 1], g[s * 4 + 2], g[s * 4 + 3])) hit = true;
     });
     return hit;
   }
@@ -715,7 +716,16 @@ export function buildLatticeGraph({
   ];
   const walkableElevs = walkableStoreyElevations(storeys, accessHeights);
   const maxRise = stairRiser + 0.06;
-  const walk = stairLinks(stairParts.patches, { maxRise });
+  // Two stairs either side of a party wall can come within a hand of each other.
+  // The wall is looked for ankle high as well as at 0.75 m, which near the head
+  // of a flight falls in the gap between two storeys' walls. Walls only: a
+  // handrail or a stringer down the middle of a wide stair does not part it.
+  const wallElements = new Set(walls.map((m) => m.itemId ?? m)).size;
+  const walled = (a, b) => {
+    const h = Math.min(a.h, b.h);
+    return [0, 0.15 - sectionHeight].some((d) => sectionFor(h + d).crosses(a.x, a.y, b.x, b.y, wallElements));
+  };
+  const walk = stairLinks(stairParts.patches, { maxRise, walled });
   const roofGrid = headroomRoofs.length ? new SurfaceHeightGrid(headroomRoofs, { up, h0, h1 }) : null;
   const spaceGrid = spaces.length ? new SurfaceHeightGrid(spaces, { up, h0, h1 }) : null;
   // Indices count half steps (see sampleTriangles' `scale`).
@@ -796,6 +806,8 @@ export function buildLatticeGraph({
   // A stair node's real width, m (0: none): a tread's long side, an assumed stair's flight.
   // The stair is one file of nodes whatever its width; the crowd's flow reads this (crowd.js passageFlow).
   const widths = new Float32Array(capacity);
+  // 1 on the nodes of an assumed stair: the model shows no treads there that join its floors (codeCheck.js).
+  const assumed = new Uint8Array(capacity);
   const cells = new Map();
   kept.forEach((n, idx) => {
     const [x, y] = plan(samples.i[n], samples.j[n]);
@@ -954,6 +966,8 @@ export function buildLatticeGraph({
     return pick;
   };
   let stairEnds = 0, stairEndsLinked = 0;
+  const { runOf, passing } = passingTreads(patches, walk);
+  const joinedAt = []; // [stair, height of a floor it joins]
   const linkEnd = (k, side, neighbours) => {
     const patch = patches[k];
     let dir = null, going = 0;
@@ -976,12 +990,39 @@ export function buildLatticeGraph({
     if (m < 0 && dir) m = floorAt(patch.x, patch.y, patch.h, side, null, 0);
     if (m < 0) return;
     stairEndsLinked += 1;
+    joinedAt.push([runOf[k], heights[m]]);
     stairEdge.add(edges.length / 2);
     edges.push(stairBase + k, m);
   };
   for (let k = 0; k < patches.length; k += 1) {
     if (!walk.lower[k].length) linkEnd(k, -1, walk.higher[k]);
     if (!walk.higher[k].length) linkEnd(k, 1, walk.lower[k]);
+  }
+  // A spiral runs past a floor without ending there. It joins a floor that
+  // none of its ends has joined where a tread is level with it, once, if that
+  // floor is one step away with no wall or rail between.
+  const passes = [];
+  for (const k of passing) {
+    const { x, y, h } = patches[k];
+    const i0 = Math.round((x * cos + y * sin) / hs), j0 = Math.round((-x * sin + y * cos) / hs), r = Math.ceil(endReach / hs) + 1;
+    for (let i = i0 - r; i <= i0 + r; i += 1) {
+      for (let j = j0 - r; j <= j0 + r; j += 1) {
+        for (const m of cells.get(key(i, j)) || []) {
+          if (kinds[m] !== KIND_FLOOR || Math.abs(heights[m] - h) > 0.05) continue;
+          const d = distanceToTread(patches[k], points[m * 3 + h0], points[m * 3 + h1]);
+          if (d <= 0.3 + 0.71 * s) passes.push([d, k, m]);
+        }
+      }
+    }
+  }
+  passes.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  for (const [, k, m] of passes) {
+    if (joinedAt.some(([run, h]) => run === runOf[k] && Math.abs(h - heights[m]) <= maxRise)) continue;
+    const { x, y } = patches[k], mx = points[m * 3 + h0], my = points[m * 3 + h1], index = sectionFor(heights[m]);
+    if (index.crosses(x, y, mx, my) || index.inside((x + mx) / 2, (y + my) / 2)) continue;
+    joinedAt.push([runOf[k], heights[m]]);
+    stairEdge.add(edges.length / 2);
+    edges.push(stairBase + k, m);
   }
 
   // Doorways. Exporters often stop the slab at the wall face, so a doorway has
@@ -1256,6 +1297,7 @@ export function buildLatticeGraph({
       for (const [u, v, h] of line) {
         const n = addNode(u, v, h, lineKind);
         widths[n] = across >= 1.2 ? across / 2 : across;
+        if (lineKind === KIND_STAIR) assumed[n] = 1;
         link(prev, n);
         prev = n;
       }
@@ -1417,6 +1459,7 @@ export function buildLatticeGraph({
         kinds[m] = kinds[n];
         heights[m] = heights[n];
         widths[m] = widths[n];
+        assumed[m] = assumed[n];
         wallFace[m] = wallFace[n];
         landing[m] = landing[n];
       }
@@ -1479,6 +1522,9 @@ export function buildLatticeGraph({
       }
     }
   }
+
+  // The room on each side of a door, for the exit rules (exitEvidence.js).
+  doorRooms(doorReport, doorPoints, spaceGrid);
 
   // "In no IfcSpace" is not proof of outdoors: a corridor whose space was
   // never drawn is the same. `openAir` is the firmer sign, for the exit rules
@@ -1544,6 +1590,8 @@ export function buildLatticeGraph({
     kinds: kinds.slice(0, total),
     // Each stair node's real width, m (0 elsewhere).
     widths: widths.slice(0, total),
+    // 1 on the nodes of a stair the lattice assumed (cores.js walkingLine).
+    assumed: assumed.slice(0, total),
     // 1 on wall-face nodes added by hugWalls (walkable, zero cell area weight).
     wallFace: wallFace.slice(0, total),
     // 1 on stair-landing nodes (IfcSlab LANDING or wide stair landings: walkable, excluded from storey floor area).
@@ -1759,6 +1807,9 @@ export function floorLevels(
   const [h0, h1] = horizontalAxes(upAxis);
   const cores = stairCoreBoxes(stairs, up, h0, h1, stairPad);
   const samples = [];
+  // A ramp drawn as a slab (steeper than 1 in 20) stands at no level: its height, half way
+  // between two storeys, used to melt them into one.
+  const sloping = [];
   for (const mesh of meshes || []) {
     if (!mesh || mesh.landing) continue;
     const cls = classifyWalkableElement(mesh);
@@ -1789,7 +1840,7 @@ export function floorLevels(
         if (v < mv0) mv0 = v;
         if (v > mv1) mv1 = v;
       }
-      meshTris.push([h, area, cu, cv]);
+      meshTris.push([h, area, cu, cv, n[up] / twice < 0.99875]);
     }
     if (!meshTris.length) continue;
     const meshH = mhSum / meshArea;
@@ -1808,7 +1859,7 @@ export function floorLevels(
         }
       }
     }
-    for (const [h, area, cu, cv] of meshTris) {
+    for (const [h, area, cu, cv, slopes] of meshTris) {
       let inCore = midFlightLanding;
       if (!inCore && cores.length) {
         for (const box of cores) {
@@ -1818,9 +1869,10 @@ export function floorLevels(
           }
         }
       }
-      samples.push([h, area, inCore ? 0 : area]);
+      (slopes ? sloping : samples).push([h, area, inCore ? 0 : area]);
     }
   }
+  if (!samples.length) samples.push(...sloping);
   samples.sort((x, y) => x[0] - y[0]);
   // Group by height, then keep the groups big enough to be floors.
   const group = (items, within, separate = null) => {

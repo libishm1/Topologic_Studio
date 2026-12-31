@@ -25,15 +25,18 @@ export const CORE_ESCALATOR = 3;
 export const CORE_NAMES = { [CORE_STAIR]: "stair", [CORE_LIFT]: "lift", [CORE_ESCALATOR]: "escalator" };
 
 // Names in the languages of the corpus (English, German, French, Spanish,
-// Italian, Dutch, Scandinavian). Lobbies, machine rooms and plant rooms beside
-// a core are not the core.
+// Italian, Dutch, Scandinavian). Lobbies, vestibules, toilets, machine rooms
+// and plant rooms beside a core are not the core.
 const LIFT = /(aufzug|fahrstuhl|elevator|ascenseur|ascensore|ascensor|\blifts?\b|\bheis\b|\bhiss\b)/i;
 const ESCALATOR = /(escalator|rolltreppe|fahrtreppe|moving ?walk|fahrsteig|travelator)/i;
 // "stair" at a word start only: not "Upstairs Lounge" or "Downstairs WC".
 const STAIR = /((?<![a-z])stair|treppe|escalier|escalera|\bscala\b|\btrap\b|\btrappe\b|\btrappa\b|stiege)/i;
-// A room under or beside a stair, named for it, is not a stair core.
-const UNDER_STAIR = /\b(under|below|beneath)\s+(the\s+)?stair|\b(store|storage|cupboard|closet|abstell)/i;
-const NOT_CORE = /(lobby|vorraum|vorplatz|foyer|machine|maschinen|technik|plant|motor|control|steuer|pit\b|grube)/i;
+// A room under or beside a stair, named for it, is not a stair core. "Flur
+// Treppe" and "Stair hall" are: the KIT model names its stairwells so.
+const UNDER_STAIR = /\b(under|below|beneath|beside|next to|near|to|by)\s+(the\s+)?stair|\b(unter|neben|vor|bei|zur|am)\s+(der\s+|dem\s+|den\s+|die\s+)?(\w*treppe|stiege)|\b(sous|devant)\s+(l.\s*|les\s+)?escalier|\b(bajo|debajo de)\s+(la\s+)?escalera|\bsotto\s*(la\s+)?scala|\b(onder|under)\s+(de\s+)?trap|\bstairs?\s+(corridor|passage)|\b(store|storage|cupboard|closet|abstell)/i;
+// Other things those words name: the trap of a drain, a French hatch, a theatre.
+const NOT_STAIR = /\b(grease|fat|oil|sand|silt|mud|water|steam|odou?r|floor|gully|petrol|plaster|hair|light|[psu])[\s-]*traps?\b|\btrappe\s+(d.|de\s|technique|coupe)|\b(la|alla)\s+scala\b/i;
+const NOT_CORE = /(lobby|vestib|schleuse|\bsas\b|toilet|restroom|washroom|bathroom|\bwc\b|vorraum|vorplatz|foyer|machine|maschinen|technik|plant|motor|control|steuer|pit\b|grube)/i;
 
 /**
  * What kind of core an element is, or 0: IfcTransportElement by its
@@ -58,7 +61,7 @@ export function coreKind({ type = "", name = "", predefined = "" }) {
   if (LIFT.test(n)) return CORE_LIFT;
   // Stairs by name only for rooms and generic objects: a stair-named railing
   // or member is part of a stair, not one.
-  if (STAIR.test(n) && !UNDER_STAIR.test(n) && /^IFC(SPACE|BUILDINGELEMENTPROXY)$/.test(t)) return CORE_STAIR;
+  if (STAIR.test(n) && !UNDER_STAIR.test(n) && !NOT_STAIR.test(n) && /^IFC(SPACE|BUILDINGELEMENTPROXY)$/.test(t)) return CORE_STAIR;
   return 0;
 }
 

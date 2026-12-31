@@ -484,6 +484,7 @@ export function summarizeResults({
       exits: "exits",
       separation: "separation",
       doors: "door widths",
+      sprinklers: "sprinklers",
       offgraph: "floor not on the graph",
       missing: "storeys not on the graph",
     };
@@ -492,6 +493,8 @@ export function summarizeResults({
     if (codeResult.doors && codeResult.doors.status) {
       checks.push({ id: "doors", ...codeResult.doors });
     }
+    // Asked for by the building's height, so on no storey's own list ("n/a" on a lower building).
+    if (codeResult.building?.sprinklers) checks.push({ id: "sprinklers", status: codeResult.building.sprinklers.status });
     // A level the graph lacks was not judged, and neither was a building with no storey on it.
     for (const level of codeResult.missing || []) checks.push({ id: "missing", status: level.status });
     const noStorey = Array.isArray(codeResult.storeys) && !codeResult.storeys.length;

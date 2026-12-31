@@ -23,6 +23,7 @@
  * @param W        the web-ifc module (for the type constants)
  */
 import { componentLabels } from "./route.js";
+import { everyDoorExternal, everyDoorFireExit, outsideTest, sidesSay, standsHigh, streetLevel } from "./exitEvidence.js";
 import { selfClosingRating } from "./doorStates.js";
 import {
   FAN_NAME_RE,
@@ -109,16 +110,24 @@ export function ifcSemantics(api, modelID, W) {
   // The frame and leaf sizes, where the file states them: IfcDoorLiningProperties
   // and IfcDoorPanelProperties on the door's type (or, rarely, on the door).
   const partsOf = (id) => {
-    const lining = [], leaf = [], share = [];
+    const lining = [], leaf = [], share = [], fixed = [];
     for (const p of [...(ownSets.get(id) || []), ...(typeOf.has(id) ? line(typeOf.get(id))?.HasPropertySets || [] : []).map(val)]) {
       const set = line(p);
       if (val(set?.LiningThickness) > 0) lining.push(metres(val(set.LiningThickness)));
       if (val(set?.PanelDepth) > 0) leaf.push(metres(val(set.PanelDepth)));
-      if (val(set?.PanelWidth) > 0) share.push(val(set.PanelWidth));
+      if (val(set?.PanelWidth) > 0) {
+        share.push(val(set.PanelWidth));
+        fixed.push(said(set.PanelOperation) === "FIXEDPANEL");
+      }
     }
-    // Two leaves that make up the door: the wider one is the one to open.
-    const whole = share.length === 2 && Math.abs(share[0] + share[1] - 1) < 0.05;
-    return { lining: lining[0] ?? null, leaf: leaf.length ? Math.max(...leaf) : null, share: whole ? Math.max(...share) : null };
+    // Two leaves that make up the door: the wider one is the one to open, and never a fixed panel.
+    const whole = share.length === 2 && Math.abs(share[0] + share[1] - 1) < 0.05 && !(fixed[0] && fixed[1]);
+    return {
+      lining: lining[0] ?? null,
+      leaf: leaf.length ? Math.max(...leaf) : null,
+      share: whole ? Math.max(...share.filter((_, i) => !fixed[i])) : null,
+      fixed: fixed.includes(true),
+    };
   };
   const doors = ids(W.IFCDOOR).map((id) => {
     const door = line(id);
@@ -148,6 +157,10 @@ export function ifcSemantics(api, modelID, W) {
       selfClosing: truthy(doorProp(id, "SelfClosing")) || selfClosingRating(rating(id)),
     };
   });
+  // What the site and the building say the ground is above sea level, m (core/exitEvidence.js streetLevel).
+  const refHeights = [[W.IFCBUILDING, "ElevationOfRefHeight"], [W.IFCSITE, "RefElevation"]].flatMap(([type, field]) =>
+    typeof type === "number" ? ids(type).map((id) => val(line(id)?.[field])).filter((v) => v != null && v !== "" && Number.isFinite(Number(v))).map((v) => Number(v) * scale) : [],
+  );
   const predefined = typedPredefined(W, ids, line, typeOf);
   const roofSlabs = ids(W.IFCSLAB).filter((s) => (predefined[s] ?? val(line(s).PredefinedType)) === "ROOF");
   // Room names, to say which room the two-zone model's fire is in.
@@ -161,6 +174,7 @@ export function ifcSemantics(api, modelID, W) {
     roofSlabs,
     predefined,
     storeys: storeys(api, modelID, W, ids, line),
+    refHeights,
     spaces,
     sprinklers: sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }),
     materials: elementMaterials(api, modelID, W, { ids, line, typeOf, scale }),
@@ -651,16 +665,44 @@ export function exitsPerPart(graph, flagged, fallback) {
  * of the graph none of these reaches keep their exits; a model that says
  * nothing about external doors keeps the exits above.
  *
+ * `doubtful` holds doors that may lead out or may not, which none of the lists
+ * above has (exitEvidence.js), each with what the file says of it (`door`) and its `why`:
+ * - "high": not flagged, floor on one side only, and on an upper storey. A
+ *   balcony with no slab, a French window and an outside stair the model
+ *   lacks all look like this;
+ * - "rooms": marked external at street level, with a room indoors on each side
+ *   (a file may give the mark to a door type used indoors too);
+ * - "marked": marked external in a file that marks nearly every door so, with
+ *   floor on both sides and nothing to show that one of them is outdoors;
+ * - "street": on the storey above the lowest outside doors, in a file that does
+ *   not say which of the two is at the street.
+ *
  * @param graphDoors  the graph's doors, [{itemId, node, sides}] (lattice.js doorReport)
  * @param semantics   ifcSemantics output, or null
  * @param graph       {nodes, edges, blocked, upAxis, agentHeight, levelShift}: levelShift is what the
  *                    model's heights are raised by in the graph (its coordination shift), when known
- * @returns {{nodes: number[], doors: object[], source: string|null, final: number[], finalSource: string|null}}
+ * @returns {{nodes: number[], doors: object[], source: string|null, final: number[], finalSource: string|null,
+ *            streetElevation: number|null, doubtful: Array<{node: number, itemId: number, why: string, door: object|null}>}}
  */
 export function exitDoors(graphDoors, semantics, graph = null) {
   const doors = graphDoors || [];
   const marked = new Map((semantics?.doors || []).filter((d) => d.exit).map((d) => [d.id, d]));
-  const oneSided = doors.filter((d) => d.node >= 0 && (d.sides?.[0] === 0 || d.sides?.[1] === 0));
+  const roomNames = new Map((semantics?.spaces || []).map((s) => [s.id, s.longName || s.name]));
+  const openAir = (d) => d.sides?.[0] === 0 || d.sides?.[1] === 0;
+  // A door to a lift or a shaft has floor on one side only too, but a room on both.
+  const oneSided = doors.filter((d) => d.node >= 0 && openAir(d) && sidesSay(d, roomNames) !== "inside");
+  const outside = new Set((semantics?.doors || []).filter((d) => d.external).map((d) => d.id));
+  const external = doors.filter((d) => d.node >= 0 && outside.has(d.itemId));
+  const up = { x: 0, y: 1, z: 2 }[graph?.upAxis || "y"];
+  const lift = graph?.agentHeight || 0;
+  const height = (v) => graph.nodes[v * 3 + up];
+  const facing = external.length ? external : oneSided;
+  const lowest = graph?.nodes && facing.length ? Math.min(...facing.map((d) => height(d.node))) : null;
+  const level = lowest === null ? null : streetLevel(semantics, graph, facing.map((d) => height(d.node)));
+  const doubts = new Map();
+  const doubt = (d, why) => doubts.has(d.node) || doubts.set(d.node, { node: d.node, itemId: d.itemId, why, door: (semantics?.doors || []).find((q) => q.id === d.itemId) ?? null });
+  // Not flagged, and on an upper storey with no floor beyond it.
+  const high = (d) => lowest !== null && !marked.has(d.itemId) && openAir(d) && standsHigh(graph, d.node, (level?.street ?? lowest) + STREET_BAND);
   let chosen = doors.filter((d) => d.node >= 0 && marked.has(d.itemId));
   let source = null;
   if (chosen.length) {
@@ -676,52 +718,66 @@ export function exitDoors(graphDoors, semantics, graph = null) {
     chosen = oneSided;
     if (chosen.length) source = "doors with floor on one side";
   }
+  const upstairs = chosen.filter(high);
+  if (upstairs.length) {
+    for (const d of upstairs) doubt(d, "high");
+    chosen = chosen.filter((d) => !doubts.has(d.node));
+    if (source) source = `${source}, less ${upstairs.length} above street level with no floor beyond`;
+  }
   const seen = new Set();
   const unique = chosen.filter((d) => !seen.has(d.node) && seen.add(d.node));
   const nodes = unique.map((d) => d.node);
   let final = nodes;
   let finalSource = null;
-  let streetElevation = null;
-  const outside = new Set((semantics?.doors || []).filter((d) => d.external).map((d) => d.id));
-  const external = doors.filter((d) => d.node >= 0 && outside.has(d.itemId));
+  let streetElevation = !external.length && level && nodes.length ? level.street - lift : null;
   if (external.length && graph?.nodes) {
-    const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"];
-    const lift = graph.agentHeight || 0;
-    const height = (v) => graph.nodes[v * 3 + up];
-    const lowest = Math.min(...external.map((d) => height(d.node)));
     streetElevation = lowest - lift;
-    // Street level: the storey nearest elevation 0, where the model's own shift
-    // puts it in the graph. Without the shift it is estimated from the lowest
-    // storey sitting at the graph's lowest node, which a footing level with no
-    // floor of its own breaks: street level then came out too high by its depth
-    // and an upstairs balcony door replaced the street doors. A basement or
-    // lightwell door below street does not remove the street doors. Without
-    // storeys, or with no external door near that level, the lowest external door.
+    // Street level is the storey streetLevel finds. A basement or lightwell
+    // door below street does not remove the street doors. Without storeys, or
+    // with no external door near that level, the lowest external door.
     let atStreet = (h) => h <= lowest + STREET_BAND;
-    const levels = (semantics?.storeys || []).map((s) => ({ at: s.declared ?? s.elevation, placed: s.elevation })).filter((l) => Number.isFinite(l.at));
-    if (levels.length > 1) {
-      const datum = levels.reduce((a, b) => (Math.abs(b.at) < Math.abs(a.at) ? b : a));
-      // A file that places no storey has them all at one height: then their elevations tell.
-      const placed = levels.some((l) => l.placed !== levels[0].placed) ? datum.placed : datum.at;
-      let street;
-      if (Number.isFinite(graph.levelShift) && Number.isFinite(placed) && up === 1) street = placed + graph.levelShift + lift;
-      else {
-        let floorMin = Infinity;
-        for (let v = 0; v < graph.nodes.length / 3; v += 1) floorMin = Math.min(floorMin, height(v));
-        street = floorMin + (datum.at - Math.min(...levels.map((l) => l.at)));
-      }
-      if (external.some((d) => Math.abs(height(d.node) - street) <= STREET_BAND)) {
-        atStreet = (h) => Math.abs(h - street) <= STREET_BAND;
-        streetElevation = street - lift;
-      }
+    if (level && external.some((d) => Math.abs(height(d.node) - level.street) <= STREET_BAND)) {
+      atStreet = (h) => Math.abs(h - level.street) <= STREET_BAND;
+      streetElevation = level.street - lift;
     }
-    const openAir = (d) => d.sides?.[0] === 0 || d.sides?.[1] === 0;
-    const out = external.filter(
-      (d) => atStreet(height(d.node)) || (openAir(d) && /FireExit/.test(String(marked.get(d.itemId)?.exit))),
-    );
-    const leave = [...new Set(out.map((d) => d.node))];
-    final = [...leave, ...exitsPerPart(graph, leave, nodes)];
-    finalSource = "external doors at street level and fire exits to the open air";
+    // The mark is not enough where the door stands between two rooms, or where
+    // nearly every door of the file has it. FireExit as well as external is the file
+    // saying it twice, unless every door has that too.
+    const everyDoor = everyDoorExternal(semantics);
+    const fireSays = !everyDoorFireExit(semantics);
+    const fire = (d) => fireSays && /FireExit/.test(String(marked.get(d.itemId)?.exit));
+    const isOutside = everyDoor ? outsideTest(graph, roomNames) : null;
+    // A file may mark only its balcony doors. Street doors with nothing beyond
+    // them are then better ways out than marked doors that all stand upstairs.
+    const plain = level && lowest > level.street + STREET_BAND ? oneSided.filter((d) => !outside.has(d.itemId) && Math.abs(height(d.node) - level.street) <= STREET_BAND) : [];
+    const judge = (d) => {
+      if (!outside.has(d.itemId) || fire(d)) return "out";
+      if (sidesSay(d, roomNames) === "inside") return everyDoor ? "in" : "rooms";
+      if (!everyDoor && !plain.length) return "out";
+      if (everyDoor && !isOutside(d)) return "marked";
+      if (!standsHigh(graph, d.node, (level?.street ?? lowest) + STREET_BAND)) return "out";
+      return openAir(d) ? "high" : "in"; // upstairs, with floor beyond: a terrace
+    };
+    const verdicts = new Map([...external, ...unique].map((d) => [d, judge(d)]));
+    const says = (d, ...words) => words.includes(verdicts.get(d));
+    const street = external.filter((d) => atStreet(height(d.node)));
+    let out = external.filter((d) => (atStreet(height(d.node)) && says(d, "out")) || (openAir(d) && fire(d)));
+    // With no better way out at the street, or in a part below, a door the file marks is still one.
+    if (!out.length && !everyDoor && !plain.length) out = street;
+    const leave = [...new Set([...plain, ...out].map((d) => d.node))];
+    const elsewhere = new Set(exitsPerPart(graph, leave, nodes));
+    const others = unique.filter((d) => elsewhere.has(d.node));
+    const sure = [...leave, ...others.filter((d) => says(d, "out")).map((d) => d.node)];
+    final = [...sure, ...exitsPerPart(graph, sure, others.filter((d) => says(d, "rooms")).map((d) => d.node))];
+    finalSource = everyDoor
+      ? "doors with nothing or open air beyond them, as the file marks nearly every door external"
+      : plain.length
+        ? "street doors with floor on one side, as the doors marked external are all higher up"
+        : "external doors at street level and fire exits to the open air";
+    if (plain.length) streetElevation = level.street - lift;
+    const settled = new Set(final);
+    for (const d of [...street, ...others]) if (!settled.has(d.node) && says(d, "high", "rooms", "marked")) doubt(d, verdicts.get(d));
+    if (level && level.other !== null) for (const d of external) if (!settled.has(d.node) && says(d, "out") && Math.abs(height(d.node) - level.other) <= STREET_BAND) doubt(d, "street");
   }
   return {
     nodes,
@@ -730,6 +786,7 @@ export function exitDoors(graphDoors, semantics, graph = null) {
     final,
     finalSource,
     streetElevation,
+    doubtful: [...doubts.values()],
   };
 }
 
@@ -1087,14 +1144,19 @@ export function pairOfLeaves(operation) {
 
 /**
  * A door's clear width from its OverallWidth (m) and OperationType: {widthM,
- * leafM, leaves, leafShare, widthEstimated, sizesStated}. Double doors also give
+ * leafM, leaves, leafShare, widthEstimated, sizesStated, fixedPanel,
+ * shareStated}. Double doors also give
  * the clear width of one leaf (leafM), which the codes check (IBC and SBC
  * 1010.1.1). `parts` holds the frame's and the leaf's thickness (m) and the wider
  * leaf's share of the door, where the file states them. The width stays an
  * estimate even then: where the open leaf stops, and its hinges, are not given.
+ * Beside a fixed panel (SWING_FIXED_..., or a panel the file calls fixed) only
+ * the leaf's share opens; half is taken where the file gives none, and
+ * `shareStated` then says so (core/doorWidths.js, which also names the doors
+ * whose width this cannot tell).
  */
-export function clearWidth(overall, operation, { lining = null, leaf = null, share = null } = {}) {
-  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, leafShare: 1, widthEstimated: false, sizesStated: false };
+export function clearWidth(overall, operation, { lining = null, leaf = null, share = null, fixed = false } = {}) {
+  if (!(overall > 0)) return { widthM: null, leafM: null, leaves: 1, leafShare: 1, widthEstimated: false, sizesStated: false, fixedPanel: false, shareStated: false };
   const op = String(operation || "").toUpperCase();
   const leaves = pairOfLeaves(op) ? 2 : 1;
   const swing = !/SLIDING|FOLDING|ROLLING|REVOLVING/.test(op);
@@ -1103,13 +1165,17 @@ export function clearWidth(overall, operation, { lining = null, leaf = null, sha
   const thick = leaf > 0 && leaf <= 0.15 ? leaf : null;
   const inner = overall - 2 * (frame ?? DOOR_LINING);
   const open = swing ? (thick ?? DOOR_LEAF) : 0;
-  const leafShare = leaves > 1 ? (share >= 0.5 && share < 1 ? share : 0.5) : 1;
+  const fixedPanel = leaves === 1 && (fixed || /SWING_FIXED/.test(op));
+  const shareStated = (leaves > 1 && share >= 0.5 && share < 1) || (fixedPanel && share > 0 && share < 1);
+  const leafShare = shareStated ? share : leaves > 1 || fixedPanel ? 0.5 : 1;
   return {
-    widthM: Math.max(0, inner - leaves * open),
+    widthM: Math.max(0, fixedPanel ? inner * leafShare - open : inner - leaves * open),
     leafM: Math.max(0, inner * leafShare - open),
     leaves,
     leafShare,
     widthEstimated: true,
     sizesStated: frame !== null && (!swing || thick !== null),
+    fixedPanel,
+    shareStated,
   };
 }
