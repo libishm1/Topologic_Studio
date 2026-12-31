@@ -12,6 +12,8 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { graphIsSplit, reachablePct } from "../core/graph.js";
 import { describeExcludedSpaces } from "../core/outdoorSpaces.js";
 import { gridText, lostFloorText } from "../core/lostFloor.js";
+import { everyDoorExternal } from "../core/exitEvidence.js";
+import { closingText, criticalText } from "../core/shutDoors.js";
 import { RL_MAX_STEPS } from "../core/rl.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
@@ -143,7 +145,7 @@ export function NoGraphNotice({ graph }) {
 
 /**
  * Vertical cores found in the model (core/cores.js): stairs joined along an
- * assumed walking line because their treads are not modelled, and lifts and
+ * assumed walking line because no modelled treads join their floors, and lifts and
  * escalators, which join floors only when the setting allows them. Warns when
  * a model has several storeys and nothing joins them.
  */
@@ -156,7 +158,7 @@ export function CoresNotice({ cores, stats, storeys, useLifts }) {
   const rows = [];
   if (assumed.length) {
     rows.push([
-      "Stairs without treads",
+      "Assumed stairs",
       `${assumed.length}, walked along an assumed line (${assumed.slice(0, 3).map(name).join(", ")}${assumed.length > 3 ? ", ..." : ""})`,
     ]);
   }
@@ -172,7 +174,7 @@ export function CoresNotice({ cores, stats, storeys, useLifts }) {
       {rows.length > 0 && <KeyValue entries={rows} />}
       {assumed.length > 0 && (
         <p className="field__hint field__hint--about">
-          Stairs without treads use an assumed dog-leg line (175 mm risers, 280 mm goings); width and landings are unknown.
+          Where no treads join two floors, the stair follows an assumed dog-leg line (175 mm risers, 280 mm goings); its width and landings are unknown. A storey that depends on one reads &quot;cannot tell&quot; in the code check.
         </p>
       )}
       {lifts.length > 0 && !useLifts && (
@@ -217,6 +219,12 @@ export function EgressCheck({ semantics }) {
       {doors.length > 0 && !exits.length && (
         <Notice tone="warning">
           <strong>No exit doors flagged.</strong> No door has FireExit/IsExternal flags or external space boundaries; falling back to single-sided doors. Verify or pick an exit.
+        </Notice>
+      )}
+      {everyDoorExternal(semantics) && (
+        <Notice tone="warning">
+          <strong>Nearly every door is marked external.</strong> {doors.filter((d) => d.external).length} of {doors.length} doors are, so the file does not say which lead
+          outside. Doors with nothing or open air beyond them are taken as the ways out. Check them, or pick an exit.
         </Notice>
       )}
       {!doors.length && (
@@ -1125,6 +1133,16 @@ export function CodeCheck({ code, settings, setSettings, onRun, onShow, ready })
                 </li>
               </ul>
             </li>
+            {result.building.sprinklers && result.building.sprinklers.status !== "n/a" && (
+              <li className="code-list__storey">
+                <strong>Sprinklers</strong>
+                <ul>
+                  <li data-tone={tone[result.building.sprinklers.status] || "neutral"}>
+                    <span className="pill">{mark[result.building.sprinklers.status]}</span> {result.building.sprinklers.text}. <span className="field__hint">{result.building.sprinklers.clause}.</span>
+                  </li>
+                </ul>
+              </li>
+            )}
           </ul>
           <Toggle
             label="Show the distance to spare on the graph"
@@ -1890,8 +1908,6 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
   const worstRoom = longest && walkOf(longest) >= r.summary.farthest - 0.05 ? longest : null;
   const cutOff = r ? r.rooms.filter((x) => x.unreached > 0).length : 0;
   const near = r ? r.rooms.filter((x) => x.near).length : 0;
-  const singles = r ? [...r.sweep.single].sort((a, b) => b.unreachedArea - a.unreachedArea || b.farthest - a.farthest) : [];
-  const cascade = r?.sweep.cascade || [];
   const dead = r?.deadEnds;
   return (
     <Section title="Egress map" id="egress-map" guide="people-and-slime.html#egress-map" badge={r ? "mapped" : null} defaultOpen={false}>
@@ -1911,12 +1927,7 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
           {worstRoom ? `, from ${worstRoom.name || "an unnamed space"} to ${worstRoom.reachedLabel}` : ""}, against {m(r.limit)}; {r.rooms.length} rooms routed
           {near ? `; ${near} within 5 % of the limit: measure them on site` : ""}
           {cutOff ? `; ${cutOff} with a place that reaches no exit` : ""}.
-          {singles[0]
-            ? ` Closing one exit at a time, the worst is ${singles[0].label}: the farthest walk ${m(singles[0].farthest)}, ${singles[0].roomsRerouted} rooms rerouted${singles[0].unreachedArea ? `, ${Math.round(singles[0].unreachedArea)} m² left with no way out` : ""}.`
-            : ""}
-          {cascade.length > 1
-            ? ` Worst first: losing ${cascade.slice(0, 2).map((c) => c.label).join(" then ")} takes it to ${m(cascade[1].farthest)}${cascade[1].unreachedArea ? ` with ${Math.round(cascade[1].unreachedArea)} m² cut off` : ""}.`
-            : ""}
+          {closingText(r.sweep)}
         </Notice>
       )}
       {r && (
@@ -1935,7 +1946,7 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
             {dead
               ? `Dead-end corridors: ${dead.corridors.length}${dead.corridors.length ? `, ${dead.corridors.filter((c) => c.over).length} past ${m(dead.limit)}, the longest ${m(dead.corridors[0].length)}${dead.corridors[0].width ? ` and ${dead.corridors[0].width.toFixed(2)} m wide` : ""}` : ""}. Rooms whose common path passes Table 1006.2.1: ${dead.rooms.filter((x) => x.over).length}. `
               : "Dead ends not worked out (more than 40 exits). "}
-            {r.critical.doors.length ? `${r.critical.doors.length} doors are the only way out of the rooms behind them; ${r.critical.suites.length} of them serve more than one room.` : ""}
+            {criticalText(r.critical)}
           </p>
           {fine && (
             <p className="field__hint">
@@ -2012,11 +2023,14 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
               ? s.audit.rooms.cannotTellReasons
               : [...new Set(s.audit.issues.filter((i) => i.severity === "medium" && i.kind.includes("(cannot tell)")).map((i) => i.kind.replace(/\s*\(cannot tell\)\s*/i, "").toLowerCase()))];
             const roomReasonText = roomReasons.length ? `: ${roomReasons.join("; ")}` : "";
+            // No room reached: by its door, or for want of a lift.
+            const shutBy = s.audit.issues.find((i) => i.kind === "Revolving door" || i.kind === "Door too narrow")?.kind;
+            const noneText = shutBy === "Revolving door" ? "; the way in is a revolving door" : shutBy ? "; the way in is too narrow" : "; no lift on the graph reaches it (switch lifts on in Graph)";
             return (
               <p key={s.storey} className="field__hint">
                 {(s.label || "A floor").replace(/^the/, "The")}: a wheelchair reaches {s.audit.rooms.byChair} of {s.audit.rooms.onFoot} rooms
                 {uncertainRooms ? ` (${uncertainRooms} cannot tell${roomReasonText})` : ""} ({s.audit.rooms.turnable} with a turning circle)
-                {s.audit.rooms.byChair === 0 && !uncertainRooms ? "; no lift on the graph reaches it (switch lifts on in Graph)" : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
+                {s.audit.rooms.byChair === 0 && !uncertainRooms ? noneText : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
                 {s.audit.required === 2 ? "two" : "one"} accessible way{s.audit.required === 2 ? "s" : ""} out
                 {unknownEgress ? ` (${unknownEgress} cannot tell${egressReasonText})` : ""}.
                 {s.audit.bothLeaves?.byChair > s.audit.rooms.byChair

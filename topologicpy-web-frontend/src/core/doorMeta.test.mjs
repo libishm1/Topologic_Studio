@@ -31,19 +31,19 @@ test("what both leaves would give reaches the page with the audit", () => {
   // The grid measured is as wide as the graph, so it has nodes near the corners too.
   const at = [[0.1, 2, 2], [0.5, 0.5, 0], [7.5, 0.5, 0], [4, 3.5, 0], [4, 4.1, 2], [4, 5, 0], [0.5, 7.5, 0], [7.5, 7.5, 0]];
   const nodes = Float32Array.from(at.flatMap(([x, z]) => [x, 0.75, z])), n = at.length;
-  const graph = { nodes, edges: Uint32Array.from(Array.from({ length: n - 1 }, (_, i) => [i, i + 1]).flat()), kinds: Uint8Array.from(at.map((p) => p[2])), upAxis: "y", agentHeight: 0.75, spacing: 1, doors: [{ node: 4, itemId: 7 }] };
+  const graph = { nodes, edges: Uint32Array.from(Array.from({ length: n - 1 }, (_, i) => [i, i + 1]).flat()), kinds: Uint8Array.from(at.map((p) => p[2])), upAxis: "y", agentHeight: 0.75, spacing: 1, doors: [{ node: 4, itemId: 7 }, { node: 0, itemId: 8, width: 1.2 }] };
   const wall = (x0, z0, x1, z1) => box(1, x0, 0, z0, x1, 3, z1);
   const walls = [wall(-0.2, -0.2, 8.2, 0), wall(-0.2, 8, 8.2, 8.2), wall(-0.2, 0, 0, 8), wall(8, 0, 8.2, 8), wall(0, 4, 3.1, 4.2), wall(4.9, 4, 8, 4.2)];
-  const audit = (operation) =>
+  const audit = (operation, overall = 1.8) =>
     runFine(
       graph,
-      { exits: [0], levels: [0], cell: 0.1, profile: "icc", ...accessDoorWidthMeta(graph, semantics(1.8, operation)) },
+      { exits: [0], levels: [0], cell: 0.1, profile: "icc", ...accessDoorWidthMeta(graph, semantics(overall, operation)) },
       { floors: [box(2, -0.2, -0.2, -0.2, 8.2, 0, 8.2)], walls, stairs: [], doors: [] },
       [room("Hall", 0, 0, 8, 4), room("Room", 0, 4.2, 8, 8)],
       new Map(),
     ).storeys[0].audit;
   const pair = audit("DOUBLE_DOOR_SINGLE_SWING");
   assert.deepEqual([pair.rooms.byChair, pair.rooms.cannotTell, pair.bothLeaves?.byChair], [1, 1, 2]);
-  const single = audit("SINGLE_SWING_LEFT");
+  const single = audit("SINGLE_SWING_LEFT", 1.2);
   assert.deepEqual([single.rooms.byChair, single.bothLeaves], [2, null]);
 });

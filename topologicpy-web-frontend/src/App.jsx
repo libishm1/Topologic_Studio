@@ -59,6 +59,7 @@ import { GUIDED_HOLD_MS, GUIDED_RUNS, farthestFromExits, fireStageNext, guidedHe
 import { withoutSessionOnly } from "./core/settingsMigration.js";
 import { describeFacts } from "./core/describeFacts.js";
 import { accessDoorWidthMeta } from "./core/doorMeta.js";
+import { doorFlowWidth } from "./core/doorWidths.js";
 import { EGRESS_B, codeCheck, exitEntrances, storeysOf } from "./core/codeCheck.js";
 import * as reportPages from "./core/perfReport.js";
 import * as rsetPresets from "./core/rsetPresets.js";
@@ -122,15 +123,16 @@ function runHotGas(run) {
 const SLIME_NONE = { nodes: null, result: null, busy: false, error: null };
 
 /**
- * Each graph node's door width, m (0 where no door): the IFC's declared
- * width where it gives one, else the width the graph measured.
+ * Each graph node's door width for the flow of people, m (0 where no door):
+ * from the IFC's declared width where it gives one (core/doorWidths.js), else
+ * the width the graph measured.
  */
 function slimeDoorWidths(graph, semantics) {
   const widths = new Float32Array(graph.nodes.length / 3);
-  const declared = new Map((semantics?.doors || []).map((d) => [d.id, d.widthM]));
+  const declared = new Map((semantics?.doors || []).map((d) => [d.id, d]));
   for (const d of graph.doors || []) {
     if (!(d.node >= 0)) continue;
-    const w = declared.get(d.itemId) > 0 ? declared.get(d.itemId) : d.width;
+    const w = doorFlowWidth(declared.get(d.itemId), d.width) ?? d.width;
     if (w > 0) widths[d.node] = w;
   }
   return widths;
@@ -1069,6 +1071,8 @@ export default function App() {
         wallFace: local.wallFace,
         // Stair-landing nodes (walkable for linking flights, excluded from storey floor area).
         landing: local.landing,
+        // Nodes of a stair the graph assumed where the model shows no treads (core/lattice.js): the code check cannot pass a storey on one.
+        assumed: local.assumed,
         // Exterior floor slabs (patios, entrance aprons): walkable as routes, excluded from crowd start places (J2).
         exterior: local.exterior,
         // Of these, open to the sky (core/openFloor.js): the exit rules tell a patio from a corridor with no space.
@@ -2975,6 +2979,7 @@ export default function App() {
         sprinklered: settings.codeSprinklered,
         useWalls: settings.useWalls,
         streetElevation: exits?.streetElevation ?? null,
+        doubtfulExits: exits?.doubtful || [],
       });
       setCodeState({ result, graph, shown: false });
       markUsed("codeCheck");
@@ -3116,6 +3121,7 @@ export default function App() {
             sprinklered: Boolean(settings.sprinklers),
             useWalls: settings.useWalls,
             streetElevation: activeExits?.streetElevation ?? null,
+            doubtfulExits: activeExits?.doubtful || [],
           });
           setCodeState({ result: codeResult, graph: activeGraph, shown: false });
           markUsed("codeCheck");
@@ -3590,6 +3596,8 @@ export default function App() {
           exterior: graph.exterior ? graph.exterior.slice() : null,
           openAir: graph.openAir ? graph.openAir.slice() : null,
           blocked: graph.blocked ? graph.blocked.slice() : null,
+          // Where each doorway is and which way it faces: an exit closed in the sweep is shut across its opening.
+          doors: graph.doors || null,
           upAxis: graph.upAxis,
           spacing: graph.spacing,
           agentHeight: graph.agentHeight,
@@ -3658,11 +3666,12 @@ export default function App() {
     if (settings.egressRoutes && r.routeLinks?.length) viewer.setSkeleton?.("egressRoutes", r.routeLinks, { color: 0xdc2626, arrows: true });
     if (settings.egressContours && r.contours?.length) viewer.setSkeleton?.("egressContours", r.contours, { color: 0x334155 });
     if (settings.egressDeadEnds && r.deadLinks?.length) viewer.setSkeleton?.("egressDeadEnds", r.deadLinks, { color: 0x9d174d });
-    if (settings.egressCritical && r.critical?.doors?.length) {
+    const critical = [...(r.critical?.doors || []), ...(r.critical?.floorOnly || [])];
+    if (settings.egressCritical && critical.length) {
       viewer.setMarkers?.(
         "egressCritical",
-        r.critical.doors.map((d) => d.position),
-        { color: 0x7c3aed, sizes: r.critical.doors.map((d) => 0.5 + 0.25 * Math.min(4, d.rooms.length)) },
+        critical.map((d) => d.position),
+        { color: 0x7c3aed, sizes: critical.map((d) => 0.5 + 0.25 * Math.min(4, d.rooms?.length || 0)) },
       );
     }
     return () => {
@@ -3993,10 +4002,10 @@ export default function App() {
       // Door widths where the IFC gives them; the stricter code minimum elsewhere.
       let widths = null;
       if (settings.perfQueues) {
-        const byId = new Map((studio.semantics?.doors || []).map((d) => [d.id, d.widthM]));
+        const byId = new Map((studio.semantics?.doors || []).map((d) => [d.id, d]));
         widths = new Float64Array(graph.nodes.length / 3);
         for (const d of graph.doors || []) {
-          const w = byId.get(d.itemId);
+          const w = doorFlowWidth(byId.get(d.itemId), d.width);
           if (w > 0) widths[d.node] = w;
         }
       }
@@ -4245,7 +4254,7 @@ export default function App() {
     if (!describeOpen || !graph) return null;
     if (code.result) return code.result;
     try {
-      return codeCheck(graph, { exits: exits?.final || [], levels, sprinklered: settings.codeSprinklered, useWalls: settings.useWalls, streetElevation: exits?.streetElevation ?? null });
+      return codeCheck(graph, { exits: exits?.final || [], levels, sprinklered: settings.codeSprinklered, useWalls: settings.useWalls, streetElevation: exits?.streetElevation ?? null, doubtfulExits: exits?.doubtful || [] });
     } catch {
       return null;
     }

@@ -51,6 +51,8 @@ self.onmessage = (event) => {
       wallFace: graph.wallFace,
       // 1 on stair-landing nodes (IfcSlab LANDING or wide stair landings: walkable, excluded from storey floor area).
       landing: graph.landing,
+      // 1 on the nodes of a stair the model does not show with treads: the code check says so where it matters.
+      assumed: graph.assumed,
       // 1 on exterior floor nodes (patios, entrance aprons): walkable as routes, excluded from crowd start places.
       exterior: graph.exterior,
       // 1 where that floor is open to the sky, or null (core/openFloor.js).
@@ -73,6 +75,8 @@ self.onmessage = (event) => {
         itemId: d.itemId,
         node: d.node,
         sides: d.sides,
+        // The room on each side, null where there is none (core/exitEvidence.js).
+        rooms: d.rooms ?? null,
         x: d.x,
         y: d.y,
         sill: d.sill,
@@ -87,6 +91,7 @@ self.onmessage = (event) => {
       result.kinds.buffer,
       result.wallFace.buffer,
       result.landing.buffer,
+      result.assumed.buffer,
       result.exterior.buffer,
       ...(result.openAir ? [result.openAir.buffer] : []),
       result.blocked.buffer,

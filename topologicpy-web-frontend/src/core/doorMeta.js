@@ -1,9 +1,12 @@
+import { doorDoubt, doorReading } from "./doorWidths.js";
+
 /**
  * The door widths the wheelchair audit reads, per graph node (floor nodes 0):
  * one leaf's clear width, that leaf's share of the frame, whether the clear
  * width is estimated, whether the file states the sizes it comes from, and for
  * a pair of leaves the clear width and the frame with both open. A door the file
- * gives no width takes the graph's measured opening, less 0.14 m.
+ * gives no width takes the graph's measured opening, less 0.14 m. `doorDoubts`
+ * holds, by node, the doors no width settles ({kind, text}, doorWidths.js).
  */
 export function accessDoorWidthMeta(graph, semantics) {
   const n = graph.nodes.length / 3;
@@ -13,6 +16,7 @@ export function accessDoorWidthMeta(graph, semantics) {
   const doorSizesStated = new Uint8Array(n);
   const doorPairWidth = new Float32Array(n);
   const doorPairFrame = new Float32Array(n);
+  const doorDoubts = {};
   const byId = new Map((semantics?.doors || []).map((d) => [d.id, d]));
   for (const d of graph.doors || []) {
     if (!(d.node >= 0)) continue;
@@ -33,6 +37,13 @@ export function accessDoorWidthMeta(graph, semantics) {
       doorWidth[d.node] = Math.max(0, d.width - 0.14);
       doorEstimated[d.node] = 1;
     }
+    const read = sem ? doorReading(sem, d.width) : null;
+    const doubt = read && doorDoubt(read);
+    if (!doubt) continue;
+    doorDoubts[d.node] = doubt;
+    // What one leaf surely gives, in the whole frame: too little is then too close to call, not too narrow.
+    if (read.clear !== null) doorWidth[d.node] = read.clear;
+    if (read.most !== null) doorFrameWidth[d.node] = read.most;
   }
-  return { doorWidth, doorFrameWidth, doorEstimated, doorSizesStated, doorPairWidth, doorPairFrame };
+  return { doorWidth, doorFrameWidth, doorEstimated, doorSizesStated, doorPairWidth, doorPairFrame, doorDoubts };
 }

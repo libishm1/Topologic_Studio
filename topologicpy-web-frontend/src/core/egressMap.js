@@ -19,13 +19,15 @@
  *   Gromov product of the walks to the two nearest exits), with dead-end
  *   corridors told from rooms by their IfcSpace names, against IBC 2021
  *   1020.5 for corridors and Table 1006.2.1 for rooms.
- * - Doors no way out can do without: the bridges (Tarjan 1974) of the graph of
- *   rooms joined by doors, the exits joined to the outside.
+ * - Doors no way out can do without: each door shut in turn, on the graph of
+ *   pieces of floor and stairs joined by doors (shutDoors.js); such doors are
+ *   that graph's articulation points (Tarjan 1974).
  * - Values within NEAR_LIMIT of a limit listed for measuring on site (after
  *   Poux 2026: a tape check, not a pass).
  */
 import { exitEntrances, nodeAreaWeight } from "./codeCheck.js";
 import { edgeLengths } from "./route.js";
+import { buildingParts, closeExits, partsWithWayOut } from "./shutDoors.js";
 
 const KIND_STAIR = 1;
 const KIND_DOOR = 2;
@@ -44,6 +46,12 @@ export const COMMON_PATH_LIMIT = { sprinklered: 30.48, few: 30.48, many: 22.86, 
 export const ONE_WAY_M = 1;
 /** A dead-end corridor shorter than this (m) is not listed (Poux 2026 lists those over 2 m). */
 export const MIN_DEAD_END_M = 2;
+/** A room is cut off when this share of its floor that had a way out has none. */
+const CUT_OFF = 0.8;
+/** A piece of floor in no room smaller than this (m²) is a strip of slab at a doorway, not floor people are cut off on. */
+const SLIVER_M2 = 1;
+/** Floor in no room is reported behind a door from this much (m²): less is a threshold or a gap between spaces. */
+const FLOOR_ONLY_M2 = 5;
 /** Spaces whose names say they are circulation: their one-way floor is a dead-end corridor, not a room's common path. */
 export const CIRCULATION_NAME = /\b(corridor|corr|hallway|circulation|passage|passageway|lobby|foyer|vestibule|gallery|concourse|walkway|landing|egress|flur|korridor|gang|couloir|pasillo)\b/i;
 
@@ -278,14 +286,16 @@ export function prepareEgress(graph, { exits = [], levels = [], useWalls = true,
     if (s >= 0 && (!largest.has(s) || rooms[r].area > rooms[largest.get(s)].area)) largest.set(s, r);
   }
   const circulation = Uint8Array.from((rooms || []).map((room, r) => (isCirculation(room, { doors: doorCount[r], exit: exitRoom[r], largest: largest.get(storeyOfRoom[r]) === r }) ? 1 : 0)));
-  return { ...base, graph, n, kinds, lengths, groups, groupOf, stairGroup, roomOf, rooms: rooms || [], circulation, doorCount, doors, up, h0, h1 };
+  return { ...base, graph, exits, n, kinds, lengths, groups, groupOf, stairGroup, roomOf, rooms: rooms || [], circulation, doorCount, doors, up, h0, h1 };
 }
 
 /**
  * The walk to the nearest open exit from every node, on its own storey, with
  * the exit it reaches and the node before it on that walk. `closed`: exit
- * groups out of use. A part of a storey with exit doors that reaches none of
- * them leaves by a stair (an exit stair is an exit, IBC 202), as the code check.
+ * groups not walked to, though their doors can still be walked through
+ * (shutDoors.js closeExits shuts them). A part of a storey with exit doors that
+ * reaches none of them leaves by a stair (an exit stair is an exit, IBC 202),
+ * as the code check.
  */
 export function exitField(base, closed = null) {
   const { n, storeyOf, interiorStep, entrances, discharge, dischargePocket, indptr, neighbours, edgeIds, blocked, lengths, groupOf, stairGroup, stairPiece, stairReachesExit } = base;
@@ -338,20 +348,20 @@ export function exitField(base, closed = null) {
   return { dist, exit, parent };
 }
 
-/** The floor nodes the readings count: on a storey, floor cells only. */
+/** The floor nodes the readings count: on a storey, floor cells only, and not outdoors, as the code check. */
 const floorNodes = (base) => {
   const out = [];
-  for (let v = 0; v < base.n; v += 1) if (base.storeyOf[v] >= 0 && base.kinds[v] === 0) out.push(v);
+  for (let v = 0; v < base.n; v += 1) if (base.storeyOf[v] >= 0 && base.kinds[v] === 0 && !base.outdoor[v]) out.push(v);
   return out;
 };
 
-/** Farthest and mean walk, the share over the limit and the floor reaching no exit. */
-function summary(base, field, nodes, limit, cell) {
+/** Farthest and mean walk, the share over the limit and the floor reaching no exit, but for places `leftOut`. */
+function summary(base, field, nodes, limit, cell, leftOut = null) {
   let far = 0, sum = 0, count = 0, over = 0, unreachedArea = 0, at = -1;
   for (const v of nodes) {
     const d = field.dist[v];
     if (!Number.isFinite(d)) {
-      unreachedArea += nodeAreaWeight(base.graph, v) * cell;
+      if (!leftOut?.(v)) unreachedArea += nodeAreaWeight(base.graph, v) * cell;
       continue;
     }
     if (d > far) {
@@ -362,7 +372,7 @@ function summary(base, field, nodes, limit, cell) {
     count += 1;
     if (d > limit) over += 1;
   }
-  return { farthest: far, farthestNode: at, mean: count ? sum / count : 0, overShare: count ? over / count : 0, unreachedArea };
+  return { farthest: far, farthestNode: at, mean: count ? sum / count : 0, overShare: count ? over / count : 0, unreachedArea, nobody: count === 0 };
 }
 
 /** Each room's worst place, its walk, exit and route (node list, from the place to the exit). */
@@ -372,7 +382,7 @@ function roomWorst(base, field) {
   for (let v = 0; v < base.n; v += 1) {
     const r = roomOf[v];
     // Leave stair, escalator, landing (storeyOf < 0) and door nodes out of a room's worst distance (6B).
-    if (r < 0 || base.storeyOf[v] < 0 || base.kinds[v] === KIND_DOOR) continue;
+    if (r < 0 || base.storeyOf[v] < 0 || base.kinds[v] === KIND_DOOR || base.outdoor[v]) continue;
     const d = field.dist[v];
     let w = worst.get(r);
     if (!w) {
@@ -454,13 +464,24 @@ export function contours(base, dist, { step = 5 } = {}) {
 /**
  * Each exit closed in turn, then the worst-first cascade: the exit whose loss
  * lengthens the farthest walk most (floor reaching no exit first) closed
- * next, for at most `rounds` rounds or until one exit is left.
+ * next, for at most `rounds` rounds or until one exit is left. A closed exit
+ * is shut: nobody walks through it, and a stair that leads only to it is no
+ * way out either (shutDoors.js closeExits).
  */
 export function exitSweep(base, { limit = Infinity, rounds = 6, onProgress = null } = {}) {
   const nodes = floorNodes(base);
   const cell = (base.graph.spacing || 0.5) ** 2;
   const all = exitField(base);
   const baseRooms = roomWorst(base, all);
+  // Not counted as cut off by a closed exit: its own doorway, and slivers of slab at it.
+  const { partOf, count, adj } = buildingParts(base);
+  const size = new Float64Array(count), inRoom = new Uint8Array(count);
+  for (const v of nodes) {
+    if (partOf[v] < 0) continue;
+    size[partOf[v]] += nodeAreaWeight(base.graph, v) * cell;
+    if (base.roomOf[v] >= 0) inRoom[partOf[v]] = 1;
+  }
+  const sliver = (v, shut) => !inRoom[partOf[v]] && size[partOf[v]] < SLIVER_M2 && adj[partOf[v]]?.some((p) => shut[p]);
   const open = base.groups.map((_, g) => g).filter((g) => base.groups[g].nodes.length);
   const solves = { done: 0, total: open.length + Math.max(0, Math.min(rounds, open.length - 1)) * open.length };
   const score = (s) => [s.unreachedArea, s.farthest, s.mean];
@@ -470,20 +491,27 @@ export function exitSweep(base, { limit = Infinity, rounds = 6, onProgress = nul
     return false;
   };
   const solve = (closed) => {
-    const field = exitField(base, closed);
+    const { shut, view } = closeExits(base, closed);
+    const field = exitField(view);
     solves.done += 1;
     onProgress?.(solves.done, solves.total);
-    return { field, ...summary(base, field, nodes, limit, cell) };
+    const leftOut = (v) => shut[partOf[v]] || (Number.isFinite(all.dist[v]) && sliver(v, shut));
+    return { field, ...summary(base, field, nodes, limit, cell, leftOut) };
   };
-  const rerouted = (field) =>
-    baseRooms.filter((r) => {
-      const probe = r.reachedNode >= 0 ? r.reachedNode : r.node;
-      const baseExit = r.reachedNode >= 0 ? r.reachedExit : r.exit;
-      return baseExit >= 0 && field.exit[probe] !== baseExit;
-    }).length;
+  // Rooms that leave by another exit, and rooms that now have none, by each room's worst place that had one.
+  const moved = (field) => {
+    let roomsRerouted = 0, roomsCutOff = 0;
+    for (const r of baseRooms) {
+      if (r.reachedNode < 0) continue;
+      const now = field.exit[r.reachedNode];
+      if (now < 0) roomsCutOff += 1;
+      else if (now !== r.reachedExit) roomsRerouted += 1;
+    }
+    return { roomsRerouted, roomsCutOff };
+  };
   const single = open.map((g) => {
     const s = solve(new Set([g]));
-    return { exit: g, label: base.groups[g].label, farthest: s.farthest, mean: s.mean, overShare: s.overShare, unreachedArea: s.unreachedArea, roomsRerouted: rerouted(s.field) };
+    return { exit: g, label: base.groups[g].label, farthest: s.farthest, mean: s.mean, overShare: s.overShare, unreachedArea: s.unreachedArea, nobody: s.nobody, ...moved(s.field) };
   });
   const cascade = [];
   const closed = new Set();
@@ -496,7 +524,7 @@ export function exitSweep(base, { limit = Infinity, rounds = 6, onProgress = nul
     }
     if (!pick) break;
     closed.add(pick.exit);
-    cascade.push({ exit: pick.exit, label: base.groups[pick.exit].label, closed: [...closed], farthest: pick.farthest, mean: pick.mean, overShare: pick.overShare, unreachedArea: pick.unreachedArea });
+    cascade.push({ exit: pick.exit, label: base.groups[pick.exit].label, closed: [...closed], farthest: pick.farthest, mean: pick.mean, overShare: pick.overShare, unreachedArea: pick.unreachedArea, nobody: pick.nobody });
     if (pick.unreachedArea > 0 && pick.farthest === 0) break;
   }
   return { single, cascade, rounds: Math.min(rounds, Math.max(0, open.length - 1)), exits: open.length };
@@ -569,7 +597,7 @@ export function commonPaths(base, { maxExits = 40 } = {}) {
  * against Table 1006.2.1 by their occupant load.
  */
 export function deadEnds(base, common, { sprinklered = false, widthAt = null, occupantArea = 9 } = {}) {
-  const { n, roomOf, rooms, indptr, neighbours, edgeIds, blocked, storeyOf, kinds, graph, lengths } = base;
+  const { n, roomOf, rooms, indptr, neighbours, edgeIds, blocked, storeyOf, kinds, graph, lengths, outdoor } = base;
   const P = graph.nodes;
   const circulation = base.circulation || Uint8Array.from(rooms.map((r) => (isCirculation(r) ? 1 : 0)));
   const limit = sprinklered ? DEAD_END_LIMIT.sprinklered : DEAD_END_LIMIT.plain;
@@ -608,7 +636,7 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
   const seen = new Uint8Array(n);
   const corridors = [];
   for (let v = 0; v < n; v += 1) {
-    if (seen[v] || !oneWay[v] || roomOf[v] < 0 || !circulation[roomOf[v]]) continue;
+    if (seen[v] || !oneWay[v] || outdoor[v] || roomOf[v] < 0 || !circulation[roomOf[v]]) continue;
     const piece = [];
     const stack = [v];
     seen[v] = 1;
@@ -618,7 +646,7 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
       for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
         const w = neighbours[k];
         if (seen[w] || storeyOf[w] !== storeyOf[u] || (blocked && blocked[edgeIds[k]])) continue;
-        if (!oneWay[w] || roomOf[w] < 0 || !circulation[roomOf[w]]) continue;
+        if (!oneWay[w] || outdoor[w] || roomOf[w] < 0 || !circulation[roomOf[w]]) continue;
         seen[w] = 1;
         stack.push(w);
       }
@@ -651,7 +679,7 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
   const roomPaths = new Map();
   for (let v = 0; v < n; v += 1) {
     const r = roomOf[v];
-    if (r < 0 || circulation[r] || !Number.isFinite(depth[v])) continue;
+    if (r < 0 || circulation[r] || outdoor[v] || !Number.isFinite(depth[v])) continue;
     const at = roomPaths.get(r);
     if (at === undefined || depth[v] > depth[at]) roomPaths.set(r, v);
   }
@@ -664,7 +692,7 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
   roomList.sort((a, b) => b.length - a.length);
   let ways = 0, floor = 0;
   for (let v = 0; v < n; v += 1) {
-    if (storeyOf[v] < 0 || kinds[v] === KIND_DOOR || !Number.isFinite(common[v])) continue;
+    if (storeyOf[v] < 0 || kinds[v] === KIND_DOOR || outdoor[v] || !Number.isFinite(common[v])) continue;
     floor += 1;
     if (oneWay[v]) ways += 1;
   }
@@ -672,147 +700,66 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
 }
 
 /**
- * Doors no way out can do without: articulation-point door vertices (Tarjan
- * 1974) of the bipartite graph whose vertices are the rooms, the stairs, the
- * outside, and each candidate door connected to its unblocked adjacent rooms
- * (and to the outside when it is an exit door). Modelling each door as a
- * vertex handles wall-blocked links and exit doors touching two rooms (such as
- * an interior room and an exterior porch space) cleanly (P3-03).
+ * Doors no way out can do without: each door of the building shut in turn, and
+ * the rooms that then have no way out at all, by any other door, opening or
+ * stair. Rooms are read through the pieces of floor that lie in them
+ * (shutDoors.js), so an open-plan flat is one place, and a hall no IfcSpace
+ * covers still leads on. A room counts once CUT_OFF of its floor that had a way
+ * out has lost it. `floorOnly`: doors behind which only floor in no room is cut
+ * off, FLOOR_ONLY_M2 of it or more, with how much.
  */
 export function criticalDoors(base) {
-  const { n, roomOf, rooms, indptr, neighbours, edgeIds, blocked, kinds, graph, groups, groupOf, stairGroup } = base;
-  const R = rooms.length;
-  const OUT = R;
-  const stairVertex = new Map();
-  let V = R + 1;
-  for (const piece of stairGroup.keys()) stairVertex.set(piece, V++);
-  const adj = Array.from({ length: V }, () => []);
-  const link = (a, b) => {
-    adj[a].push(b);
-    adj[b].push(a);
-  };
-  const doorNodeOf = []; // parallel to vertex indices >= R + 1 + stairGroup.size
-  const doorBase = V;
-  const doorBetween = new Map();
-  const addDoorVertex = (doorNode, endpoints) => {
-    const vd = V++;
-    adj.push([]);
-    doorNodeOf.push(doorNode);
-    doorBetween.set(vd, endpoints.slice(0, 2));
-    for (const u of endpoints) link(vd, u);
-  };
+  const { n, roomOf, rooms, kinds, storeyOf, graph, outdoor } = base;
+  const parts = buildingParts(base);
   const exterior = graph.exterior || null;
-  const exitNodes = new Set();
-  for (const g of groups) if (g.kind === "door") for (const v of g.nodes) exitNodes.add(v);
-  for (let d = 0; d < n; d += 1) {
-    if (kinds[d] !== KIND_DOOR || exterior?.[d]) continue;
-    const sides = new Set();
-    if (roomOf[d] >= 0) sides.add(roomOf[d]);
-    for (let k = indptr[d]; k < indptr[d + 1]; k += 1) {
-      if (blocked && blocked[edgeIds[k]]) continue;
-      const w = neighbours[k];
-      if (exterior?.[w]) continue;
-      const r = roomOf[w];
-      if (r >= 0) sides.add(r);
-    }
-    const pts = [...sides];
-    if (exitNodes.has(d) && pts.length >= 1) pts.push(OUT);
-    if (pts.length >= 2) addDoorVertex(d, pts);
+  const cell = (graph.spacing || 0.5) ** 2;
+  // How much of each room lies in each part; a room with no floor place of its own is where its doors are.
+  const lies = rooms.map(() => new Map());
+  const roomless = new Float64Array(parts.count);
+  const count = (v) => {
+    const at = lies[roomOf[v]], p = parts.partOf[v];
+    if (p >= 0) at.set(p, (at.get(p) || 0) + 1);
+  };
+  for (let v = 0; v < n; v += 1) {
+    const p = parts.partOf[v];
+    if (kinds[v] !== 0 || storeyOf[v] < 0 || outdoor[v] || p < 0 || parts.door[p] >= 0) continue;
+    if (roomOf[v] < 0) roomless[p] += nodeAreaWeight(graph, v) * cell;
+    else if (!exterior?.[v]) count(v);
   }
-  // Exit doors that are not door nodes (the exit is a floor node at the door):
-  // include both the node's own room and any unblocked non-exterior neighbour rooms (8A-iii, CD-3).
-  for (const v of exitNodes) {
-    if (kinds[v] === KIND_DOOR || exterior?.[v]) continue;
-    const sides = new Set();
-    if (roomOf[v] >= 0) sides.add(roomOf[v]);
-    for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
-      if (blocked && blocked[edgeIds[k]]) continue;
-      const w = neighbours[k];
-      if (exterior?.[w]) continue;
-      const r = roomOf[w];
-      if (r >= 0) sides.add(r);
-    }
-    if (sides.size >= 1) addDoorVertex(v, [...sides, OUT]);
-  }
-  // Stair entrances: the room of the entrance to its stair; each stair to the outside.
-  const seenStair = new Set();
-  groupOf.forEach((map, s) => {
-    for (const [v, g] of map) {
-      const piece = groups[g].piece;
-      if (piece === undefined || roomOf[v] < 0) continue;
-      const sv = stairVertex.get(piece);
-      if (sv === undefined) continue;
-      const key = `${roomOf[v]}:${piece}:${s}`;
-      if (seenStair.has(key)) continue;
-      seenStair.add(key);
-      link(roomOf[v], sv);
-    }
-  });
-  for (const vtx of stairVertex.values()) link(vtx, OUT);
+  const bare = lies.map((at) => !at.size);
+  for (let v = 0; v < n; v += 1) if (roomOf[v] >= 0 && bare[roomOf[v]] && !exterior?.[v]) count(v);
 
-  // Iterative Tarjan articulation points rooted at OUT. Only rooms reachable
-  // from OUT (disc[r] >= 0) can be cut off by closing a door.
-  const disc = new Int32Array(V).fill(-1);
-  const low = new Int32Array(V);
-  const parent = new Int32Array(V).fill(-1);
-  const isArt = new Uint8Array(V);
-  let time = 0;
-  const stack = [[OUT, 0]];
-  disc[OUT] = low[OUT] = time++;
-  while (stack.length) {
-    const top = stack[stack.length - 1];
-    const [u, i] = top;
-    if (i < adj[u].length) {
-      top[1] += 1;
-      const w = adj[u][i];
-      if (w === parent[u]) continue;
-      if (disc[w] < 0) {
-        parent[w] = u;
-        disc[w] = low[w] = time++;
-        stack.push([w, 0]);
-      } else {
-        low[u] = Math.min(low[u], disc[w]);
-      }
-    } else {
-      stack.pop();
-      if (stack.length) {
-        const p = stack[stack.length - 1][0];
-        low[p] = Math.min(low[p], low[u]);
-        if (p !== OUT && low[u] >= disc[p]) isArt[p] = 1;
-      }
-    }
-  }
-
-  // For each articulation-point door vertex, find the reachable rooms cut off from OUT.
+  const open = partsWithWayOut(base, null, { loose: true });
+  const shut = new Uint8Array(parts.count);
   const P = graph.nodes;
-  const out = [];
-  const reach = new Uint8Array(V);
-  const q = new Int32Array(V);
-  for (let vd = doorBase; vd < V; vd += 1) {
-    if (!isArt[vd]) continue;
-    reach.fill(0);
-    let head = 0, tail = 0;
-    reach[OUT] = 1;
-    q[tail++] = OUT;
-    while (head < tail) {
-      const u = q[head++];
-      for (const w of adj[u]) {
-        if (w === vd || reach[w]) continue;
-        reach[w] = 1;
-        q[tail++] = w;
-      }
-    }
+  const doors = [], floorOnly = [];
+  for (let d = 0; d < parts.count; d += 1) {
+    if (parts.door[d] < 0 || !open[d]) continue;
+    shut[d] = 1;
+    const still = partsWithWayOut(base, shut, { loose: true });
+    shut[d] = 0;
     const behind = [];
-    for (let r = 0; r < R; r += 1) if (disc[r] >= 0 && !reach[r]) behind.push(r);
-    if (!behind.length) continue;
-    const door = doorNodeOf[vd - doorBase];
-    out.push({ door, between: doorBetween.get(vd), position: [P[door * 3], P[door * 3 + 1], P[door * 3 + 2]], rooms: behind });
+    lies.forEach((at, r) => {
+      let had = 0, lost = 0;
+      for (const [p, places] of at) if (open[p]) {
+        had += places;
+        if (!still[p]) lost += places;
+      }
+      if (had && lost >= CUT_OFF * had) behind.push(r);
+    });
+    const door = parts.door[d];
+    const position = [P[door * 3], P[door * 3 + 1], P[door * 3 + 2]];
+    if (behind.length) {
+      doors.push({ door, position, rooms: behind, area: behind.reduce((sum, r) => sum + (rooms[r]?.area || 0), 0), names: behind.map((r) => rooms[r]?.name).filter(Boolean) });
+      continue;
+    }
+    let area = 0;
+    for (let p = 0; p < parts.count; p += 1) if (open[p] && !still[p]) area += roomless[p];
+    if (area >= FLOOR_ONLY_M2) floorOnly.push({ door, position, area });
   }
-  const area = (list) => list.reduce((s, r) => s + (rooms[r]?.area || 0), 0);
-  const doors = out
-    .map((c) => ({ ...c, area: area(c.rooms), names: c.rooms.map((r) => rooms[r]?.name).filter(Boolean) }))
-    .sort((x, y) => y.rooms.length - x.rooms.length || y.area - x.area);
-  return { doors, suites: doors.filter((d) => d.rooms.length >= 2), rooms: R };
+  doors.sort((x, y) => y.rooms.length - x.rooms.length || y.area - x.area);
+  floorOnly.sort((x, y) => y.area - x.area);
+  return { doors, suites: doors.filter((d) => d.rooms.length >= 2), floorOnly, rooms: rooms.length };
 }
 
 /**

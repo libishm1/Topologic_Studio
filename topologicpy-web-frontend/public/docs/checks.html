@@ -56,9 +56,10 @@
       <li>the walk to the nearest exit;</li>
       <li>the number of exits for the occupant load, and their separation;</li>
       <li>door widths;</li>
-      <li>whether the building is high-rise.</li>
+      <li>whether the building is high-rise, and whether its height asks for sprinklers.</li>
     </ul>
-    <p>Each limit is the stricter of the Saudi Fire Code SBC 801-CR-2018 and the International Building Code 2021, so a pass meets both, and every result names both clauses. The exits it counts are the exits out of the building and the stairs; places on a storey that reach none of that storey's exit doors leave by a stair.</p>
+    <p>Each limit is the stricter of the Saudi Fire Code SBC 801-CR-2018 and the International Building Code 2021, so a pass meets both, and every result names both clauses. The exits it counts are the exits out of the building and the stairs; places on a storey that reach none of that storey's exit doors leave by a stair. A ramp of 1 in 12 or less that leads off a storey counts as an exit too, and stairs that share one stair further down count as one. Two buildings in one file that stand on different levels are each judged from their own street level.</p>
+    <p>Where the model leaves something open, the check judges it both ways and says "cannot tell", with the reason, if the answers differ. That is so for a door on an upper storey with no floor outside it, for doors in a file that marks nearly every door external, for a stair the model names but does not draw with treads, and for an occupant load just under a limit, because the walkable floor leaves out the partitions the codes count. An exit door's width is left open when the door revolves or rolls up, is wide enough for two leaves without saying so, has a fixed panel of unknown width, or is drawn at another width than the file states.</p>
     <dl>
       <dt class="label">The building has automatic sprinklers</dt>
       <dd><p>Off by default. On, the check allows longer walks, 90 m to the nearest exit against 60 m, and exits closer together, a third of the storey's diagonal apart against a half. The slime mould's dead ends and the egress map read the same switch for their limits.</p></dd>

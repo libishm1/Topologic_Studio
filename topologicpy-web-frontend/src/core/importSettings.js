@@ -22,9 +22,11 @@
  * 9: how a door opens read from its type, so double doors have two leaves; a storey's
  * empty Elevation unknown rather than 0 m. 10: a map conversion read in its CRS's
  * own unit. 11: "*" written for an empty field read as empty (core/stepStars.js);
- * PredefinedTypes stated on the type only (`semantics.predefined`).
+ * PredefinedTypes stated on the type only (`semantics.predefined`). 12: the
+ * height above sea level the site and the building state (`semantics.refHeights`);
+ * a door's fixed panel, and whether the leaf's share beside it is stated.
  */
-export const IMPORT_SETTINGS = 11;
+export const IMPORT_SETTINGS = 12;
 
 /** What produced a fragments buffer; cache keys and prepared examples carry it. */
 export function converterId(fragmentsVersion, webIfcVersion) {

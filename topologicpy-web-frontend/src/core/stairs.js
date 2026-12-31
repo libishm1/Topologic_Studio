@@ -39,7 +39,7 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
   const tris = [];
   const sloped = [];
   const landingVerts = [];
-  for (const { positions: p, indices: ix } of meshes || []) {
+  for (const { positions: p, indices: ix, itemId: item } of meshes || []) {
     if (!p || !ix) continue;
     for (let t = 0; t + 2 < ix.length; t += 3) {
       const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
@@ -56,6 +56,7 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
       tris.push({
         h: (p[a + up] + p[b + up] + p[c + up]) / 3,
         area: len / 2,
+        item,
         v: [[p[a + h0], p[a + h1]], [p[b + h0], p[b + h1]], [p[c + h0], p[c + h1]]],
         // The 3-D vertices, for a landing resampled as floor.
         v3: [[p[a], p[a + 1], p[a + 2]], [p[b], p[b + 1], p[b + 2]], [p[c], p[c + 1], p[c + 2]]],
@@ -93,14 +94,15 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
   });
   const patches = [];
   for (const g of groups.values()) {
-    let area = 0, sx = 0, sy = 0, sh = 0;
+    // Feet stand on the top of it: where a finish lies on the bare tread, the finish.
+    let area = 0, sx = 0, sy = 0, h = -Infinity;
     const pts = [];
     for (const t of g) {
       const cx = (t.v[0][0] + t.v[1][0] + t.v[2][0]) / 3, cy = (t.v[0][1] + t.v[1][1] + t.v[2][1]) / 3;
       area += t.area;
       sx += cx * t.area;
       sy += cy * t.area;
-      sh += t.h * t.area;
+      h = Math.max(h, t.h);
       pts.push(...t.v);
     }
     if (area < minArea) continue;
@@ -133,7 +135,10 @@ export function stairPatches(meshes, { up, h0, h1, minUp = Math.cos((15 * Math.P
       continue;
     }
     // Its long side is the stair's width there.
-    patches.push({ x, y, h: sh / area, area, width: Math.max(hi1 - lo1, hi2 - lo2), pts, tris: g.map((t) => t.v) });
+    const wide = Math.max(hi1 - lo1, hi2 - lo2);
+    // The direction across the flight, where the tread is clearly longer one way.
+    const across = wide < 1.5 * narrow ? null : hi1 - lo1 >= hi2 - lo2 ? [ax, ay] : [-ay, ax];
+    patches.push({ x, y, h, area, width: wide, across, item: g[0].item, pts, tris: g.map((t) => t.v) });
   }
   const toMesh = (verts) => ({
     positions: Float32Array.from(verts),
@@ -201,10 +206,27 @@ function touching(a, b, tol) {
 }
 
 /**
- * The walking line: links between patches that touch and rise by at most
- * `maxRise`, and each patch's lower and higher neighbours.
+ * Whether two treads lie end to end across the flight, not one behind the
+ * other: the two lanes of a dog-leg with a narrow well, or two stairs either
+ * side of a party wall.
  */
-export function stairLinks(patches, { maxRise = 0.36, touchTol = 0.08 } = {}) {
+function sideBySide(a, b) {
+  if (!a.across || !b.across) return false;
+  const [ux, uy] = a.across;
+  if (Math.abs(ux * b.across[0] + uy * b.across[1]) < 0.9) return false;
+  return Math.abs((b.x - a.x) * ux + (b.y - a.y) * uy) > 0.4 * (a.width + b.width);
+}
+
+/**
+ * The walking line: links between patches that touch and rise by at most
+ * `maxRise`, and each patch's lower and higher neighbours. Nobody steps from
+ * lane to lane between two flights (the way up and the way down beside it), so
+ * two treads side by side at different heights are linked only when one of
+ * them has no other step. `walled(a, b)`: whether a wall stands between two
+ * treads; asked where they lie side by side or belong to different elements,
+ * so a wall drawn along a stair never cuts that stair's own flight.
+ */
+export function stairLinks(patches, { maxRise = 0.36, touchTol = 0.08, walled = null } = {}) {
   const order = patches.map((_, i) => i).sort((i, j) => patches[i].h - patches[j].h);
   const box = patches.map((p) => {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -216,9 +238,8 @@ export function stairLinks(patches, { maxRise = 0.36, touchTol = 0.08 } = {}) {
     }
     return [x0, x1, y0, y1];
   });
-  const links = [];
-  const lower = patches.map(() => []);
-  const higher = patches.map(() => []);
+  const found = [];
+  const steps = new Int32Array(patches.length);
   for (let s = 0; s < order.length; s += 1) {
     const a = order[s];
     for (let t = s + 1; t < order.length && patches[order[t]].h - patches[a].h <= maxRise; t += 1) {
@@ -226,10 +247,58 @@ export function stairLinks(patches, { maxRise = 0.36, touchTol = 0.08 } = {}) {
       const [ax0, ax1, ay0, ay1] = box[a], [bx0, bx1, by0, by1] = box[b];
       if (bx0 > ax1 + touchTol || ax0 > bx1 + touchTol || by0 > ay1 + touchTol || ay0 > by1 + touchTol) continue;
       if (!touching(patches[a], patches[b], touchTol)) continue;
-      links.push([a, b]);
-      higher[a].push(b);
-      lower[b].push(a);
+      const beside = sideBySide(patches[a], patches[b]);
+      found.push([a, b, beside]);
+      if (!beside) {
+        steps[a] += 1;
+        steps[b] += 1;
+      }
     }
   }
+  const links = [];
+  const lower = patches.map(() => []);
+  const higher = patches.map(() => []);
+  for (const [a, b, beside] of found) {
+    if (beside && patches[b].h - patches[a].h > 0.05 && steps[a] && steps[b]) continue;
+    if (walled && (beside || patches[a].item !== patches[b].item) && walled(patches[a], patches[b])) continue;
+    links.push([a, b]);
+    higher[a].push(b);
+    lower[b].push(a);
+  }
   return { links, lower, higher };
+}
+
+/** Plan distance from a point to a tread, 0 on it. */
+export const distanceToTread = (patch, x, y) => patch.tris.reduce((d, t) => Math.min(d, pointTriangle(x, y, t)), Infinity);
+
+/**
+ * The treads by which a stair can join a floor it runs past, as a spiral does
+ * without ending there: a step below, a step above, and a turn of 10 degrees
+ * or more between the two. Beside a straight flight the floor is the edge of
+ * the stair's opening, and nobody steps over it. `runOf`: which treads hang
+ * together as one stair.
+ */
+export function passingTreads(patches, { links, lower, higher }) {
+  const runOf = Int32Array.from({ length: patches.length }, (_, i) => i);
+  const find = (i) => {
+    while (runOf[i] !== i) i = runOf[i] = runOf[runOf[i]];
+    return i;
+  };
+  for (const [a, b] of links) runOf[find(a)] = find(b);
+  const towards = (from, list) => {
+    let x = 0, y = 0;
+    for (const q of list) {
+      x += (patches[q].x - from.x) / list.length;
+      y += (patches[q].y - from.y) / list.length;
+    }
+    return [x, y];
+  };
+  const passing = [];
+  patches.forEach((p, k) => {
+    if (!lower[k].length || !higher[k].length) return;
+    const [ax, ay] = towards(p, lower[k]), [bx, by] = towards(p, higher[k]);
+    const both = Math.hypot(ax, ay) * Math.hypot(bx, by);
+    if (both > 1e-6 && (ax * bx + ay * by) / both > -Math.cos(Math.PI / 18)) passing.push(k);
+  });
+  return { runOf: runOf.map((_, i) => find(i)), passing };
 }
