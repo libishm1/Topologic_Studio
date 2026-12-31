@@ -6,7 +6,7 @@
  * draws from them.
  */
 import { egressMap, prepareEgress, exitField } from "./egressMap.js";
-import { compareFields, fastMarching, gridField, RASTER_DEFAULTS, storeyRaster, widthClasses, WIDTH_CLASSES, cellsNear } from "./floorRaster.js";
+import { compareFields, fastMarching, gridField, RASTER_DEFAULTS, storeyRaster, cellsNear } from "./floorRaster.js";
 import { auditStorey, snapStairToBody, stairWidths } from "./accessAudit.js";
 import { roomsFromSpaces } from "./sprinklers.js";
 import { storeysOf } from "./codeCheck.js";
@@ -295,10 +295,6 @@ export function runFine(graph, opts, geometry, roomList, names) {
       for (let i = 0; i < floors.length; i += 1) if (floors[i] <= r.floor + 0.5) of = i;
       return of === s && seeds.some(([x, y], i) => Math.abs(heights[i] - r.floor) <= RASTER_DEFAULTS.band && inFootprint(r.footprint, x, y));
     }).map((r) => ({ name: r.name || null, above: r.floor - laid }));
-    const widths = widthClasses(R);
-    let narrowArea = 0;
-    const passageClass = WIDTH_CLASSES.indexOf(audit.profile.passage);
-    for (let k = 0; k < widths.length; k += 1) if (R.walk[k] && widths[k] < passageClass) narrowArea += R.cell * R.cell;
     const at = (k) => {
       const p = [0, 0, 0];
       p[ha] = R.a0 + ((k % R.w) + 0.5) * R.cell;
@@ -327,7 +323,6 @@ export function runFine(graph, opts, geometry, roomList, names) {
       mean: count ? sum / count : 0,
       noWayOut: none * R.cell * R.cell,
       fastMarching: check,
-      narrowArea,
       stairs: stairList.map((st) => ({ width: st.width, at: lift3([st.x, st.y]) })),
       audit: {
         profile: audit.profile.label,

@@ -4,7 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { frameChange, topologicGraph, viewerToIfc } from "./topologicExport.js";
+import { frameChange, topologicGraph, topologicGraphBlob, viewerToIfc } from "./topologicExport.js";
 
 /** Column-major 4x4 (three.js) of a turn by `angle` about the viewer's Y, then a move. */
 function coordination(angle, [tx, ty, tz]) {
@@ -72,4 +72,24 @@ test("the export is TopologicPy's graph JSON: vertices with coordinates, edges b
   assert.equal(json.edges.Edge_0.on_route, 1);
   assert.deepEqual(json.properties.hrr_kW, [10, 40]);
   assert.equal(json.properties.source_file, "test.ifc");
+});
+
+test("the file written piece by piece is the object's own JSON, to the letter", async () => {
+  const n = 700;
+  const graph = {
+    points: Float32Array.from({ length: n * 3 }, (_, i) => Math.sin(i) * 20),
+    edges: Uint32Array.from({ length: (n - 1) * 2 }, (_, i) => (i + 1) >> 1),
+    blocked: Uint8Array.from({ length: n - 1 }, (_, e) => (e % 7 === 0 ? 1 : 0)),
+    kinds: Uint8Array.from({ length: n }, (_, v) => v % 3),
+    upAxis: "y",
+    agentHeight: 0.75,
+  };
+  const field = (f) => Float32Array.from({ length: n }, (_, v) => f(v));
+  const frames = Array.from({ length: 200 }, (_, k) => ({ time: 3 * (k + 1), hrr: 10 * k, T: field((v) => 20 + ((v * k) % 90)), vis: field((v) => 30 - ((v + k) % 29)), co: field((v) => (v * k) % 1500) }));
+  for (const args of [{ graph }, { graph, route: [1, 2, 3], burning: new Set([4]), properties: { source_file: 'a "b".ifc' } }, { graph, frames, tenability: { untenableC: 60 } }]) {
+    const { blob, nodes } = topologicGraphBlob(args);
+    assert.equal(nodes, n);
+    assert.equal(await blob.text(), JSON.stringify(topologicGraph(args)));
+  }
+  assert.ok(topologicGraphBlob({ graph, frames }).blob.size > 2 ** 20, "more than one piece");
 });

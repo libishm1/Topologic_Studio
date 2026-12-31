@@ -18,11 +18,10 @@
  * (core/crowd.js goneAt) sinks a little and fades over FADE seconds.
  */
 import * as THREE from "three";
+import { CROWD_COLOURS } from "./crowdColours.js";
 
 // Texels a row of the data textures (WebGL 2 allows at least 2048).
 const W = 2048;
-
-export const CROWD_COLOURS = { waiting: 0x94a3b8, walking: 0x38bdf8, held: 0xf59e0b, out: 0x22c55e, inside: 0xef4444 };
 
 const LOOKUP = `
 precision highp float;

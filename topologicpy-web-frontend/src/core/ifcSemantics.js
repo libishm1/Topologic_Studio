@@ -43,7 +43,13 @@ export function ifcSemantics(api, modelID, W) {
     for (let i = 0; i < out.length; i += 1) out[i] = vec.get(i);
     return out;
   };
-  const line = (id) => api.GetLine(modelID, id);
+  // Each line is asked for many times (a door's property sets once for every flag read from them), and read from the file once.
+  const lines = new Map();
+  const line = (id) => {
+    let l = lines.get(id);
+    if (l === undefined) lines.set(id, (l = api.GetLine(modelID, id)));
+    return l;
+  };
 
   const ownSets = new Map();
   for (const r of ids(W.IFCRELDEFINESBYPROPERTIES)) {

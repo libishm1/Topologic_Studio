@@ -29,6 +29,7 @@ import { PhaseTimer, mark } from "../lib/perf.js";
 import { AIR_TERMINAL_NAME, aggregatedParts, collectCategoryIds, elementRecords, extractMeshes, withPredefinedType } from "./categories.js";
 import { SCENE_COLOURS, heatColor, paintDeadlines } from "./heat.js";
 import { heatMapSVG } from "./heatFigure.js";
+import { addOutline } from "./outlines.js";
 import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
@@ -37,6 +38,7 @@ import { pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
 import { applyClip, clippedObjects } from "./clip.js";
 import { crowdObject } from "./crowd.js";
+import { DrawRest, REST_FPS } from "./drawRest.js";
 
 /** Categories that are not building elements: the spatial structure, openings, annotations. */
 const NOT_ELEMENTS = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|OPENINGELEMENT|ANNOTATION|GRID|VIRTUALELEMENT|GRIDAXIS)$|TYPE$/i;
@@ -336,6 +338,7 @@ export class ViewerManager {
 
     this._attachPointer(container);
     this._attachResize(container);
+    this._attachRest(container);
     this.applyTheme(theme);
 
     const fragments = components.get(FragmentsManager);
@@ -358,6 +361,7 @@ export class ViewerManager {
     if (this.disposed) return;
     this.disposed = true;
     this.setDrawRate(0);
+    this._detachRest?.();
     this._glowSprite?.dispose();
     this._glowSprite = null;
     this.ready = false;
@@ -484,32 +488,14 @@ export class ViewerManager {
    */
   setOutlines(meshes) {
     if (!this.world) return;
-    const chunks = [];
-    let total = 0;
-    for (const mesh of meshes || []) {
-      if (!mesh?.positions?.length || !mesh.indices?.length) continue;
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
-      geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-      const edges = new THREE.EdgesGeometry(geometry, 30);
-      const array = edges.getAttribute("position").array;
-      chunks.push(array);
-      total += array.length;
-      geometry.dispose();
-      edges.dispose();
-    }
-    if (!total) {
+    const lineEnds = [];
+    for (const mesh of meshes || []) if (mesh?.positions?.length && mesh.indices?.length) addOutline(mesh.positions, mesh.indices, lineEnds);
+    if (!lineEnds.length) {
       this._setOverlay(OVERLAY.outlines, null);
       return;
     }
-    const merged = new Float32Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.length;
-    }
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(merged, 3));
+    geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(lineEnds), 3));
     const material = new THREE.LineBasicMaterial({
       color: this._outlineColor(),
       transparent: true,
@@ -581,6 +567,39 @@ export class ViewerManager {
 
     container.addEventListener("pointerdown", this._pointerStart);
     container.addEventListener("pointerup", this._pointerDown);
+  }
+
+  /**
+   * Let the view rest while nothing moves (drawRest.js). The camera, the
+   * pointer, a resize and every call that changes the scene (below the class)
+   * wake it; people walking, the spray and a recording keep it awake.
+   */
+  _attachRest(container) {
+    const renderer = this.world?.renderer;
+    if (!renderer) return;
+    let slow = null;
+    const change = (resting) => {
+      clearInterval(slow);
+      slow = resting ? setInterval(() => (renderer.needsUpdate = true), 1000 / REST_FPS) : null;
+      renderer.mode = resting ? RendererMode.MANUAL : RendererMode.AUTO;
+      renderer.needsUpdate = true;
+    };
+    const moving = () => this._watchers > 0 || [OVERLAY.crowd, OVERLAY.stairRunner, OVERLAY.spray].some((name) => this.overlays.get(name)?.visible);
+    this._rest = new DrawRest({ change, moving });
+    const stir = () => this._rest.stir();
+    const events = ["pointerdown", "pointermove", "wheel", "touchmove", "keydown"];
+    for (const name of events) container.addEventListener(name, stir, { passive: true });
+    const controls = this.world.camera?.controls;
+    controls?.addEventListener?.("update", stir);
+    const look = setInterval(() => this._rest.look(), 500);
+    this._detachRest = () => {
+      clearInterval(look);
+      clearInterval(slow);
+      for (const name of events) container.removeEventListener(name, stir);
+      controls?.removeEventListener?.("update", stir);
+      this._rest = null;
+      this._detachRest = null;
+    };
   }
 
   /**
@@ -1881,7 +1900,15 @@ export class ViewerManager {
     const event = this.world?.renderer?.onAfterUpdate;
     if (!event) return () => {};
     event.add(fn);
-    return () => event.remove(fn);
+    this._watchers = (this._watchers || 0) + 1;
+    this._rest?.stir();
+    let watching = true;
+    return () => {
+      if (!watching) return;
+      watching = false;
+      event.remove(fn);
+      this._watchers -= 1;
+    };
   }
 
   /**
@@ -2266,7 +2293,8 @@ export class ViewerManager {
   }
 
   /**
-   * How often the view draws. 0 (the default) draws every frame. While the
+   * How often the view draws. 0 (the default) draws every frame, and a few
+   * times a second while nothing moves (drawRest.js). While the
    * fire solver computes on the GPU it shares it with this view: drawing
    * `fps` times a second, and whenever the camera moves, gives the solver
    * back most of what drawing took (Duplex, 120 s fire on an integrated GPU:
@@ -2278,6 +2306,8 @@ export class ViewerManager {
     this._drawTimer = null;
     if (this._onCameraMove) this.world?.camera?.controls?.removeEventListener?.("update", this._onCameraMove);
     if (!renderer) return;
+    this._rest?.stir();
+    this._rest?.hold(fps > 0);
     if (!(fps > 0)) {
       renderer.mode = RendererMode.AUTO;
       return;
@@ -2756,6 +2786,16 @@ export class ViewerManager {
     const dir = directions[which] || directions.iso;
     this._fitAlong(box, new THREE.Vector3(...dir));
   }
+}
+
+// What is asked of the view by these names may change the picture.
+for (const name of Object.getOwnPropertyNames(ViewerManager.prototype)) {
+  if (!/^(set|fit|clear|apply|load|unload|remove|shift|tour|_adopt)/.test(name)) continue;
+  const call = ViewerManager.prototype[name];
+  ViewerManager.prototype[name] = function (...args) {
+    this._rest?.stir();
+    return call.apply(this, args);
+  };
 }
 
 /**

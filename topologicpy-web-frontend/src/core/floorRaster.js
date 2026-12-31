@@ -263,6 +263,22 @@ export class CellHeap {
   }
 }
 
+/** The 16 moves as flat lists for a grid `w` cells wide: the step in i, j and cells, the cells passed (0 for none), the length (m) and the most the floor may change over it. */
+function flatMoves({ w, cell }, levelChange, slope) {
+  const list = (f, Type = Int32Array) => Type.from(MOVES16, f);
+  const passed = (k) => list((m) => (m.pass[k] ? m.pass[k][1] * w + m.pass[k][0] : 0));
+  return {
+    count: MOVES16.length,
+    di: list((m) => m.di),
+    dj: list((m) => m.dj),
+    to: list((m) => m.dj * w + m.di),
+    passA: passed(0),
+    passB: passed(1),
+    len: list((m) => m.len * cell, Float64Array),
+    rise: list((m) => Math.max(levelChange, slope * m.len * cell) + 1e-9, Float64Array),
+  };
+}
+
 /**
  * The walk from the nearest source on 16 neighbours (m), the source each
  * cell reaches and the cell before it. A move needs its end and the cells it
@@ -271,7 +287,7 @@ export class CellHeap {
  * 12 ramp) or `step` (walking).
  */
 export function gridField(R, sources, { passable = R.walk, levelChange = Infinity, slope = 0, waive = null } = {}) {
-  const { w, h, cell, height } = R;
+  const { w, h, height } = R;
   const N = w * h;
   const dist = new Float32Array(N).fill(Infinity);
   const source = new Int32Array(N).fill(-1);
@@ -288,22 +304,20 @@ export function gridField(R, sources, { passable = R.walk, levelChange = Infinit
       heap.push(c);
     });
   }
+  const { count, di, dj, to, passA, passB, len, rise } = flatMoves(R, levelChange, slope);
+  const pos = heap.pos;
   while (heap.size) {
     const c = heap.pop();
     const i = c % w, j = (c - i) / w;
-    const dc = dist[c];
-    for (const m of MOVES16) {
-      const ni = i + m.di, nj = j + m.dj;
+    const dc = dist[c], hc = height[c];
+    for (let m = 0; m < count; m += 1) {
+      const ni = i + di[m], nj = j + dj[m];
       if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
-      const nc = nj * w + ni;
-      if (!passable[nc] || heap.pos[nc] === -2) continue;
-      let ok = true;
-      for (const [pi, pj] of m.pass) if (!passable[(j + pj) * w + (i + pi)]) ok = false;
-      if (!ok) continue;
+      const nc = c + to[m];
+      if (!passable[nc] || pos[nc] === -2 || !passable[c + passA[m]] || !passable[c + passB[m]]) continue;
       // `waive`: cells where the level rule does not apply (a ramp proposed at a step).
-      const rise = Math.abs(height[nc] - height[c]);
-      if (rise > Math.max(levelChange, slope * m.len * cell) + 1e-9 && !(waive && waive[c] && waive[nc])) continue;
-      const nd = dc + m.len * cell;
+      if (Math.abs(height[nc] - hc) > rise[m] && !(waive && waive[c] && waive[nc])) continue;
+      const nd = dc + len[m];
       if (nd < dist[nc]) {
         dist[nc] = nd;
         source[nc] = source[c];
@@ -313,6 +327,38 @@ export function gridField(R, sources, { passable = R.walk, levelChange = Infinit
     }
   }
   return { dist, source, parent };
+}
+
+/**
+ * Only which cells gridField would reach, by the same moves and rules: 0 where
+ * it would, Infinity elsewhere. A flood, for the questions that need no walk.
+ */
+export function gridReach(R, sources, { passable = R.walk, levelChange = Infinity, slope = 0, waive = null } = {}) {
+  const { w, h, height } = R;
+  const reach = new Float32Array(w * h).fill(Infinity);
+  const next = [];
+  for (const { cells } of sources) {
+    for (const c of cells) {
+      if (!passable[c] || reach[c] === 0) continue;
+      reach[c] = 0;
+      next.push(c);
+    }
+  }
+  const { count, di, dj, to, passA, passB, rise } = flatMoves(R, levelChange, slope);
+  while (next.length) {
+    const c = next.pop();
+    const i = c % w, j = (c - i) / w, hc = height[c];
+    for (let m = 0; m < count; m += 1) {
+      const ni = i + di[m], nj = j + dj[m];
+      if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+      const nc = c + to[m];
+      if (reach[nc] === 0 || !passable[nc] || !passable[c + passA[m]] || !passable[c + passB[m]]) continue;
+      if (Math.abs(height[nc] - hc) > rise[m] && !(waive && waive[c] && waive[nc])) continue;
+      reach[nc] = 0;
+      next.push(nc);
+    }
+  }
+  return reach;
 }
 
 /**
