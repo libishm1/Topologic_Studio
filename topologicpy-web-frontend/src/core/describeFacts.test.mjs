@@ -200,7 +200,8 @@ test("with everything run, the facts stay within the Worker's 8,000 characters (
   assert.ok(text.length <= MAX_FACTS, `${text.length} characters`);
   assert.match(text, /named Patient room number 0, [^\n]* and 290 more\./);
   assert.equal(lines.filter((l) => /^Storey /.test(l)).length, 6);
-  assert.ok(lines.includes("9 more storeys; the longest walk to a way out among them is 24 m."), text);
+  // The storeys folded into one line still say what fails on them and who has no way out.
+  assert.ok(lines.includes("9 more storeys; the longest walk to a way out among them is 24 m; code check: 9 fail the separation of exits; 9 places on 9 of them reach no way out on the graph."), text);
   assert.match(text, /- Extinguishers: 60, /);
   assert.ok(lines.every((l) => !/undefined|NaN/.test(l)), text);
 });

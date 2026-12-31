@@ -25,6 +25,8 @@ export const CATEGORY_PATTERNS = {
   // Plates appear here and in floors: horizontal plates are floor, vertical
   // ones (curtain-wall glass) are obstacles, and each use ignores the other.
   obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE)$/i,
+  // Also in obstacles. Part of a stair in many files, and never walked on.
+  railings: /^IFCRAILING$/i,
   storeys: /^IFCBUILDINGSTOREY$/i,
   // Lifts and escalators, and generic objects that may be one by name
   // (src/core/cores.js): "Aufzug-Kabine", "M_Electric Lift-4 person".
@@ -102,7 +104,9 @@ export async function extractMeshes(model, localIds, worldMatrix = null) {
     // One IFC item can be several meshes (a door is a frame plus panels).
     // Carrying the item id lets consumers aggregate per element rather than
     // per mesh - otherwise one door yields several navigation waypoints.
-    const itemId = localIds[index];
+    // Each mesh says its own item: ids with no geometry are left out of the
+    // answer, so it can be shorter than the list asked for.
+    const itemId = set[0]?.localId ?? localIds[index];
     for (const mesh of set) {
       if (!mesh?.positions?.length || !mesh?.indices?.length) continue;
 
@@ -149,8 +153,11 @@ export async function extractMeshes(model, localIds, worldMatrix = null) {
   return meshes;
 }
 
+/** An item's PredefinedType: its own, or its type's (`typed`, semantics.predefined) where it states none. */
+const predefinedOf = (own, typed, id) => (own && !/^NOTDEFINED$/i.test(String(own)) ? own : typed?.[id] ?? own ?? "");
+
 /** The ids among `localIds` whose IFC PredefinedType is `wanted`. */
-export async function withPredefinedType(model, localIds, wanted) {
+export async function withPredefinedType(model, localIds, wanted, typed = null) {
   if (!localIds?.length || !model?.getItemsData) return [];
   const data = await model.getItemsData(localIds, {
     attributesDefault: false,
@@ -159,7 +166,7 @@ export async function withPredefinedType(model, localIds, wanted) {
   return localIds.filter((_, i) => {
     const attr = data?.[i]?.PredefinedType;
     const value = attr && typeof attr === "object" && "value" in attr ? attr.value : attr;
-    return String(value ?? "").toUpperCase() === wanted;
+    return String(predefinedOf(value, typed, localIds[i])).toUpperCase() === wanted;
   });
 }
 
@@ -188,7 +195,7 @@ export async function aggregatedParts(model, localIds) {
  * name, predefined}, the name joining Name, LongName and ObjectType.
  * getItemsData with no ids answers with every item, so none are asked for.
  */
-export async function elementRecords(model, localIds) {
+export async function elementRecords(model, localIds, typed = null) {
   if (!localIds?.length || !model?.getItemsData) return [];
   const data = await model.getItemsData(localIds, {
     attributesDefault: false,
@@ -201,7 +208,7 @@ export async function elementRecords(model, localIds) {
       itemId,
       type: value(d._category) || "",
       name: [value(d.Name), value(d.LongName), value(d.ObjectType)].filter(Boolean).join(" "),
-      predefined: value(d.PredefinedType) || value(d.OperationType) || "",
+      predefined: predefinedOf(value(d.PredefinedType) || value(d.OperationType), typed, itemId),
     };
   });
 }

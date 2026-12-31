@@ -38,6 +38,9 @@ import { alternativeRoutes } from "./core/alternatives.js";
 import { runFire } from "./core/fire.js";
 import { comparisonFacts } from "./core/engineCompare.js";
 import { linkedKey } from "./core/linkedKey.js";
+import { storeysAt } from "./core/storeyHeights.js";
+import { roomlessFloor } from "./core/roomlessFloor.js";
+import { coverageText, outsideRun } from "./core/fireCoverage.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
 import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
@@ -56,7 +59,7 @@ import { GUIDED_HOLD_MS, GUIDED_RUNS, farthestFromExits, fireStageNext, guidedHe
 import { withoutSessionOnly } from "./core/settingsMigration.js";
 import { describeFacts } from "./core/describeFacts.js";
 import { accessDoorWidthMeta } from "./core/doorMeta.js";
-import { EGRESS_B, codeCheck, storeysOf } from "./core/codeCheck.js";
+import { EGRESS_B, codeCheck, exitEntrances, storeysOf } from "./core/codeCheck.js";
 import * as reportPages from "./core/perfReport.js";
 import * as rsetPresets from "./core/rsetPresets.js";
 import { fittedHeatPeak, measureView } from "./core/measures.js";
@@ -793,10 +796,7 @@ export default function App() {
             const geometry = await geometryPromiseRef.current;
             if (!latest()) return;
             setLevelShift(shift);
-            const shiftedStoreys = (semantics.storeys || []).map((s) => ({
-              ...s,
-              elevation: +(s.elevation + shift).toFixed(2),
-            }));
+            const shiftedStoreys = storeysAt(semantics.storeys, shift).map((s) => ({ ...s, elevation: +s.elevation.toFixed(2) }));
             const fromGeometry = geometry
               ? floorLevels(geometry.floors, settings.upAxis, { stairs: geometry.stairs, storeys: shiftedStoreys })
               : [];
@@ -998,10 +998,7 @@ export default function App() {
       const leftOut = new Set(outdoor.map((s) => s.id));
       const shift = levelShift || ((await viewer.getCoordinationMatrix?.())?.[13] ?? 0);
       if (!latest()) return;
-      const storeys = (studio.semantics?.storeys || []).map((s) => ({
-        name: s.name || "",
-        elevation: s.elevation + shift,
-      }));
+      const storeys = storeysAt(studio.semantics?.storeys, shift).map((s) => ({ name: s.name || "", elevation: s.elevation }));
 
       // The worker receives copies so the cached geometry survives transfer.
       const clone = (meshes) =>
@@ -1076,6 +1073,8 @@ export default function App() {
         exterior: local.exterior,
         // Of these, open to the sky (core/openFloor.js): the exit rules tell a patio from a corridor with no space.
         openAir: local.openAir ?? null,
+        // Floor the model has and the graph lacks (core/lostFloor.js): the code check and the notices name it.
+        lost: local.lost || [],
         blocked: local.blocked,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
@@ -1084,7 +1083,15 @@ export default function App() {
         // What the IFC's heights are raised by here: street level is placed with it (core/ifcSemantics.js exitDoors).
         levelShift: shift,
         spacing: built.spacing,
-        lattice: { angleDeg: built.stats.angleDeg, spacing: built.spacing, ms: built.stats.ms },
+        lattice: {
+          angleDeg: built.stats.angleDeg,
+          spacing: built.spacing,
+          ms: built.stats.ms,
+          // Said in the Graph step when the grid is not what was asked for (core/lostFloor.js gridText).
+          asked: settings.floorSpacing,
+          coarsened: built.stats.coarsened,
+          pavingLeftOut: built.stats.pavingLeftOut,
+        },
         doors: built.doors || [],
         roofs: geometry.roofs || 0,
         // The spaces left out of the floors (core/outdoorSpaces.js), for the Graph step.
@@ -1495,7 +1502,7 @@ export default function App() {
       toast(
         `Navigation covers ${pct(result.studio_covered)} of our nodes; ` +
           `we cover ${pct(result.navigation_covered)} of its.`,
-        { title: "TopologicPy cross-check", variant: "success", ttl: 7000 },
+        { title: "TopologicPy cross-check", variant: Math.min(result.studio_covered, result.navigation_covered) < 0.9 ? "warning" : "success", ttl: 7000 },
       );
     } catch (error) {
       reportError(error, "Navigation cross-check failed");
@@ -1782,6 +1789,17 @@ export default function App() {
           if (usable?.length) {
             const laid = S.layoutRooms(usable, { hazardFor: hazard ? () => hazard : undefined, response: settings.sprinklerResponse, obstructions: obstructions.length ? obstructions : null });
             plan = { source: "rooms", ...laid, obstructionCount: obstructions.length };
+            // Floor in no room: a storey with none at all takes the storey rule, and the rest is said.
+            const ways = on.doors ? exitDoors(on.doors, studio.semantics, on) : null;
+            const { outdoor } = exitEntrances(on, { exits: ways?.final || [], levels: at, useWalls: settings.useWalls, streetElevation: ways?.streetElevation ?? null });
+            const { bare, partly } = roomlessFloor(on, at, outdoor);
+            if (bare.length) {
+              const more = S.layoutStoreys(on, at, hazard || "light", { response: settings.sprinklerResponse, only: new Set(bare.map((b) => b.index)), leaveOut: outdoor });
+              plan.heads = [...plan.heads, ...more.heads];
+              plan.rooms = [...plan.rooms, ...more.storeys.map((st) => ({ ...st, id: `storey ${st.index + 1}`, name: `Storey ${st.index + 1}, which has no rooms` }))];
+            }
+            plan.bareStoreys = bare;
+            plan.roomless = partly;
           } else {
             const laid = S.layoutStoreys(on, at, hazard || "light", { response: settings.sprinklerResponse });
             plan = { source: "storeys", ...laid, rooms: (laid.storeys || []).map((st) => ({ ...st, id: st.index, name: `Storey ${st.index + 1}` })) };
@@ -1822,7 +1840,7 @@ export default function App() {
         return null;
       }
     }, { again });
-  }, [graph, levels, layoutJobs, settings.sprinklerHazard, settings.sprinklerResponse, settings.sprinklerSource, settings.perfOccupancy, settings.perfOccupantArea, studio.semantics, linkedList, overheadMeshes, reportError, markUsed]);
+  }, [graph, levels, layoutJobs, settings.sprinklerHazard, settings.sprinklerResponse, settings.sprinklerSource, settings.perfOccupancy, settings.perfOccupantArea, settings.useWalls, studio.semantics, linkedList, overheadMeshes, reportError, markUsed]);
   // On with the switch, and again when its choices change; off clears the heads.
   useEffect(() => {
     if (settings.sprinklers && graph && geometryRef.current) layOutSprinklers();
@@ -3210,6 +3228,9 @@ export default function App() {
     // Corridors and stairs pass at most the SFPE flow for their width (core/crowd.js; off by default).
     passageFlow: settings.crowdPassageFlow,
     runs: settings.crowdRuns,
+    // Nobody starts on floor settled as outdoors (core/openFloor.js). Floor in no room that nothing settles
+    // counts as indoors: left out, a model with rooms on one storey only emptied of everyone on the others.
+    outdoors: () => exitEntrances(graph, { exits: buildingExitNodes(), levels, useWalls: settings.useWalls, streetElevation: exits?.streetElevation ?? null }).outdoor,
     // Each door's own width (the IFC's, else measured): its capacity sets the flow through it.
     doorWidths: () => (graph ? slimeDoorWidths(graph, studio.semantics) : null),
     // Each node's untenable time (s; Infinity never) and when the fire run ended, worked out when the walk is.
@@ -3250,7 +3271,7 @@ export default function App() {
       setCrowdState(done.state);
       return undefined;
     }
-    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, leaveAtExit, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf } = crowdInputsRef.current;
+    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, leaveAtExit, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf, outdoors: outdoorsOf } = crowdInputsRef.current;
     let live = true;
     const finish = (state) => {
       if (!live) return;
@@ -3273,8 +3294,10 @@ export default function App() {
           const fire = closes();
           const smoke = smokeOf();
           const doorWidths = widthsOf();
+          const outdoor = outdoorsOf();
           const optsFor = (seed) => ({
             exits: exitNodes,
+            excludeStart: outdoor,
             occupantArea,
             doorWidths,
             passageFlow: Boolean(passageFlow),
@@ -3602,7 +3625,7 @@ export default function App() {
       // Each storey by its IFC name within 0.6 m, else its IFC height (the viewer's less the coordination shift).
       const storeyLabel = (h) => {
         const ifc = h - (levelShift || 0);
-        const near = (studio.semantics?.storeys || []).filter((x) => Number.isFinite(x.elevation)).reduce((best, x) => (!best || Math.abs(x.elevation - ifc) < Math.abs(best.elevation - ifc) ? x : best), null);
+        const near = storeysAt(studio.semantics?.storeys).reduce((best, x) => (!best || Math.abs(x.elevation - ifc) < Math.abs(best.elevation - ifc) ? x : best), null);
         return near?.name && Math.abs(near.elevation - ifc) <= 0.6 ? near.name : `the floor at ${ifc.toFixed(1)} m`;
       };
       egressRef.current.run({ payload }).then(
@@ -3995,9 +4018,14 @@ export default function App() {
         measured: measured ? { scale: measured.scale, shape: measured.shape, label: measured.label } : null,
         queues: settings.perfQueues ? { occupantArea: settings.perfOccupantArea, cellArea: (graph.spacing || 0.5) ** 2, widths, defaultWidth: EGRESS_B.doorWidth.value } : null,
         useWalls: settings.useWalls,
+        blockedAsked: settings.perfBlockedExit,
+        // A plan to the picked exit alone says nothing of the building's others.
+        pickedOnly: buildingExitNodes().some((e) => !planExits.includes(e)),
+        // Places a clipped fire run did not cover never pass (core/fireCoverage.js).
+        outside: plan.coverage?.clipped ? (plan.coverage.outside ?? null) : null,
       };
     },
-    [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs],
+    [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs, buildingExitNodes],
   );
   /** A plan's cases into the report, replacing an entry for the same plan. */
   const addToReport = useCallback(
@@ -4015,9 +4043,9 @@ export default function App() {
       const [{ performanceCheck }, presets, report] = await loadPerf();
       const { detectionFrom, ...opts } = perfCase(presets, plan, planExitNodes());
       const cases = report.planCases(performanceCheck, graph, plan, opts);
-      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit };
+      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit, coverage: coverageText(plan.coverage) };
       setPerfState({ result, plan });
-      addToReport({ plan, ...fireLabel(points.fire ? snap(graph, points.fire) : -1, "as planned"), detectionFrom, cases });
+      addToReport({ plan, ...fireLabel(points.fire ? snap(graph, points.fire) : -1, "as planned"), detectionFrom, cases, coverage: coverageText(plan.coverage) });
       markUsed("performanceCheck");
     } catch (error) {
       reportError(error, "Performance check");
@@ -4229,7 +4257,7 @@ export default function App() {
         stats: modelInfo?.stats,
         semantics: studio.semantics,
         identification: identification?.answers,
-        graph: graph ? { stats: graph.stats, cores: graph.cores, outdoorSpaces: graph.outdoorSpaces } : null,
+        graph: graph ? { stats: graph.stats, cores: graph.cores, outdoorSpaces: graph.outdoorSpaces, lost: graph.lost, levelShift: graph.levelShift } : null,
         egress: describeEgress,
         codeChecked: Boolean(code.result),
         levelShift,
@@ -4848,6 +4876,7 @@ export default function App() {
           // What the grid covered, for the plan card (review 3).
           clipped: Boolean(run.info?.clipped),
           inGrid: Number.isFinite(done.inGrid) ? done.inGrid / Math.max(1, n) : null,
+          domain: run.info?.domain ?? null,
         };
       }
       const result = await forecastJob(
@@ -4877,6 +4906,8 @@ export default function App() {
       // Inputs changed (or another plan began) while it ran: not this one's.
       if (gen !== planGenRef.current) return;
       planRunningRef.current = false;
+      // Which places the run did not cover, for the performance check.
+      if (result.coverage?.clipped) result.coverage.outside = outsideRun(graph.nodes, frames?.domain);
       // Tagged with the graph it was made on: it is drawn only on that graph.
       studio.setForecastPlan({ busy: false, result, nodes: graph.nodes, inputs });
       markUsed("plan");

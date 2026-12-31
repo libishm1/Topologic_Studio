@@ -16,6 +16,7 @@
  */
 
 import { CORE_ESCALATOR, CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf, walkingLine } from "./cores.js";
+import { LOST_FLOOR_M2, farPaving, joinedFloor, lostFloor } from "./lostFloor.js";
 import { stairLinks, stairPatches } from "./stairs.js";
 import {
   DEFAULT_MIN_HEADROOM,
@@ -136,7 +137,7 @@ export function dominantAngle(walls) {
 function sampleTriangles(meshes, opts, out, requireUpward) {
   // `scale` maps this group's lattice indices onto the shared half-step index:
   // floors sample every s and use 2i, stairs sample every s/2 and use i.
-  const { up, h0, h1, spacing, cos, sin, minUp, excludeAbove, kind, scale = 1, bottomOnly = false } = opts;
+  const { up, h0, h1, spacing, cos, sin, minUp, excludeAbove, kind, scale = 1, bottomOnly = false, paving = null } = opts;
   const eps = 1e-7;
   let added = 0;
   for (const mesh of meshes) {
@@ -181,10 +182,23 @@ function sampleTriangles(meshes, opts, out, requireUpward) {
       const au = pu(a), av = pv(a), bu = pu(b), bv = pv(b), cu = pu(c), cv = pv(c);
       const det = (bv - cv) * (au - cu) + (cu - bu) * (av - cv);
       if (Math.abs(det) < 1e-12) continue;
-      const i0 = Math.ceil(Math.min(au, bu, cu) - eps);
-      const i1 = Math.floor(Math.max(au, bu, cu) + eps);
-      const j0 = Math.ceil(Math.min(av, bv, cv) - eps);
-      const j1 = Math.floor(Math.max(av, bv, cv) + eps);
+      let i0 = Math.ceil(Math.min(au, bu, cu) - eps);
+      let i1 = Math.floor(Math.max(au, bu, cu) + eps);
+      let j0 = Math.ceil(Math.min(av, bv, cv) - eps);
+      let j1 = Math.floor(Math.max(av, bv, cv) + eps);
+      if (paving?.meshes.has(mesh)) {
+        // Only as far as the building reaches (lostFloor.js farPaving).
+        const [x0, y0, x1, y1] = paving.box;
+        const us = [], vs = [];
+        for (const x of [x0, x1]) for (const y of [y0, y1]) {
+          us.push((x * cos + y * sin) / spacing);
+          vs.push((-x * sin + y * cos) / spacing);
+        }
+        i0 = Math.max(i0, Math.ceil(Math.min(...us)));
+        i1 = Math.min(i1, Math.floor(Math.max(...us)));
+        j0 = Math.max(j0, Math.ceil(Math.min(...vs)));
+        j1 = Math.min(j1, Math.floor(Math.max(...vs)));
+      }
       for (let i = i0; i <= i1; i += 1) {
         for (let j = j0; j <= j1; j += 1) {
           const w0 = ((bv - cv) * (i - cu) + (cu - bu) * (j - cv)) / det;
@@ -654,8 +668,19 @@ export function buildLatticeGraph({
   const stairParts = stairPatches(stairs, { up, h0, h1 });
   const stacks = cores.length ? coreStacks(cores, [...stairs, ...spaces, ...coreMeshes], { up, h0, h1, cos, sin }) : [];
 
-  // Coarsen until the lattice fits the point budget.
+  // Coarsen until the lattice fits the point budget, but not for paving far
+  // from the building.
   let s = Math.max(spacing, 0.05);
+  const paving = farPaving({
+    floors: walkableFloors,
+    building: [...walls, ...obstacles, ...doors, ...stairs, ...spaces, ...coreMeshes],
+    covers: [...allRoofs, ...extraCeilings],
+    up,
+    h0,
+    h1,
+    spacing: s,
+    maxPoints,
+  });
   let samples, kept, windingFallback, slabUnder, inRoom;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     samples = { i: [], j: [], h: [], kind: [], exempt: [], landing: [], room: [] };
@@ -669,7 +694,7 @@ export function buildLatticeGraph({
     // only as spaces), and a space's footprint is the floor inside the walls.
     // Where both exist the column collapse keeps the walking surface.
     sampleTriangles(spaces, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR, bottomOnly: true }, samples, false);
-    windingFallback = sampleGroup(walkableFloors, { ...base, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
+    windingFallback = sampleGroup(walkableFloors, { ...base, paving, scale: 2, minUp: Math.cos((10 * Math.PI) / 180), kind: KIND_FLOOR }, samples);
     if (stairParts.ramp.indices.length) {
       sampleGroup([stairParts.ramp], { ...base, scale: 2, minUp: Math.cos((15 * Math.PI) / 180), kind: KIND_FLOOR, exempt: true }, samples);
     }
@@ -689,11 +714,14 @@ export function buildLatticeGraph({
     ...stairParts.patches.map((p) => p.h),
   ];
   const walkableElevs = walkableStoreyElevations(storeys, accessHeights);
+  const maxRise = stairRiser + 0.06;
+  const walk = stairLinks(stairParts.patches, { maxRise });
   const roofGrid = headroomRoofs.length ? new SurfaceHeightGrid(headroomRoofs, { up, h0, h1 }) : null;
   const spaceGrid = spaces.length ? new SurfaceHeightGrid(spaces, { up, h0, h1 }) : null;
   // Indices count half steps (see sampleTriangles' `scale`).
   const hs = s / 2;
   const plan = (i, j) => [i * hs * cos - j * hs * sin, i * hs * sin + j * hs * cos];
+  const turned = new Set(); // by the storey rule alone
   kept = kept.filter((n) => {
     const [x, y] = plan(samples.i[n], samples.j[n]);
     const h = samples.h[n];
@@ -711,10 +739,36 @@ export function buildLatticeGraph({
     // or on a walkable IfcSpace floor.
     if (walkableElevs.length && !samples.exempt[n]) {
       const nearStorey = walkableElevs.some((e) => Math.abs(h - e) <= storeyStep);
-      if (!nearStorey && !(spaceGrid && spaceGrid.containsSpaceFloor(x, y, h))) return false;
+      if (!nearStorey && !(spaceGrid && spaceGrid.containsSpaceFloor(x, y, h))) turned.add(n);
     }
     return true;
   });
+  // Floor the storey rule turned away comes back where a door opens onto it, a
+  // stair ends on it or it runs on from kept floor (lostFloor.js): half a
+  // storey sunk 0.5 m, a mezzanine, two floors under one declared storey.
+  const leftOut = []; // parts of floor not on the graph, for `lost` below
+  if (turned.size) {
+    const patches = joinedFloor({
+      turned: [...turned],
+      kept: kept.filter((n) => !turned.has(n)),
+      i: samples.i,
+      j: samples.j,
+      h: samples.h,
+      key,
+      plan,
+      half: hs,
+      crosses: (x0, y0, x1, y1, h) => sectionFor(h).crosses(x0, y0, x1, y1),
+      maxEdgeRise,
+      doors: doorPoints,
+      ends: stairParts.patches.filter((_, k) => !walk.lower[k].length || !walk.higher[k].length),
+      endRise: maxRise,
+    });
+    for (const p of patches) {
+      if (p.joined) for (const n of p.nodes) turned.delete(n);
+      else leftOut.push({ at: p.nodes.map((n) => [...plan(samples.i[n], samples.j[n]), samples.h[n]]), area: p.nodes.length * s * s, why: "height" });
+    }
+    kept = kept.filter((n) => !turned.has(n));
+  }
 
   const finishCarried = levelFloor
     ? carryFinish(kept, samples, slabUnder, inRoom, {
@@ -725,8 +779,6 @@ export function buildLatticeGraph({
 
   const count = kept.length;
   const patches = stairParts.patches;
-  const maxRise = stairRiser + 0.06;
-  const walk = stairLinks(patches, { maxRise });
   // Room for up to four wall-face nodes per lattice node, one per door and one
   // per stair tread or landing (see the steps below), and for each core a
   // walking line or a stop per storey over the model's whole height.
@@ -1340,10 +1392,20 @@ export function buildLatticeGraph({
     }
     const remap = new Int32Array(total).fill(-1);
     let next = 0;
+    const dropped = new Map();
     for (let n = 0; n < total; n += 1) {
       const r = find(n);
-      if (!dropRoot[r]) remap[n] = next++;
+      if (!dropRoot[r]) {
+        remap[n] = next++;
+        continue;
+      }
+      if (kinds[n] !== KIND_FLOOR || wallFace[n]) continue;
+      let part = dropped.get(r);
+      if (!part) dropped.set(r, (part = { at: [], area: 0, why: "access" }));
+      part.at.push([points[n * 3 + h0], points[n * 3 + h1], heights[n]]);
+      part.area += s * s;
     }
+    leftOut.push(...dropped.values());
     pruned = total - next;
     if (pruned) {
       for (let n = 0; n < total; n += 1) {
@@ -1370,6 +1432,25 @@ export function buildLatticeGraph({
       for (const d of doorReport) d.node = d.node >= 0 ? remap[d.node] : -1;
       total = next;
     }
+  }
+
+  // What is left out and looks like a floor people stand on: the code check
+  // names it rather than pass the building without it.
+  let lost = [];
+  if (leftOut.some((p) => p.area >= LOST_FLOOR_M2)) {
+    if (!overheadGrid) overheadGrid = new SurfaceHeightGrid([...walkableFloors, ...allRoofs, ...extraCeilings], { up, h0, h1 });
+    const cuts = new Map();
+    ranges ||= heightRanges(solid, up);
+    lost = lostFloor(leftOut, {
+      wallsAt: (h) => {
+        const k = Math.round(h * 10);
+        if (!cuts.has(k)) cuts.set(k, new SegmentIndex(sectionAt(solid, k / 10, up, h0, h1, ranges)));
+        return cuts.get(k);
+      },
+      overhead: (x, y, h) => overheadGrid.minHeightAbove(x, y, h + 0.5),
+      inRoom: (x, y, h) => Boolean(spaceGrid?.containsSpaceFloor(x, y, h)),
+      minHeadroom,
+    });
   }
 
   // Exterior floor slabs (patios, entrance aprons, exterior overhangs):
@@ -1471,6 +1552,9 @@ export function buildLatticeGraph({
     exterior,
     // 1 where such floor is open to the sky (see above), or null; the exit rules read it.
     openAir,
+    // Floor of 10 m² or more that is not on the graph, though it looks like a
+    // floor people stand on: [{height, area, why}] (lostFloor.js).
+    lost,
     blocked: outBlocked,
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of
@@ -1506,6 +1590,8 @@ export function buildLatticeGraph({
       angleDeg: (angle * 180) / Math.PI,
       spacing: s,
       coarsened: s > spacing + 1e-9,
+      // Paving more than 10 m from the building, left out of the grid, m².
+      pavingLeftOut: paving?.area ?? 0,
       windingFallback: Boolean(windingFallback),
       finishCarried,
       samples: samples.i.length,

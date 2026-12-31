@@ -7,6 +7,8 @@
  * this turns it into text.
  */
 import { validationLine } from "./calibrationStatus.js";
+import { lostFloorText } from "./lostFloor.js";
+import { storeysAt } from "./storeyHeights.js";
 
 const round = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
 const list = (items, max) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));
@@ -78,11 +80,12 @@ function factLines(s, { roomNames, storeyLines }) {
   const st = s.stats || {};
 
   // The building, from the IFC.
-  const storeys = (sem.storeys || []).filter((x) => x && (x.name || Number.isFinite(x.elevation)));
+  const heights = storeysAt(sem.storeys);
+  const storeys = heights.length ? heights : (sem.storeys || []).filter((x) => x?.name).map((x) => ({ ...x, elevation: NaN }));
   lines.push(
     `Model: ${s.file?.name || "an IFC file"}${sem.schema ? `, schema ${sem.schema}` : ""}. ` +
       `${storeys.length || st.storeys || 0} storeys` +
-      (storeys.length ? ` (${list(storeys.map((x) => `${x.name || "unnamed"} at ${round(x.elevation, 2)} m`), 8)})` : "") +
+      (storeys.length ? ` (${list(storeys.map((x) => `${x.name || "unnamed"}${Number.isFinite(x.elevation) ? ` at ${round(x.elevation, 2)} m` : ""}`), 8)})` : "") +
       ".",
   );
   const rooms = (sem.spaces || []).map((r) => r.longName || r.name).filter(Boolean);
@@ -164,6 +167,8 @@ function factLines(s, { roomNames, storeyLines }) {
       ].filter(Boolean);
       lines.push(`Spaces not walked on: ${parts.join(" and ")}.`);
     }
+    const lost = lostFloorText(s.graph?.lost, s.graph?.levelShift || 0);
+    if (lost) lines.push(`${lost}, so nothing below counts or judges it.`);
   }
 
   // Egress by storey (codeCheck.js): each storey's ways out and its longest
@@ -199,12 +204,29 @@ function factLines(s, { roomNames, storeyLines }) {
       );
     }
     const rest = eg.storeys.slice(storeyLines);
-    if (rest.length) lines.push(`${rest.length} more storeys; the longest walk to a way out among them is ${round(Math.max(...rest.map((x) => x.maxTravel)), 1)} m.`);
+    if (rest.length) {
+      // What fails or cannot be told up there is said, or the storeys listed read as the whole.
+      const of = (id, status) => rest.filter((x) => x.checks?.find((k) => k.id === id)?.status === status).length;
+      const said = s.codeChecked
+        ? [["travel", "the walk"], ["exits", "the number of exits"], ["separation", "the separation of exits"]]
+            .flatMap(([id, words]) => [["fail", "fail"], ["cannot tell", "cannot be told on"]].map(([status, verb]) => [of(id, status), `${verb} ${words}`]))
+            .filter(([count]) => count)
+            .map(([count, words]) => `${count} ${count === 1 ? words.replace(/^fail /, "fails ") : words}`)
+        : [];
+      const cut = rest.filter((x) => x.unreached > 0);
+      lines.push(
+        `${rest.length} more storeys; the longest walk to a way out among them is ${round(Math.max(...rest.map((x) => x.maxTravel)), 1)} m` +
+          (s.codeChecked ? `; code check: ${said.length ? said.join(", ") : "all pass"}` : "") +
+          (cut.length ? `; ${cut.reduce((a, x) => a + x.unreached, 0)} places on ${cut.length} of them reach no way out on the graph` : "") +
+          ".",
+      );
+    }
+    for (const m of (s.codeChecked && eg.missing) || []) lines.push(`Code check, cannot tell: ${m.text}.`);
     if (Number.isFinite(eg.building?.height)) lines.push(`Highest occupied floor: ${round(eg.building.height, 1)} m above the storey with the doors out.`);
     if (s.codeChecked) {
       lines.push(
         `Code check (run by the user): as an office (Group B), each limit the stricter of SBC 801-CR-2018 and IBC 2021, ${eg.building?.sprinklered ? "with" : "without"} sprinklers; ` +
-          `walking limit ${round(eg.limit, 2)} m; ${eg.building?.highRise ? "a high-rise building" : "not a high-rise building"}; exit door widths ${eg.doors?.status}: ${eg.doors?.text}.`,
+          `walking limit ${round(eg.limit, 2)} m; ${eg.building?.highRise ? "a high-rise building" : eg.building?.highRiseOpen ? "it may be a high-rise building" : "not a high-rise building"}; exit door widths ${eg.doors?.status}: ${eg.doors?.text}.`,
       );
     }
   }
@@ -256,6 +278,9 @@ function factLines(s, { roomNames, storeyLines }) {
         (s.crowd.withFire ? "with the fire, keeping out of places it made untenable" : "without the fire") +
         `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` +
         (cr.cutOff > 0 ? `; ${cr.cutOff} cut off by the fire stayed where they were` : cr.inside > 0 ? `; ${cr.inside} still inside when the walk stopped` : "") +
+        (cr.cutOff > 0 && cr.inside > cr.cutOff ? `; ${cr.inside - cr.cutOff} more still inside when the walk stopped` : "") +
+        (cr.trapped > 0 ? `; not among them, about ${cr.trapped} more on places that reach no exit on the graph, who could not leave` : "") +
+        (cr.capped ? "; the number of people was capped, so more would be there" : "") +
         (cr.outThroughFire > 0 ? `; ${cr.outThroughFire} got out only through places the fire had already made untenable, so not safely` : "") +
         (cr.afterFire > 0 ? `; the fire run ended at ${duration(cr.fireEnds)} with ${cr.afterFire} still on the way out, the fire held as it stood from then on` : "") +
         ".",

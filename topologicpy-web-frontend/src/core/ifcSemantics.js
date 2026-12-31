@@ -148,7 +148,8 @@ export function ifcSemantics(api, modelID, W) {
       selfClosing: truthy(doorProp(id, "SelfClosing")) || selfClosingRating(rating(id)),
     };
   });
-  const roofSlabs = ids(W.IFCSLAB).filter((s) => val(line(s).PredefinedType) === "ROOF");
+  const predefined = typedPredefined(W, ids, line, typeOf);
+  const roofSlabs = ids(W.IFCSLAB).filter((s) => (predefined[s] ?? val(line(s).PredefinedType)) === "ROOF");
   // Room names, to say which room the two-zone model's fire is in.
   const spaces = ids(W.IFCSPACE).map((id) => {
     const space = line(id);
@@ -158,6 +159,7 @@ export function ifcSemantics(api, modelID, W) {
     schema: api.GetModelSchema(modelID),
     doors,
     roofSlabs,
+    predefined,
     storeys: storeys(api, modelID, W, ids, line),
     spaces,
     sprinklers: sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }),
@@ -166,6 +168,50 @@ export function ifcSemantics(api, modelID, W) {
     lengthScale: scale,
     frame: modelFrame(W, ids, line, scale),
   };
+}
+
+/** The classes the walkable rules and the cores sort by PredefinedType. */
+const SORTED_BY_TYPE = ["IFCSLAB", "IFCPLATE", "IFCCOVERING", "IFCTRANSPORTELEMENT"];
+
+/**
+ * PredefinedTypes stated on an element's type and not on the element itself:
+ * {element id: "ROOF"}. In IFC4 the type's value then applies, and an IFC2x3
+ * plate has no such attribute of its own. Left unread, a flat roof typed ROOF
+ * on its IfcSlabType was checked as an occupied floor.
+ */
+function typedPredefined(W, ids, line, typeOf) {
+  const out = {};
+  const says = (v) => (v && !/^(NOTDEFINED|USERDEFINED)$/i.test(String(v)) ? String(v).toUpperCase() : null);
+  const ofType = new Map();
+  for (const name of SORTED_BY_TYPE) {
+    if (typeof W[name] !== "number") continue;
+    for (const id of ids(W[name])) {
+      const type = typeOf.get(id);
+      if (!type) continue;
+      if (!ofType.has(type)) ofType.set(type, says(val(line(type)?.PredefinedType)));
+      const stated = ofType.get(type);
+      if (!stated) continue;
+      const own = line(id);
+      const mine = val(own.PredefinedType) || val(own.OperationType);
+      if (!mine || /^NOTDEFINED$/i.test(String(mine))) out[id] = stated;
+    }
+  }
+  return out;
+}
+
+/** The same for a model already open, for the headless reader (tools/ifc-extract.mjs). */
+export function predefinedByType(api, modelID, W) {
+  const ids = (type) => {
+    const vec = api.GetLineIDsWithType(modelID, type, true);
+    return Array.from({ length: vec.size() }, (_, i) => vec.get(i));
+  };
+  const line = (id) => api.GetLine(modelID, id);
+  const typeOf = new Map();
+  for (const r of ids(W.IFCRELDEFINESBYTYPE)) {
+    const rel = line(r);
+    for (const o of rel.RelatedObjects || []) typeOf.set(val(o), val(rel.RelatingType));
+  }
+  return typedPredefined(W, ids, line, typeOf);
 }
 
 /**

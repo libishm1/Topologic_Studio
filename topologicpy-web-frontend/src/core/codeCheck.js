@@ -28,6 +28,7 @@
  */
 
 import { pairOfLeaves } from "./ifcSemantics.js";
+import { lostLevels } from "./lostFloor.js";
 import { settleOutdoors } from "./openFloor.js";
 import { csr, edgeLengths } from "./route.js";
 
@@ -1335,6 +1336,18 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
   const groundIndex = discharge.size ? Math.min(...discharge) : (activeStoreys[0] ?? 0);
   const ranked = floors.map((_, s) => s).filter((s) => storeyNodes[s].length || (hasFloor[s] && s >= groundIndex) || (discharge.size && s === groundIndex));
   const groundPos = Math.max(0, ranked.indexOf(groundIndex));
+  // Floor that is in the model and not on the graph (lostFloor.js): on a judged
+  // storey it is said there; a level with nothing else on it is a storey this
+  // check could not judge, and still counts in the rank and the height.
+  const lostOn = new Map();
+  const missing = [];
+  for (const level of lostLevels(graph.lost)) {
+    const s = activeStoreys.reduce((b, k) => (Math.abs(floors[k] - level.height) <= 0.6 && (b < 0 || Math.abs(floors[k] - level.height) < Math.abs(floors[b] - level.height)) ? k : b), -1);
+    if (s >= 0) lostOn.set(s, (lostOn.get(s) || 0) + level.area);
+    else missing.push(level);
+  }
+  const groundLevel = floors[groundIndex] ?? 0;
+  const missingBetween = (h) => missing.filter((m) => (h > groundLevel ? m.height > groundLevel + 0.6 && m.height < h : m.height < groundLevel - 0.6 && m.height > h)).length;
   const h0 = up === 0 ? 1 : 0;
   const h1 = up === 2 ? 1 : 2;
   const canonicalizeExits = (entries, partsByRawId = null) => {
@@ -1465,7 +1478,9 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
     }
     // One exit is allowed only on the discharge storey, first basement, or
     // second storey above discharge, for few people and short travel.
-    const rank = ranked.indexOf(s) - groundPos; // 0: discharge; -1: first basement; 1: second storey above discharge
+    // 0: discharge; -1: first basement; 1: second storey above discharge
+    const place = ranked.indexOf(s) - groundPos;
+    const rank = place + Math.sign(place) * missingBetween(elevation);
 
     // Group floor nodes into indoor parts (never crossing final exit doors or
     // outdoor ground; every floor node in storeyNodes[s] belongs to exactly
@@ -1591,6 +1606,16 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
             },
           ]
         : []),
+      ...(lostOn.has(s)
+        ? [
+            {
+              id: "offgraph",
+              status: "cannot tell",
+              text: `${Math.round(lostOn.get(s))} m² more floor at this level has no door or stair leading to it in the model, so it is not counted or judged`,
+              clause: L.travel.clause,
+            },
+          ]
+        : []),
       judged.exitsCheck,
       judged.separationCheck,
     ];
@@ -1697,17 +1722,41 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
 
   // High-rise: the highest occupied storey above the level of exit discharge.
   const occupied = storeys.map((s) => s.elevation);
-  const base = floors[groundIndex] ?? 0;
+  const base = groundLevel;
   const height = occupied.length ? Math.max(...occupied) - base : 0;
   const highRise = height > L.highRise.value;
+  // A floor above it that is not on the graph may be occupied too.
+  const topMissing = missing.length ? Math.max(...missing.map((m) => m.height)) - base : 0;
+  const higher = topMissing > height + 0.6;
+  const highRiseOpen = !highRise && topMissing > L.highRise.value;
   const building = {
     height,
     highRise,
-    text: `the highest occupied floor is ${height.toFixed(1)} m above the level of exit discharge: ${highRise ? "a high-rise building" : "not a high-rise building"}`,
+    // Only a floor the graph lacks is above the limit: it cannot tell.
+    highRiseOpen,
+    text:
+      `the highest occupied floor is ${height.toFixed(1)} m above the level of exit discharge` +
+      (higher ? `, and the model has a floor at ${topMissing.toFixed(1)} m that is not on the graph` : "") +
+      `: ${highRise ? "a high-rise building" : highRiseOpen ? "it may be a high-rise building" : "not a high-rise building"}`,
     clause: L.highRise.clause,
     provisions: highRise ? L.highRiseProvisions.filter((p) => height > p.above).map((p) => p.text) : [],
     sprinklered,
   };
 
-  return { limits: L, building, storeys, doors, travel, limit, open: { unsureArea: [...unsureArea], looseCount: looseCount.map((x) => x.size) } };
+  return {
+    limits: L,
+    building,
+    storeys,
+    // Levels with floor in the model and none on the graph, highest first: nothing there was judged.
+    missing: missing.map((m) => ({
+      elevation: m.height,
+      above: m.height - base,
+      area: m.area,
+      status: "cannot tell",
+      text: `${Math.round(m.area)} m² of floor ${Math.abs(m.height - base).toFixed(1)} m ${m.height < base ? "below" : "above"} the level of exit discharge has no door or stair leading to it in the model, so this level is not judged`,
+    })),
+    doors,
+    travel,
+    limit,
+    open: { unsureArea: [...unsureArea], looseCount: looseCount.map((x) => x.size) } };
 }

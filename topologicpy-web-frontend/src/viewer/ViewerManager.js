@@ -778,6 +778,7 @@ export class ViewerManager {
       bytes: file.size,
     });
 
+    this.semantics = semantics;
     return {
       cached,
       prepared: Boolean(prepared),
@@ -1282,23 +1283,29 @@ export class ViewerManager {
     const world = this.modelObject?.matrixWorld?.clone() || null;
     const ids = this.categoryIds;
 
+    // A slab, plate or covering may leave its PredefinedType to its type, which
+    // only the semantics carry: wait for them when one does.
+    const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
+    const loose = [...floorRecords, ...(await elementRecords(this.model, [...(ids.coverings || []), ...(ids.transport || [])]).catch(() => []))];
+    const typed = loose.some((r) => !r.predefined || /^NOTDEFINED$/i.test(r.predefined)) ? ((await Promise.resolve(this.semantics).catch(() => null))?.predefined ?? null) : null;
+    if (typed) for (const r of floorRecords) if (typed[r.itemId] && (!r.predefined || /^NOTDEFINED$/i.test(r.predefined))) r.predefined = typed[r.itemId];
+
     // Coverings join the floors only when typed FLOORING; a failed attribute
     // query just drops them rather than letting ceilings in.
-    const flooring = await withPredefinedType(this.model, ids.coverings || [], "FLOORING").catch(
+    const flooring = await withPredefinedType(this.model, ids.coverings || [], "FLOORING", typed).catch(
       () => [],
     );
     // Suspended ceilings are not walked on, but the heads hang from them and
     // the fire's hot gas meets them: the sprinklers and the fire solver take
     // them as ceilings (without them a plume rose past the heads to the slab).
-    const ceilingIds = await withPredefinedType(this.model, ids.coverings || [], "CEILING").catch(() => []);
+    const ceilingIds = await withPredefinedType(this.model, ids.coverings || [], "CEILING", typed).catch(() => []);
 
     // Walkable surface classification (J1, core/walkableFilter.js): drop IfcRoof,
     // slabs typed ROOF, slabs/plates named as roofs or canopies, non-flooring
     // coverings and glazed curtain panels. Slabs typed LANDING stay walkable and
     // bypass the storey-elevation cut; roof-named slabs still join roofMeshes so
     // the fire solver keeps them as ceilings.
-    const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF").catch(() => []));
-    const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
+    const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF", typed).catch(() => []));
     const floorRecById = new Map(floorRecords.map((r) => [r.itemId, r]));
     const roofs = new Set(explicitRoofs);
     const trueRoofIds = new Set([...explicitRoofs, ...(ids.roofElements || [])]);
@@ -1320,10 +1327,12 @@ export class ViewerManager {
     // Parts aggregated into stairs and ramps (IfcRelAggregates) are stair
     // geometry: S_Office's IfcStairs have none of their own, only proxies for
     // flights and landings. Slabs, walls and doors among the parts stay in
-    // their own groups.
+    // their own groups, and so do railings: a handrail read as a tread put a
+    // step 0.9 m over the flight.
     const partsOf = await aggregatedParts(this.model, ids.stairs).catch(() => new Map());
     const own = new Set([...ids.floors, ...(ids.coverings || []), ...ids.walls, ...ids.doors, ...ids.stairs]);
-    const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id));
+    const rails = new Set(ids.railings || []);
+    const stairPartIds = [...new Set([...partsOf.values()].flat())].filter((id) => !own.has(id) && !rails.has(id));
 
     // Vertical cores (src/core/cores.js): stairs, lifts and escalators by type,
     // and rooms or proxies by name. Stair and room meshes are extracted
@@ -1333,7 +1342,7 @@ export class ViewerManager {
       ...(ids.spaces || []),
       ...(ids.transport || []),
       ...(ids.proxies || []),
-    ]).catch(() => []);
+    ], typed).catch(() => []);
     for (const record of records) record.parts = partsOf.get(record.itemId) || [];
     const cores = coreItems(records);
     const extracted = new Set([...ids.stairs, ...stairPartIds, ...(ids.spaces || [])]);

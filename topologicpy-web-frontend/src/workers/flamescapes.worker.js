@@ -113,6 +113,8 @@ function describe(scene, backend, t0, restarted, resized = false, openings = nul
     cell: g.h,
     cells: g.cells,
     clipped: scene.clipped,
+    // The box simulated, along the grid's own axes (core/fireCoverage.js).
+    domain: { origin: [...g.origin], size: [g.nx * g.h, g.ny * g.h, g.nz * g.h], axes: [...g.axes] },
     contents: scene.contentsSummary,
     // The first item's t-squared curve, when it grows as a design fire.
     designFire: scene.ignition?.designFire ?? null,

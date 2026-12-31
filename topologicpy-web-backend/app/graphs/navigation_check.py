@@ -303,7 +303,20 @@ def compare(
     radius = float(spacing)
     nav_hit = covered(view, graph.points, radius)
     studio_hit = covered(graph.points.astype(np.float64), view, radius)
-    if fit.median > spacing:
+    storeys = _per_storey(graph, nav, fit, nav_hit, studio_hit)
+    ours_missing = [
+        str(s["name"] or s["id"])
+        for s in storeys
+        if s["navigation_nodes"] and not s["studio_nodes"]
+    ]
+    if fit.method == "coordination" and ours_missing and len(studio_hit) and float(studio_hit.mean()) >= 0.5:
+        # The viewer's own matrix lines the two up exactly, and ours lies on
+        # theirs where it is: the gap is floor our graph does not have.
+        notes.append(
+            f"Our graph has no walkable floor on {', '.join(ours_missing)}, where TopologicPy has: "
+            "check whether these are floors people use, and what leads to them."
+        )
+    elif fit.median > spacing:
         notes.append(
             f"The two graphs did not line up (median gap {fit.median:.2f} m at "
             f"{spacing:g} m spacing), so the coverage figures are not meaningful. "
@@ -315,8 +328,6 @@ def compare(
         mask = graph.kinds == code
         if mask.any():
             by_kind[name] = round(float(studio_hit[mask].mean()), 4)
-
-    storeys = _per_storey(graph, nav, fit, nav_hit, studio_hit)
 
     route = None
     if start_point is not None and end_point is not None:

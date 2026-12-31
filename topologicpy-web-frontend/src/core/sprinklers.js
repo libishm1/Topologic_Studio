@@ -2323,11 +2323,12 @@ function obstructionCheck(obs, per, wide, moved, added, unresolved, underMembers
  * @param {object} graph   nodes (viewer frame, lifted by agentHeight), kinds, upAxis, agentHeight, angle
  * @param {number[]} levels  storey floor heights in the viewer frame (lattice.floorLevels)
  * @param {string} [hazard]  one class for the whole model, the user's; light hazard if not given
- * @param {{response?: "quick"|"standard"}} opts
+ * @param {{response?: "quick"|"standard", only?: Set<number>, leaveOut?: Uint8Array}} opts
+ *          only: these storeys alone; leaveOut: nodes that need no head (outdoors)
  * @returns {{heads: object[], storeys: object[], notes: string[]}}
  *          storeys: {index, elevation, hazard, places, heads (count), checks, status}
  */
-export function layoutStoreys(graph, levels = [], hazard = null, { response = null } = {}) {
+export function layoutStoreys(graph, levels = [], hazard = null, { response = null, only = null, leaveOut = null } = {}) {
   const H = hazardOf(hazard ?? "light");
   const S = H.maxSpacing.value;
   const A = H.areaPerHead.value;
@@ -2345,7 +2346,7 @@ export function layoutStoreys(graph, levels = [], hazard = null, { response = nu
   const per = new Map(); // storey -> {u0, v0, floor, places}
   for (let v = 0; v < n; v += 1) {
     const st = storeyOf[v];
-    if (st < 0) continue;
+    if (st < 0 || leaveOut?.[v] || (only && !only.has(st))) continue;
     const a = graph.nodes[v * 3 + h0], b = graph.nodes[v * 3 + h1];
     const u = a * cos + b * sin, w = -a * sin + b * cos;
     const e = per.get(st) || { u0: Infinity, v0: Infinity, floor: Infinity, places: 0, cells: new Map() };
@@ -2357,7 +2358,7 @@ export function layoutStoreys(graph, levels = [], hazard = null, { response = nu
   }
   for (let v = 0; v < n; v += 1) {
     const e = per.get(storeyOf[v]);
-    if (!e) continue;
+    if (!e || leaveOut?.[v]) continue;
     const a = graph.nodes[v * 3 + h0], b = graph.nodes[v * 3 + h1];
     const i = Math.floor((a * cos + b * sin - e.u0) / s), j = Math.floor((-a * sin + b * cos - e.v0) / s);
     e.cells.set(`${i},${j}`, [i, j]);
