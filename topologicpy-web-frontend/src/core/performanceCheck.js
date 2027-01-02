@@ -532,7 +532,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
       const status = statusOf(p);
       const longer = p.open ? `; ${p.open} more places stay safe as far as the forecast goes (${Math.round(horizon)} s): plan one of at least ${Math.ceil(p.need)} s` : "";
       const shutText = p.shut ? `${p.shut} places have no other way out once this exit is blocked` : "";
-      const unseenText = p.unseen ? `; ${p.unseen} of ${judged} places lie outside the area the fire run covered, so they cannot be judged` : "";
+      const unseenText = p.unseen ? `; ${p.unseen} of ${judged} places lie outside the area the fire run covered, or inside something solid in it, so they cannot be judged` : "";
       const text =
         status === "pass" || (status === "cannot tell" && judged && !p.open)
           ? `every place ${p.unseen || p.loose ? "judged " : ""}${bar}; ${worstText(p)}; ${pctText(p)}${unseenText}`

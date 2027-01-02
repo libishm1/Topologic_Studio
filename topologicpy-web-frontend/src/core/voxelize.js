@@ -59,9 +59,11 @@ export function normal(random) {
 
 /**
  * The grid that holds every mesh with `margin` cells of air round it, at
- * cell size `cell`, or coarser when that would exceed `maxCells`.
+ * cell size `cell`, or coarser when that would exceed `maxCells`. It reaches
+ * `top` (local up axis, m) at least: with only a floor in the box it ended at
+ * people's knees, and every head over it read clear air.
  */
-export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom = 2, maxCells = 60000, bounds = null } = {}) {
+export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom = 2, maxCells = 60000, bounds = null, top = -Infinity } = {}) {
   const up = axisIndex(upAxis);
   const [a0, a1] = horizontalAxes(upAxis);
   const axes = [a0, up, a1];
@@ -87,6 +89,7 @@ export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom
       hi[d] = Math.min(hi[d], bounds.hi[d]);
     }
   }
+  if (top > hi[1]) hi[1] = top;
   const extent = (h, d) => hi[d] - lo[d] + 2 * margin * h + (d === 1 ? headroom * h : 0);
   let h = cell;
   // Coarsen until the grid fits: the cell count falls as 1 / h^3.
@@ -343,9 +346,18 @@ export function occupancy(grid, fraction, { strictSeal = false } = {}) {
  * that opened cells, cells cleared, openings narrower than half a cell (closed,
  * as in FDS), boxes skipped and boxes outside the grid (one clipped round
  * the fire).
+ *
+ * `keepJambs` (off by default, FDS's own rounding): the box is deeper than most
+ * walls, so where a partition meets the wall at the jamb its end lies in the
+ * box, and clearing it cut a slot into the room behind it. With it on, a solid
+ * cell in an outer column of the opening stays when the cell beside it, just
+ * outside the opening, was open before any hole was cut, and what it is part
+ * of runs on past the box. The wall's own cells have wall beside them and are
+ * cleared, so the door keeps its width in it.
  */
-export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } = {}) {
+export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6, keepJambs = false } = {}) {
   const { nx, ny, nz, h, origin } = grid;
+  const before = keepJambs ? solid.slice() : null;
   const n = [nx, ny, nz];
   const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0, outside: 0 };
   for (const b of boxes) {
@@ -391,12 +403,19 @@ export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } =
     // (narrower than the wall is thick) has wall on both sides all the way up.
     const sinkTop = Math.floor((lo[1] + hi[1]) / 2);
     while (through !== 1 && lo[1] < sinkTop && side(lo[through] - 1, lo[1]) && side(hi[through], lo[1])) lo[1] += 1;
+    const beside = across === 0 ? 1 : nx * ny, deep = across === 0 ? nx * ny : 1;
+    const partition = (a, t, c) => {
+      if (!before || through === 1) return false;
+      const end = (a === lo[across] && a > 0 && !before[c - beside]) || (a === hi[across] - 1 && a < n[across] - 1 && !before[c + beside]);
+      // It runs on past the box: a post between two doors does not.
+      return end && ((lo[through] > 0 && before[c + (lo[through] - 1 - t) * deep]) || (hi[through] < n[through] && before[c + (hi[through] - t) * deep])) === 1;
+    };
     let cleared = 0;
     for (let k = lo[2]; k < hi[2]; k += 1) {
       for (let j = lo[1]; j < hi[1]; j += 1) {
         for (let i = lo[0]; i < hi[0]; i += 1) {
           const c = i + nx * (j + ny * k);
-          if (!solid[c]) continue;
+          if (!solid[c] || partition(across === 0 ? i : k, across === 0 ? k : i, c)) continue;
           solid[c] = 0;
           fraction.fill(0, c * MATERIALS, (c + 1) * MATERIALS);
           cleared += 1;
@@ -418,9 +437,12 @@ export function raysFor(grid, spacing = 0.05) {
  * The room-contents cells (paper section 4.2.1, "Modeling of interior
  * fuel"): gas cells resting on a solid with a solid at most `ceiling` metres
  * above and at least `headroom` (2 m) of gas between, and the `layers` - 1
- * gas cells over them.
+ * gas cells over them. A floor and a ceiling each snap to a cell, so a room can
+ * measure a cell less than it is: `snap` (0 by default) is how much the
+ * measured height may lack, m. `inside`, if given, tells whether a cell is
+ * indoors; contents stand in no other (fireSetup.js indoors).
  */
-export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction), headroom = 2.0 } = {}) {
+export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction), headroom = 2.0, snap = 0, inside = null } = {}) {
   const { nx, ny, nz, h } = grid;
   const solid = (i, j, k) => solidMask[i + nx * (j + ny * k)] === 1;
   const reach = Math.max(1, Math.round(ceiling / h));
@@ -435,11 +457,11 @@ export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMa
         let covered = false;
         for (let up = j + 1; up < Math.min(ny, j + reach + 1); up += 1) {
           if (solid(i, up, k)) {
-            covered = (up - j) * h >= headroom - 1e-9;
+            covered = (up - j) * h >= headroom - snap - 1e-9;
             break;
           }
         }
-        if (!covered) continue;
+        if (!covered || (inside && !inside(i + nx * (j + ny * k)))) continue;
         for (let d = 0; d < layers && j + d < ny && !solid(i, j + d, k); d += 1) cells.push(i + nx * (j + d + ny * k));
       }
     }

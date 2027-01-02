@@ -11,8 +11,10 @@
  *
  * Domain. The grid holds the whole model when it fits `maxCells` at a cell
  * of at most `maxCell` metres; a larger model is clipped to a box round the
- * fire (`reach` metres across, the fire's storey and the next two up). Nodes
- * outside the box are read as clear air, and the result says so.
+ * fire (`reach` metres across, the fire's storey and the next two up; in the
+ * app's own runs, up to the ceiling or roof over the fire and the storey above,
+ * fireSetup.js coversOver). Nodes outside the box are read as clear air, and
+ * the result says so.
  *
  * Reading. Each graph node stands `agentHeight` above its floor; the solver
  * is read at head height above that floor (`headHeight`), in the cell there
@@ -41,6 +43,7 @@ import { EVANS_MIN_DENSITY, activationFrame, activationSummary, createActivation
 import { systemsDetect, systemsSetup, systemsSummary } from "./suppressionSystems.js";
 import { detectorChambers } from "./tenability.js";
 import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, snapHoles, toLocal, toWorld, volumeFractions } from "./voxelize.js";
+import { coversOver, cutOff, indoors, nearGrid, openCellAt, placeItem, sealLeaves, sightThrough } from "./fireSetup.js";
 // The CO dose and the forecast from frames live in forecast.js, so the
 // forecast worker does not load the solver; re-exported here.
 import { DETECTOR_VISIBILITY } from "./forecast.js";
@@ -64,7 +67,11 @@ export function visibility(rhoSoot, C = SIGN_CONSTANT, sigma = SOOT_EXTINCTION) 
  * @param {object} geometry  {walls, floors, roofs, ceilings?, stairs, obstacles, doors?, voids?} meshes in the viewer
  *                           frame; doors only when they are closed, and open windows left out of obstacles;
  *                           voids, the spaces named "open to below", are no solid: a box clipped round a
- *                           fire under one reaches the atrium's top (atriumTop)
+ *                           fire under one reaches the atrium's top (atriumTop);
+ *                           openings: the open doors with their itemIds, cut to FDS's widths (snapHoles);
+ *                           and with setup "app" only: leaves, the shut doors, shut windows and glass plates
+ *                           (itemId, pane: true on a plate) made airtight; rooms, the IfcSpaces that are rooms,
+ *                           which the contents stand in; openWindows, the windows left out of obstacles
  * @param {object} opts      upAxis; fire: [x, y, z] in the viewer frame; maxCells; maxCell (m);
  *                           reach (m); fireLoad (J/m^2); contentsFuel, ignitionFuel; item: {mass, area};
  *                           burner: {power (W), duration (s)}; seed;
@@ -172,7 +179,15 @@ export function buildScene(geometry, {
   materialOf = null,
   contents = null,
   strictSeal = false,
+  // How the run is set up from the model: "app" for the app's own runs (fireSetup.js); "locked", the default, is the
+  // set-up of the published runs and stays as it was, bit for bit.
+  setup = "locked",
+  // How far over its floor the fire's point stands: the app's are the walking graph's, agentHeight up.
+  fireLift = 0.75,
+  // False: the open doors are given for the detectors and contents only, not cut to FDS's widths.
+  snapOpenings = true,
 } = {}) {
+  const app = setup === "app";
   const tag = materialOf
     ? (list, material, group) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material: materialOf(m, group) ?? material }))
     : (list, material) => (list || []).map((m) => ({ positions: m.positions, indices: m.indices, material }));
@@ -193,36 +208,60 @@ export function buildScene(geometry, {
 
   // Try the whole model; clip round the fire when the cell would be too coarse.
   let grid = gridFor(meshes, { upAxis, cell: minCell, margin: 2, headroom: 2, maxCells });
-  let clipped = false;
+  let clipped = false, cut = null;
+  // The app's box reaches the cover over the fire and over the storey above it, so both keep their ceilings; under the
+  // open sky it still stands over people's heads (2 m over the fire's point, and the margin).
+  const point = fire ? toLocal({ axes: grid.axes }, fire[0], fire[1], fire[2]) : null;
+  // The heights below count from a point 0.75 m over the fire's floor, whatever height the graph is drawn at.
+  if (app && point) point[1] += 0.75 - fireLift;
+  const covers = app && fire ? coversOver(meshes, grid.axes, point, 12) : null;
+  const least = covers && covers.over === null ? point[1] + 2 : -Infinity;
+  if (least > -Infinity) grid = gridFor(meshes, { upAxis, cell: minCell, margin: 2, headroom: 2, maxCells, top: least });
+  // What stands upright, for sightThrough.
+  let upright = app ? [geometry.walls, geometry.obstacles, geometry.stairs].flatMap((l) => l || []) : null;
   if (grid.h > maxCell && fire) {
     // A square round the fire, as wide as the budget allows at maxCell,
     // over the fire's storey and the next one up.
     const height = storeyHeight * 2.5;
     const side = reach ?? Math.max(8, Math.sqrt((maxCells * maxCell ** 3) / height) - 4 * maxCell);
-    const f = toLocal({ axes: grid.axes }, fire[0], fire[1], fire[2]);
+    const f = point;
     const box = { lo: [f[0] - side / 2, f[1] - storeyHeight * 0.5, f[2] - side / 2], hi: [f[0] + side / 2, f[1] + storeyHeight * 2, f[2] + side / 2] };
     // Under an atrium, up to its top and half a storey over, so the smoke
     // rises through it as in the building: the cells coarsen to keep the count.
     const top = atriumTop(geometry.voids, grid.axes, f, box.hi[1]);
     if (top > box.hi[1]) box.hi[1] = top + storeyHeight * 0.5;
-    meshes = meshes.map((m) => clipMesh(m, grid.axes, box)).filter((m) => m.indices.length);
-    grid = gridFor(meshes, { upAxis, cell: minCell, margin: 2, headroom: 2, maxCells, bounds: box });
+    if (covers) box.hi[1] = Math.max(box.hi[1], (covers.over ?? -Infinity) + storeyHeight * 0.5, (covers.most ?? -Infinity) + 0.4, (covers.next ?? -Infinity) + 0.4);
+    const whole = meshes;
+    meshes = meshes.map((m) => clipMesh(m, grid.axes, box, app)).filter((m) => m.indices.length);
+    if (app) upright = upright.map((m) => clipMesh(m, grid.axes, box, true)).filter((m) => m.indices.length);
+    grid = gridFor(meshes, { upAxis, cell: minCell, margin: 2, headroom: 2, maxCells, bounds: box, top: least });
     clipped = true;
+    if (app && geometry.rooms?.length) cut = cutOff(whole, grid, box);
   }
   const fraction = volumeFractions(grid, meshes, { rays: raysFor(grid) });
   const solid = strictSeal ? occupancy(grid, fraction, { strictSeal: true }) : occupancy(grid, fraction);
   // Open doors snapped to the nearest cell plane, as FDS snaps a HOLE (geometry.openings, given only when the
   // "Door widths as FDS" setting is on; voxelize.js snapHoles). Each door's box is widened through its wall to
   // DOOR_WALL, as a leaf is thinner than the wall it hangs in.
-  const openingsSnapped = geometry.openings?.length ? snapHoles(grid, solid, fraction, doorGroups(geometry.openings).map((g) => doorBox(g, grid.axes))) : null;
-  const cells = interiorCells(grid, fraction, { ceiling: 5, layers: 2, solidMask: solid });
+  const openings = doorGroups(geometry.openings || []).map((g) => doorBox(g, grid.axes));
+  // Before them, shut doors, shut windows and glass plates (geometry.leaves) made solid along their own planes: a
+  // pane beside an open door is then wall to it, and the door's own cells are cut free of the leaf next to it.
+  const leaves = app && geometry.leaves?.length ? sealLeaves(grid, solid, fraction, doorGroups(geometry.leaves), { open: doorGroups(geometry.openings || []) }) : null;
+  const openingsSnapped = snapOpenings && openings.length ? snapHoles(grid, solid, fraction, openings, app ? { keepJambs: true } : {}) : null;
+  const sight = app ? sightThrough(upright, grid.axes, doorGroups(geometry.doors || []).filter((g) => nearGrid(grid, g))) : null;
+  // Contents stand indoors only, where the model has rooms to say what indoors is.
+  const inside = app && geometry.rooms?.length
+    ? indoors(grid, solid, geometry.rooms, [...openings, ...doorGroups([...(geometry.doors || []), ...(geometry.openWindows || [])]).map((g) => doorBox(g, grid.axes))], cut)
+    : null;
+  const cells = interiorCells(grid, fraction, { ceiling: 5, layers: 2, solidMask: solid, ...(app ? { snap: grid.h, inside } : {}) });
   const fuel = interiorFuel(grid, cells, { fireLoad, heatOfCombustion: contentsFuel.heatOfCombustion, spread: 0.3, layers: 2, seed });
 
   // The first item: the contents cell nearest the fire origin with open air
   // above it for 1.5 m (not one inside a wall's column of cells), else the
   // open cell at the origin.
   let ignitionCell = -1;
-  if (fire) {
+  if (fire && app) ignitionCell = placeItem(grid, solid, cells, sight, point);
+  else if (fire) {
     const [a, b, c] = toLocal(grid, fire[0], fire[1], fire[2]);
     const fi = (a - grid.origin[0]) / grid.h, fj = (b - grid.origin[1]) / grid.h, fk = (c - grid.origin[2]) / grid.h;
     const above = Math.max(1, Math.round(1.5 / grid.h));
@@ -300,6 +339,7 @@ export function buildScene(geometry, {
     ...(openingsSnapped ? { openingsSnapped } : {}),
     contents: { cells: contentsCells, masses: contentsMasses },
     contentsSummary: summary,
+    ...(app ? { sight, leaves, covered: covers ? covers.over !== null : null } : {}),
     ignition: ignitionCell >= 0 ? { cell: ignitionCell, mass: item.mass, area: item.area, ...(itemFire ? { designFire: itemFire.design } : {}) } : null,
     pilot: ignitionCell >= 0 && !itemFire ? { cells: [ignitionCell], ...burner } : null,
     ...(itemFire ? { burner: itemFire } : {}),
@@ -569,11 +609,26 @@ export function fansFor(grid, solid, specs = []) {
   return { list, placed: list.length, total: (specs || []).length, outside, totalFlowM3s };
 }
 
-/** Keep the triangles of a mesh with a vertex inside the box (local frame). */
-function clipMesh(mesh, axes, box) {
+/**
+ * Keep the triangles of a mesh that overlap the box (local frame). `planOnly`
+ * (the app's set-up) drops none of a mesh for its height, unless the whole
+ * mesh lies a storey over or under the box: a slab the box's top cuts between
+ * its two faces lost the upper one and with it, by the parity, the whole slab,
+ * so the storey under it had no ceiling. In height the grid itself cuts, a few
+ * cells past the box.
+ */
+function clipMesh(mesh, axes, box, planOnly = false) {
   const P = mesh.positions;
   const kept = [];
-  const ix = mesh.indices;
+  let ix = mesh.indices;
+  if (planOnly) {
+    let lo = Infinity, hi = -Infinity;
+    for (let v = axes[1]; v < P.length; v += 3) {
+      if (P[v] < lo) lo = P[v];
+      if (P[v] > hi) hi = P[v];
+    }
+    if (hi < box.lo[1] - 3 || lo > box.hi[1] + 3) ix = [];
+  }
   // A triangle is kept when its bounding box overlaps the clip box on every
   // axis. Keeping only triangles with a vertex inside dropped large wall and
   // slab faces that cross the box (review 2): a dropped face leaves the ray
@@ -581,7 +636,7 @@ function clipMesh(mesh, axes, box) {
   // clamps rays and heights to the grid, so the parts outside are harmless.
   for (let t = 0; t < ix.length; t += 3) {
     let overlaps = true;
-    for (let d = 0; d < 3 && overlaps; d += 1) {
+    for (let d = 0; d < 3 && overlaps; d += planOnly ? 2 : 1) {
       const a = P[ix[t] * 3 + axes[d]], b = P[ix[t + 1] * 3 + axes[d]], c = P[ix[t + 2] * 3 + axes[d]];
       if (Math.max(a, b, c) < box.lo[d] || Math.min(a, b, c) > box.hi[d]) overlaps = false;
     }
@@ -592,9 +647,13 @@ function clipMesh(mesh, axes, box) {
 
 /**
  * For each graph node, the cell read at head height: the cell there, or the
- * nearest open cell within two above or below; -1 outside the grid.
+ * nearest open cell within two above or below; -1 outside the grid. With
+ * `sight` (sightThrough) a node whose whole column a wall made solid reads the
+ * open cell beside it on its own side of the wall (openCellAt): without, it
+ * read clear air in a room full of smoke. A node in the grid's outer layer,
+ * which the solver holds at clean air, is then outside too.
  */
-export function headCells(sim, nodes, { agentHeight = 0.75, headHeight = 1.8 } = {}) {
+export function headCells(sim, nodes, { agentHeight = 0.75, headHeight = 1.8, sight = null } = {}) {
   const g = sim.grid;
   const n = nodes.length / 3;
   const out = new Int32Array(n).fill(-1);
@@ -604,6 +663,11 @@ export function headCells(sim, nodes, { agentHeight = 0.75, headHeight = 1.8 } =
     const i = Math.floor((a - g.origin[0]) / g.h);
     const j0 = Math.floor((b + lift - g.origin[1]) / g.h);
     const k = Math.floor((c - g.origin[2]) / g.h);
+    if (sight) {
+      if (i < 1 || k < 1 || i >= g.nx - 1 || k >= g.nz - 1) continue;
+      out[v] = openCellAt(g, (cell) => sim.kind[cell] === 2, sight, [a, b + lift, c]);
+      continue;
+    }
     if (i < 0 || k < 0 || i >= g.nx || k >= g.nz) continue;
     for (const dj of [0, -1, 1, -2, 2]) {
       const j = j0 + dj;
@@ -729,6 +793,9 @@ export function ceilingDetectors(scene, { radius = DETECTOR_RADIUS, rays = 16 } 
   }
   return { cells: Int32Array.from(cells), distance: Float32Array.from(distance) };
 }
+
+/** The nodes a run reads nothing at: outside its grid or, rarely, inside a solid with no open cell in sight. */
+export const unreadNodes = (cells) => Int32Array.from([...cells.keys()].filter((v) => cells[v] < 0));
 
 /** Node cells followed by detector cells, to be read in one go. */
 export function withDetectors(cells, detectors) {
@@ -1073,7 +1140,7 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   if (spr) sim.suppression = spr.sup;
   const sys = systemsRun(scene, sim, systems, upAxis);
   if (sys) sim.systems = sys;
-  const cells = headCells(sim, nodes, { agentHeight, headHeight });
+  const cells = headCells(sim, nodes, { agentHeight, headHeight, sight: scene.sight });
   const n = cells.length;
   const detectors = ceilingDetectors(scene);
   const D = detectors.cells.length;
@@ -1177,6 +1244,8 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   const cut = (a, per) => (frames < K ? a.slice(0, frames * per) : a);
   const out = { n, K: frames, frameSeconds, horizon: frames * frameSeconds, hrr: cut(hrr, 1), stats: { ...sim.stats }, inGrid, detectorDistance: detectors.distance, sprinklers: spr ? sprinklerResult(spr) : null };
   out.health = health || { ok: true, maxSpeed: +speed.toFixed(2), substeps: mostSubsteps };
+  // The app's set-up: which places it read nothing at (fireCoverage.js unreadPlaces).
+  if (scene.sight) out.unread = unreadNodes(cells);
   // Only when the run has systems, so a run without them keeps its result's shape.
   if (sys) out.systems = systemsResult(sys);
   // Likewise a design-fire first item.

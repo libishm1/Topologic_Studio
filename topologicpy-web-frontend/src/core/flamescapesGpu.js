@@ -61,7 +61,7 @@ function porousRateParams(P, dt) {
   return { porousRate: 1, porousE1: e[1], porousE2: e[2], porousPhi1: phi[1], porousPhi2: phi[2] };
 }
 import {
-  KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
+  KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, unreadNodes, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
 import {
   AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_DET_SIZE, CTR_SIZE, HEAT_UNIT, KERNELS, MAX_FUELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
@@ -1271,7 +1271,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   if (ctx.lost) return fallback("The GPU device was lost.");
   const sim = createSolver(scene, { contentsFuel: scene.fuels.contentsFuel, ignitionFuel: scene.fuels.ignitionFuel, embers, dt, seed: 1, ...solverOptions });
   if (!supported(sim)) return fallback("The GPU solver does not cover this scene.");
-  const cells = headCells(sim, nodes, { agentHeight, headHeight });
+  const cells = headCells(sim, nodes, { agentHeight, headHeight, sight: scene.sight });
   const n = cells.length;
   // The ceiling detectors are read with the nodes, after them, then the
   // flooded and foamed rooms' detectors, then a design-fire item's cells
@@ -1435,6 +1435,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   const cut = (a, per) => (frames < K ? a.slice(0, frames * per) : a);
   const out = { n, K: frames, frameSeconds, horizon: frames * frameSeconds, hrr: cut(hrr, 1), stats, inGrid: cells.reduce((a, c) => a + (c >= 0 ? 1 : 0), 0), detectorDistance: detectors.distance, sprinklers };
   out.health = health || { ok: true, maxSpeed: +speed.toFixed(2), substeps: mostSubsteps };
+  if (scene.sight) out.unread = unreadNodes(cells);
   // The GPU keeps no per-room tallies of what the agent or the foam stopped.
   if (sys) out.systems = systemsResult(sys, { cpu: false });
   const item = itemResult(sim);

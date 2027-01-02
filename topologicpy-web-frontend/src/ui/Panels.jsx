@@ -3110,6 +3110,14 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
         )}
       </dl>
       {smokeNote && <p className="result__note" role="note">{smokeNote}</p>}
+      {combustion.covered === false && (
+        <p className="result__note" role="note">No ceiling or roof over the fire on this model: smoke leaves to the open air.</p>
+      )}
+      {combustion.unsealed > 0 && (
+        <p className="result__note" role="note">
+          {combustion.unsealed === 1 ? "1 shut window or door" : `${combustion.unsealed} shut windows or doors`} could not be made airtight on the grid; smoke may pass {combustion.unsealed === 1 ? "it" : "them"}.
+        </p>
+      )}
       {combustion.backend && (
         <p className="result__note">
           {combustion.backend.kind === "fds" ? (
@@ -3155,6 +3163,24 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
             <div className="result__item">
               <dt className="result__label">First item</dt>
               <dd className="result__value">{itemLine(combustion.designFire, combustion.itemSummary, combustion.horizon)}</dd>
+            </div>
+          )}
+          {Number.isFinite(combustion.contents?.area) && (
+            <div className="result__item">
+              <dt className="result__label">Room contents</dt>
+              <dd className="result__value">
+                {combustion.contents.area > 0
+                  ? `${Math.round(combustion.contents.area)} m² of floor, ${(combustion.contents.energy / 1e9).toFixed(combustion.contents.energy < 1e10 ? 1 : 0)} GJ`
+                  : "none on the grid: only the first item burns"}
+              </dd>
+            </div>
+          )}
+          {combustion.openings?.roomFloors > 0 && (
+            <div className="result__item">
+              <dt className="result__label">Floors</dt>
+              <dd className="result__value">
+                {combustion.openings.roomFloors === 1 ? "1 room has" : `${combustion.openings.roomFloors} rooms have`} no floor slab in the file: the run takes the bottom of {combustion.openings.roomFloors === 1 ? "the room" : "each"} as its floor, so no smoke passes through it.
+              </dd>
             </div>
           )}
           {combustion.layeredWalls && (
@@ -3214,7 +3240,7 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
 
 /** Likely ignition points: the review's scenarios matched in this model, ranked. */
 export function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
-  const { busy, candidates, occupancy, context } = ignition || {};
+  const { busy, candidates, left, occupancy, context } = ignition || {};
   const pct = (x) => (x == null ? "unknown" : `${(x * 100).toFixed(x < 0.01 ? 1 : 0)}%`);
   return (
     <Disclosure summary="Likely ignition points">
@@ -3240,7 +3266,7 @@ export function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
       <Button block busy={busy} disabled={disabled} onClick={() => onFind(occupancy, context)}>
         Find in this model
       </Button>
-      {candidates && !candidates.length && (
+      {candidates && !candidates.length && !left && (
         <p className="field__hint">
           No appliance, furniture, heater or named room was found to suggest an origin. Pick one on the graph.
         </p>
@@ -3263,6 +3289,11 @@ export function IgnitionPoints({ ignition, onFind, onUse, disabled }) {
             </li>
           ))}
         </ul>
+      )}
+      {candidates && left > 0 && (
+        <p className="field__hint">
+          {left === 1 ? "1 likely place is" : `${left} likely places are`} not listed: no walkable floor was found there.{candidates.length ? "" : " Pick an origin on the graph."}
+        </p>
       )}
     </Disclosure>
   );

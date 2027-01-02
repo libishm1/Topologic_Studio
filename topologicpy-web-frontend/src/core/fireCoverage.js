@@ -23,6 +23,14 @@ export function outsideRun(nodes, domain, { lift = 1.05, slack = 0.6 } = {}) {
   return out;
 }
 
+/** The same from a run that says itself which places it read nothing at (flamescapesRun.js unreadNodes): exact. */
+export function unreadPlaces(count, unread) {
+  if (!unread) return null;
+  const out = new Uint8Array(count);
+  for (const v of unread) out[v] = 1;
+  return out;
+}
+
 /** The share simulated, in words for the check and its report; null when the run covered every place. */
 export function coverageText(coverage) {
   if (!coverage?.clipped) return null;

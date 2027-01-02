@@ -39,6 +39,8 @@ export const CATEGORY_PATTERNS = {
   roofElements: /^IFCROOF$/i,
   // Windows (also in obstacles): left out of the fire grid when the run opens them.
   windows: /^IFC(WINDOW|WINDOWSTANDARDCASE)$/i,
+  // Glass plates of curtain walls (also in obstacles and floors): airtight on the fire grid.
+  plates: /^IFCPLATE$/i,
   // Air terminals: where the ventilation's ducts meet the rooms (the fire
   // solver's ducts, flamescapes.js). IFC2x3 writes them as flow terminals,
   // told apart by name (AIR_TERMINAL_NAME).

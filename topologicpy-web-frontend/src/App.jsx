@@ -25,7 +25,7 @@ import { FORECAST_COLORS, NAV_COLOR, hexToInt, routeColor } from "./lib/routeCol
 import { createViewerGate } from "./core/viewerGate.js";
 import { graphIsSplit, graphStats, reachablePct } from "./core/graph.js";
 import { findRoute, snap } from "./core/route.js";
-import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js";
+import { VOID_NAME, floorsFromSpaces, roomsWithoutSlab, slabsMissing } from "./core/spaceFloors.js";
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
 import { resolveWallMaterials } from "./core/wallMaterials.js";
@@ -40,7 +40,7 @@ import { comparisonFacts } from "./core/engineCompare.js";
 import { linkedKey } from "./core/linkedKey.js";
 import { storeysAt } from "./core/storeyHeights.js";
 import { roomlessFloor } from "./core/roomlessFloor.js";
-import { coverageText, outsideRun } from "./core/fireCoverage.js";
+import { coverageText, outsideRun, unreadPlaces } from "./core/fireCoverage.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
 import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
@@ -1962,6 +1962,7 @@ export default function App() {
       // are cut round them), closed doors join the solids.
       const ids = viewerRef.current?.categoryIds || {};
       const windowIds = new Set(ids.windows || []);
+      const plateIds = new Set(ids.plates || []);
       const windowsOpen = settings.flamescapesWindows === "open";
       // The doors this run closes (core/doorStates.js); a rooms model's
       // openings (doorways with no leaf) stay open.
@@ -1987,16 +1988,25 @@ export default function App() {
       // fire under one, which the grid then reaches the top of (flamescapesRun.js).
       const spaceNames = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
       const isVoid = (m) => VOID_NAME.test(spaceNames.get(m.itemId) || "");
+      // The rooms, without the spaces the graph left out (outdoors, shafts, attics).
+      const leftOut = new Set((activeGraph.outdoorSpaces || []).map((s) => s.id));
+      const roomMeshes = (geometry.spaces || []).filter((m) => !isVoid(m) && !leftOut.has(m.itemId));
+      const upAxis = activeGraph.upAxis || "y";
+      // The rooms that take their bottom as their floor: all of them in a model with no slabs, else those with none under them.
+      const bareRooms = geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis })
+        ? geometry.spaces.filter((m) => !isVoid(m))
+        : roomsWithoutSlab(roomMeshes, [...(geometry.floors || []), ...(geometry.roofMeshes || []), ...(geometry.stairs || [])], { names: spaceNames, stairs: geometry.stairs, upAxis });
+      const withId = (meshes) => meshes.map((m) => ({ ...clone([m])[0], itemId: m.itemId }));
+      const windowMeshes = (geometry.obstacles || []).filter((m) => windowIds.has(m.itemId));
       const geo = {
         walls: cloneEnclosure(geometry.walls),
-        // A model whose floors are its spaces' bottoms (no slabs) gets them as
-        // floor slabs, or the fire would have no floor to stand its contents on;
+        // A model whose floors are its spaces' bottoms (no slabs), or a room
+        // with no slab of its own, gets them as floor slabs, or the fire would
+        // have no floor to stand its contents on;
         // a void's would seal its atrium (the NIBS Clinic's smoke stopped there).
         floors: [
           ...cloneEnclosure(geometry.floors),
-          ...(geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis: activeGraph.upAxis || "y" })
-            ? floorsFromSpaces(geometry.spaces.filter((m) => !isVoid(m)), { upAxis: activeGraph.upAxis || "y" })
-            : []),
+          ...floorsFromSpaces(bareRooms, { upAxis }),
         ],
         voids: clone((geometry.spaces || []).filter(isVoid)),
         roofs: cloneEnclosure(geometry.roofMeshes),
@@ -2007,9 +2017,18 @@ export default function App() {
           // Beams, ducts and cable trays under the ceilings, when asked.
           ...(settings.flamescapesOverhead && overheadMeshes?.length ? clone(overheadMeshes) : []),
         ],
-        ...(closedLeaves.length ? { doors: clone(closedLeaves) } : {}),
-        // Open doors at their width as FDS gives it (voxelize.js snapHoles), on in validated baseline.
-        ...(settings.flamescapesSnapDoors ? { openings: (geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId)).map((m) => ({ ...clone([m])[0], itemId: m.itemId })) } : {}),
+        ...(closedLeaves.length ? { doors: withId(closedLeaves) } : {}),
+        // What the panel calls shut, and glass plates, made airtight on the grid (fireSetup.js sealLeaves).
+        leaves: [
+          ...withId([...closedLeaves, ...(windowsOpen ? [] : windowMeshes)]),
+          ...withId((geometry.obstacles || []).filter((m) => plateIds.has(m.itemId))).map((m) => ({ ...m, pane: true })),
+        ],
+        // Where the room contents stand: in the rooms and what else is indoors (fireSetup.js indoors).
+        rooms: clone(roomMeshes),
+        openWindows: windowsOpen ? withId(windowMeshes) : [],
+        // Open doors at their width as FDS gives it (voxelize.js snapHoles), on in validated baseline. Given either
+        // way, as indoors ends at a door, open or shut: payload.snapDoors says whether they are cut.
+        openings: withId((geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId))),
       };
       const transfers = Object.values(geo).flatMap((list) => list.flatMap((m) => [m.positions.buffer, m.indices.buffer]));
       const { contentsFuel, ignitionFuel, item } = fuelsFor(settings.flamescapesClass);
@@ -2039,6 +2058,7 @@ export default function App() {
           doorCount,
           windows: windowsOpen ? "open" : "closed",
           windowCount: windowIds.size,
+          roomFloors: new Set(bareRooms.map((m) => m.itemId)).size,
           terminals: (geometry.terminals || []).length,
           ventilation: settings.flamescapesVentilation,
         },
@@ -2612,13 +2632,12 @@ export default function App() {
         }
         const placedRooms = rooms.map((r) => ({ ...r, position: centroidOf(spaceMeshes.get(r.itemId)) })).filter((r) => r.position);
         // The catalogue (about 35 KB) loads only when the list is asked for.
-        const { rankIgnitionPoints } = await import("./core/ignition.js");
-        const ranked = rankIgnitionPoints(records, placedRooms, { occupancy, context, limit: 8 });
+        const { placeCandidates, rankIgnitionPoints } = await import("./core/ignition.js");
+        // More than the eight shown: those with no walkable floor of their own give way to the next.
+        const ranked = rankIgnitionPoints(records, placedRooms, { occupancy, context, limit: 24 });
         const positions = await viewer.positionsOf(ranked.filter((c) => !c.byRoom).map((c) => c.itemId));
-        const candidates = ranked
-          .map((c) => ({ ...c, position: c.byRoom ? c.position : positions.get(c.itemId) }))
-          .filter((c) => c.position);
-        setIgnition({ busy: false, candidates, occupancy, context, graphKey });
+        const placed = placeCandidates(graph, ranked.map((c) => (c.byRoom ? c : { ...c, position: positions.get(c.itemId) })), geometryRef.current?.spaces || [], { limit: 8 });
+        setIgnition({ busy: false, candidates: placed.candidates, left: placed.left, occupancy, context, graphKey });
       } catch (error) {
         setIgnition((c) => ({ ...c, busy: false, candidates: [] }));
         reportError(error, "Finding likely ignition points");
@@ -2628,29 +2647,16 @@ export default function App() {
   );
   const useIgnition = useCallback(
     (candidate) => {
-      const [x, y, z] = candidate.position;
-      const up = graph.upAxis === "z" ? 2 : graph.upAxis === "x" ? 0 : 1;
-      let best = -1, bestD = Infinity;
-      const P = graph.nodes;
-      for (let v = 0; v < P.length / 3; v += 1) {
-        const d = [P[v * 3] - x, P[v * 3 + 1] - y, P[v * 3 + 2] - z];
-        d[up] *= 4;
-        const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if (dd < bestD) {
-          bestD = dd;
-          best = v;
-        }
-      }
-      if (best < 0) return;
-      handlePick("fire", [P[best * 3], P[best * 3 + 1], P[best * 3 + 2]]);
+      // At the candidate's own walkable place (core/ignition.js placeCandidates).
+      handlePick("fire", candidate.position);
       // The first item takes the scenario's fire class (cooking: K, appliances: C).
       const cls = candidate.scenario.fireClass;
       if (FIRE_CLASSES[cls]) setSettings({ flamescapesClass: cls });
       markUsed("ignition");
       markFound("ignition", { label: candidate.scenario.label });
-      toast(`Fire origin set at ${candidate.byRoom ? "the room" : "the element"} for: ${candidate.scenario.label}.`, { variant: "info", ttl: 4000 });
+      toast(`Fire origin set ${candidate.byRoom ? `in ${candidate.name || "the room"}` : "at the element"} for: ${candidate.scenario.label}.`, { variant: "info", ttl: 4000 });
     },
-    [graph, handlePick, setSettings, toast, markFound, markUsed],
+    [handlePick, setSettings, toast, markFound, markUsed],
   );
 
   // The model's exit doors; `final` are the ones out of the building, which
@@ -4051,7 +4057,7 @@ export default function App() {
         // A plan to the picked exit alone says nothing of the building's others.
         pickedOnly: buildingExitNodes().some((e) => !planExits.includes(e)),
         // Places a clipped fire run did not cover never pass (core/fireCoverage.js).
-        outside: plan.coverage?.clipped ? (plan.coverage.outside ?? null) : null,
+        outside: plan.coverage?.outside ?? null,
       };
     },
     [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs, buildingExitNodes],
@@ -4906,6 +4912,7 @@ export default function App() {
           clipped: Boolean(run.info?.clipped),
           inGrid: Number.isFinite(done.inGrid) ? done.inGrid / Math.max(1, n) : null,
           domain: run.info?.domain ?? null,
+          unread: done.unread ?? null,
         };
       }
       const result = await forecastJob(
@@ -4936,7 +4943,7 @@ export default function App() {
       if (gen !== planGenRef.current) return;
       planRunningRef.current = false;
       // Which places the run did not cover, for the performance check.
-      if (result.coverage?.clipped) result.coverage.outside = outsideRun(graph.nodes, frames?.domain);
+      if (result.coverage) result.coverage.outside = unreadPlaces(graph.nodes.length / 3, frames?.unread) ?? (result.coverage.clipped ? outsideRun(graph.nodes, frames?.domain) : null);
       // Tagged with the graph it was made on: it is drawn only on that graph.
       studio.setForecastPlan({ busy: false, result, nodes: graph.nodes, inputs });
       markUsed("plan");

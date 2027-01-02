@@ -7,6 +7,8 @@
  * on that model).
  */
 
+import { coreKind } from "./cores.js";
+
 /**
  * A space named as a void ("open to below"): its bottom is no floor, in the
  * air over the atrium or stair it opens onto. The walkable graph leaves it
@@ -16,6 +18,13 @@
 export const VOID_NAME = /\b(open to below|void|luftraum)\b/i;
 
 const BOTTOM_BAND = 0.05;
+/**
+ * A slab's face this far under or over a room's bottom is its floor (m): screed and finishes lie between. A slab
+ * lower than that is under a raised floor, and the fire stands on the room's own (fireSetup.js placeItem's step).
+ */
+const UNDER = 0.35, OVER = 0.25;
+/** Two rooms one over the other meet when the floor of one is this near the top of the other (m). */
+const MEETS = 0.05;
 const HORIZONTAL = 0.9;
 /** A face steeper than this (cosine of 45 degrees) is a side of the space, not floor. */
 const STEEPEST = Math.SQRT1_2;
@@ -165,6 +174,99 @@ export function slabsMissing(floors, spaces, { upAxis = "y" } = {}) {
   let spaceArea = 0;
   for (const m of spaces || []) if (m?.positions && m?.indices) for (const f of bottomFaces(m.positions, m.indices, up)) spaceArea += f[3];
   return spaceArea > 0 && slabArea(floors, up) < 0.5 * spaceArea;
+}
+
+/**
+ * The rooms with no slab under them in a model whose slabs as a whole are
+ * there (slabsMissing is false): common where the structural slabs are in
+ * another file. A fire in one was lit on the roof over it. A room is bare when
+ * slabs, landings or roofs lie under less than half of it.
+ *
+ * Left out, as a slab would seal them: voids, and stairs, lifts and escalators,
+ * by name or by a stair that passes through the room's floor; and a room that
+ * meets the one under it with nothing between over half of it or more, which
+ * may be the upper part of a hall: a floor made up there kept the smoke below. The caller
+ * leaves out the spaces the walking graph does (outdoorSpaces.js: roofs drawn
+ * as rooms, service shafts, attics).
+ *
+ * @param {Array} spaces   space meshes {itemId, positions, indices}
+ * @param {Array} solids   the slabs, roofs and stairs
+ * @param {object} opts    names: Map of space id -> name; stairs: the stair meshes; upAxis
+ * @returns {Array} the bare rooms' meshes, for floorsFromSpaces
+ */
+export function roomsWithoutSlab(spaces, solids, { names = new Map(), stairs = [], upAxis = "y" } = {}) {
+  const up = "xyz".indexOf(upAxis), [h0, h1] = [0, 1, 2].filter((d) => d !== up);
+  const boxOf = (p) => {
+    const b = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+    for (let o = 0; o + 2 < p.length; o += 3) {
+      [p[o + h0], p[o + h1], p[o + up]].forEach((x, q) => {
+        if (x < b[2 * q]) b[2 * q] = x;
+        if (x > b[2 * q + 1]) b[2 * q + 1] = x;
+      });
+    }
+    return b;
+  };
+  const rooms = (spaces || [])
+    .filter((m) => m?.positions?.length && m.indices?.length)
+    .filter((m) => {
+      const name = names.get(m.itemId) || "";
+      return !VOID_NAME.test(name) && !coreKind({ type: "IFCSPACE", name });
+    })
+    .map((mesh) => ({ mesh, faces: bottomFaces(mesh.positions, mesh.indices, up), b: boxOf(mesh.positions) }))
+    .filter((r) => r.faces.length);
+  if (!rooms.length) return [];
+  const flights = (stairs || []).filter((m) => m?.positions?.length).map((m) => boxOf(m.positions));
+  const faces = facesByPlan(solids, h0, h1, up);
+  return rooms.filter(({ mesh, faces: bottom, b: [x0, x1, z0, z1, lo] }) => {
+    const p = mesh.positions;
+    if (flights.some((f) => f[0] < x1 && f[1] > x0 && f[2] < z1 && f[3] > z0 && f[4] < lo - 0.5 && f[5] > lo - 0.1)) return false;
+    const under = rooms.filter((r) => r.mesh !== mesh && Math.abs(r.b[5] - lo) < MEETS && r.b[0] < x1 && r.b[1] > x0 && r.b[2] < z1 && r.b[3] > z0);
+    const tops = under.length ? facesByPlan(under.map((r) => r.mesh), h0, h1, up) : null;
+    let area = 0, held = 0, open = 0;
+    for (const [a, b, c, size] of bottom) {
+      // The middles of the triangle's k x k equal parts, those pointing its way and those between them.
+      const k = Math.min(12, Math.max(2, Math.ceil(Math.sqrt(size) / 0.75)));
+      for (let q = 0; q < 2 * k * k; q += 1) {
+        const u = Math.floor(q / 2) % k, v = Math.floor(q / (2 * k)), third = (1 + (q % 2)) / 3;
+        if (u + v + (q % 2) >= k) continue;
+        const r = (u + third) / k, s = (v + third) / k;
+        const [x, z, y] = [h0, h1, up].map((d) => p[a + d] + r * (p[b + d] - p[a + d]) + s * (p[c + d] - p[a + d]));
+        area += size / (k * k);
+        if (faces(x, z, y - UNDER, y + OVER)) held += size / (k * k);
+        else if (tops?.(x, z, y - MEETS, y + MEETS)) open += size / (k * k);
+      }
+    }
+    return held < 0.5 * area && open < 0.5 * area;
+  }).map((r) => r.mesh);
+}
+
+/** Whether any mesh has a face, not upright, over or under a plan point between two heights: (x, z, from, to). */
+function facesByPlan(meshes, h0, h1, up, cell = 2) {
+  const cells = new Map();
+  const key = (i, j) => i * 1048576 + j;
+  for (const { positions: P, indices: I } of (meshes || []).filter((m) => m?.positions && m.indices)) {
+    for (let t = 0; t + 2 < I.length; t += 3) {
+      const [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+      const ax = P[a + h0], az = P[a + h1], bx = P[b + h0], bz = P[b + h1], cx = P[c + h0], cz = P[c + h1];
+      const det = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+      if (!(Math.abs(det) > 1e-9)) continue;
+      const face = [ax, az, bx, bz, cx, cz, P[a + up], P[b + up], P[c + up], det];
+      const j0 = Math.floor(Math.min(az, bz, cz) / cell), j1 = Math.floor(Math.max(az, bz, cz) / cell);
+      for (let i = Math.floor(Math.min(ax, bx, cx) / cell); i <= Math.floor(Math.max(ax, bx, cx) / cell); i += 1) {
+        for (let j = j0; j <= j1; j += 1) {
+          const list = cells.get(key(i, j));
+          if (list) list.push(face);
+          else cells.set(key(i, j), [face]);
+        }
+      }
+    }
+  }
+  return (x, z, from, to) => (cells.get(key(Math.floor(x / cell), Math.floor(z / cell))) || []).some(([ax, az, bx, bz, cx, cz, ya, yb, yc, det]) => {
+    const u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / det, v = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / det;
+    if (u < 0 || v < 0 || u + v > 1) return false;
+    const y = ya + u * (yb - ya) + v * (yc - ya);
+    return y > from && y < to;
+  });
 }
 
 /**

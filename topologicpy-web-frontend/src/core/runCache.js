@@ -55,7 +55,12 @@ import { DEFAULTS } from "./flamescapes.js";
 // 15 (2026-12-30): the first item burns only in cells joined to it
 // (flamescapesRun.js itemBurner): beside a thin wall it also heated the room
 // behind.
-export const RUN_CACHE_VERSION = 15;
+// 16 (2026-12-31): the app's own set-up (buildScene setup "app"): the box
+// reaches the cover over the fire and the storey above, shut leaves and panes
+// sealed on their planes, floors for rooms with no slab, the item on its own
+// floor and side of the wall, contents in rooms only, places beside walls
+// read.
+export const RUN_CACHE_VERSION = 16;
 export const BUDGET = 256 * 2 ** 20;
 export const MAX_RUN = 96 * 2 ** 20;
 
