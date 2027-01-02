@@ -1092,6 +1092,8 @@ export default function App() {
         // What the IFC's heights are raised by here: street level is placed with it (core/ifcSemantics.js exitDoors).
         levelShift: shift,
         spacing: built.spacing,
+        // The grid's turn about the up axis: sprinkler heads without rooms are laid along it (core/sprinklers.js layoutStoreys).
+        angle: built.angle,
         lattice: {
           angleDeg: built.stats.angleDeg,
           spacing: built.spacing,
@@ -1750,22 +1752,25 @@ export default function App() {
         if (settings.sprinklerSource !== "placed" && listed.length) {
           const positions = (await viewerRef.current?.positionsOf?.(listed.map((r) => r.id)).catch(() => null)) || new Map();
           const heads = S.sprinklersFromIfc(listed, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
-          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${listed.length} sprinklers in the IFC have a position` };
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: [`${heads.length} of ${listed.length} sprinklers in the IFC have a position`, heads.bulbNote].filter(Boolean).join("; ") };
         }
         // Else a second model's (an MEP model), in this model's frame.
         if (!fromIfc && settings.sprinklerSource !== "placed") {
           const heads = [];
           let count = 0;
           const from = [];
+          const bulbs = [];
           for (const m of linkedList) {
             const own = m.semantics?.sprinklers || [];
             if (!own.length) continue;
             count += own.length;
             from.push(m.name);
             const positions = (await viewerRef.current?.positionsOf?.(own.map((r) => r.id), { linked: m.id }).catch(() => null)) || new Map();
-            for (const h of S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" })) heads.push({ ...h, id: `${m.name}:${h.id}` });
+            const read = S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
+            for (const h of read) heads.push({ ...h, id: `${m.name}:${h.id}` });
+            if (read.bulbNote) bulbs.push(read.bulbNote);
           }
-          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position` };
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: [`${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position`, ...bulbs].join("; ") };
         }
         // What hangs below the ceilings (this model's beams, a second model's
         // ducts and trays), one record per element, for the obstruction rules.
@@ -3870,10 +3875,11 @@ export default function App() {
           if (!groups.has(r.linked)) groups.set(r.linked, []);
           groups.get(r.linked).push({ itemId: r.itemId, name: r.name, ifcClass: r.type, predefinedType: r.predefined });
         }
-        let found = 0;
+        let found = 0, others = 0;
         for (const [linked, list] of groups) {
           const records = E.extinguisherRecords(list);
           found += records.length;
+          others += records.excluded.length;
           const positions = (await viewer.positionsOf(records.map((r) => r.itemId), linked ? { linked } : {}).catch(() => null)) || new Map();
           for (const r of records) {
             const p = positions.get(r.itemId);
@@ -3881,16 +3887,22 @@ export default function App() {
           }
         }
         if (sites.length) note = `${sites.length} of ${found} in the IFC have a place`;
+        if (others) note = [note, `${others} more named after an extinguisher left out: a sign, a bracket, a hose reel or the like`].filter(Boolean).join("; ");
       }
       let source = sites.length ? "ifc" : "none";
       let laid = null;
       if (!sites.length && settings.extinguisherSource !== "ifc") {
-        laid = E.layoutExtinguishers(graph, { levels, hazard, exits: planExitNodes(), occupancy: occupancyGroup ?? undefined });
+        // The unit picked under "The unit used", where it has the class A rating the hazard asks for.
+        const picked = E.unitOf(settings.extinguisherUnit);
+        const rated = E.ratingFor(picked.rating, "A");
+        const least = E.EXTINGUISHER_HAZARDS[hazard].minRating.value;
+        laid = E.layoutExtinguishers(graph, { levels, hazard, exits: planExitNodes(), occupancy: occupancyGroup ?? undefined, rating: rated >= least ? rated : null });
+        if (rated < least) note = [note, `these places need units rated ${least}-A or more; the one chosen for the attempt, ${picked.label}, ${rated > 0 ? `is ${rated}-A` : "has no class A rating"}`].filter(Boolean).join("; ");
         sites = laid.sites.map((s) => ({ node: s.node, rating: s.rating }));
         source = "placed";
       }
       const check = sites.length || source === "none"
-        ? E.placementCheck(graph, sites.map((s) => ({ node: s.node, rating: s.rating ?? undefined })), { levels, hazard, occupancy: occupancyGroup ?? undefined })
+        ? E.placementCheck(graph, sites.map((s) => ({ node: s.node, rating: s.rating ?? undefined, agent: s.agent })), { levels, hazard, occupancy: occupancyGroup ?? undefined })
         : null;
       setExtinguisherState({ graph, plan: { source, sites, check, note, notes: laid?.notes || [], api: E }, busy: false });
       markUsed("extinguishers");
@@ -3898,7 +3910,7 @@ export default function App() {
       setExtinguisherState({ graph, plan: null, busy: false });
       reportError(error, "Placing extinguishers");
     }
-  }, [graph, levels, linkedAt, settings.extinguisherHazard, settings.extinguisherSource, occupancyGroup, planExitNodes, reportError, markUsed]);
+  }, [graph, levels, linkedAt, settings.extinguisherHazard, settings.extinguisherSource, settings.extinguisherUnit, occupancyGroup, planExitNodes, reportError, markUsed]);
   useEffect(() => {
     if (settings.extinguishers && graph) layOutExtinguishers();
   }, [settings.extinguishers, layOutExtinguishers, graph]);

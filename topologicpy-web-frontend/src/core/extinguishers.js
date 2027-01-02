@@ -36,8 +36,10 @@
  * and high ends of its parameters, so the outcome is three-valued: success,
  * cannot tell, failure. On failure the fire is unchanged; on success the run
  * may cap the reached cells with tau_x = t_d / ln(1/epsilon) (extinguisherCap).
- * Not modelled: tenability on the way (the run's index), the line of sight
- * to the fire (the solver grid's `clear` test), a carrying speed (none was
+ * The attack place must see the fire past the walls (straighten.js
+ * lineClear, the walls the links were blocked with; doors count as open).
+ * Not modelled: tenability on the way (the run's index), furniture in the
+ * line of sight, a carrying speed (none was
  * found; the walking speed is used), the agent's gas-phase effect, powder's
  * loss of visibility, re-ignition, several responders or a second unit.
  */
@@ -47,6 +49,7 @@ import { KIND_DOOR, KIND_FLOOR, KIND_STAIR } from "./lattice.js";
 import { storeysOf } from "./codeCheck.js";
 import { walkToExit } from "./performanceCheck.js";
 import { Heap, csr, distancesFrom, edgeLengths } from "./route.js";
+import { lineClear } from "./straighten.js";
 
 // ------------------------------------------------------------------ the code values
 
@@ -349,12 +352,15 @@ export function ratingFor(rating, fireClass = "A") {
   return null;
 }
 
-/** Sites as {index, node, rating}: node indices, or records with `node`. */
+/** Agents no standard rates for class A fires: a unit named only by one of them has no class A rating. */
+const NO_CLASS_A = new Set(["co2", "bc", "class-d"]);
+
+/** Sites as {index, node, rating}: node indices, or records with `node` (and `agent`, read where no rating is given). */
 function siteList(sites, n, fireClass) {
   return (sites || [])
     .map((s, index) => {
       const node = typeof s === "number" ? s : s?.node;
-      const rating = typeof s === "object" && s ? ratingFor(s.rating, fireClass) : null;
+      const rating = typeof s === "object" && s ? ratingFor(s.rating, fireClass) ?? (fireClass === "A" && NO_CLASS_A.has(s.agent) ? 0 : null) : null;
       return { index, node, rating, site: s };
     })
     .filter((s) => Number.isInteger(s.node) && s.node >= 0 && s.node < n);
@@ -922,7 +928,7 @@ export function layoutExtinguishers(graph, opts = {}) {
 
 /** An extinguisher or extinguisher cabinet by name, in the corpus's languages (note 5.2, 5.3 rule 1). */
 const EXTINGUISHER_NAME =
-  /extinguisher|fire[\s_-]?ext\b|feuerl(ö|oe|o)scher|extincteur|brann[\s_-]?sl[uo]kk|h(å|aa)ndslukker|brand[\s_-]?slukk|ildslukk|brand[\s_-]?sl(ä|a|ae)ckare|brand[\s_-]?blus|blusapparaat|blustoestel|sammutin|طفاي/i;
+  /extinguisher|fire[\s_-]?ext\b|feuerl(ö|oe|o)scher|extincteur|brann[\s_-]?sl[uo]kk|h(å|aa)ndslukker|brand[\s_-]?slukk|ildslukk|brand[\s_-]?sl(ä|a|ae)ckare|brand[\s_-]?blus|blusapparaat|blustoestel|sammutin|\bextintor|\bestintor|طفاي/i;
 /** "FEC" counts only as a whole token beside a cabinet (note 5.2: every other FEC was a false positive). */
 const FEC = /(^|[^a-z0-9])FEC([^a-z0-9]|$)/i;
 const CABINET = /cabinet|schrank|armoire|skap\b|kaappi|kabinet|kast\b/i;
@@ -932,6 +938,32 @@ const CABINET = /cabinet|schrank|armoire|skap\b|kaappi|kabinet|kast\b/i;
  * Revit's "Wall Hosted" families are not hoses.
  */
 const NOT_EXTINGUISHER = /\bhose\b|hose[\s_-]?reel|hydrant|breeching|sprinkler|schlauch|\bslange|slangrulle|brandpost/i;
+/** A sign or a drawing symbol for an extinguisher ("UL label" is a unit's own). German compounds (Hinweisschild) end in theirs. */
+const SIGN = String.raw`(?:\b(?:signs?|signage|symbols?|pictograms?|(?<!\b(?:ul|fm|ce)[\s-])labels?|stickers?|decals?|clear floor|panneaux?|pictogrammes?|skilt|skylt|bord|se[ñn]al|cartel|cartello|segnale)\b|schild(?:er)?\b|zeichen\b|piktogramme?\b)`;
+const EXTINGUISHER_SIGN = new RegExp(SIGN, "i");
+/** On a cabinet only where the sign is what the name begins or ends with: "Fire Extinguisher Cabinet Sign". */
+const CABINET_SIGN = new RegExp(String.raw`^\W*${SIGN}|${SIGN}\W*$`, "i");
+/** A bracket for an extinguisher, or a unit that hangs on one: the rest of the name tells. */
+const BRACKET = /\b(?:brackets?|supports?)\b|halter(?:ung)?\b/i;
+const ONLY_BRACKET = /^\W*(?:(?:wall|mounting)\s+)*(?:brackets?|supports?|[a-zäöüß]*halter(?:ung)?)\b|(?:brackets?|supports?|halter(?:ung)?)\s+(?:for|für|fuer|pour|til|till|voor)\b/i;
+const ON_BRACKET = /\bbracket\W*mount(?:ed)?\b|\bon\b/i;
+/** What a unit comes with, not what it is: "Fire extinguisher with wall bracket". */
+const COMES_WITH = /(\b(with|without|mit|ohne|inkl|incl|avec|sans|and|und|con|med|met)\b|\b[wm]\/|[&+]).*$/i;
+
+/** Whether one of an element's names is that of a sign, a symbol or a bracket. */
+function namesSign(texts) {
+  return texts.some((text) => {
+    const cabinet = CABINET.test(text) || FEC.test(text);
+    // "Fire_Extinguisher_Sign" and "FireExtinguisherSign" as words.
+    const words = text.normalize("NFC").replace(/_/g, " ").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
+    const itself = words.replace(COMES_WITH, "");
+    // Revit writes "family:type:id".
+    if (itself.split(":").some((part) => (cabinet ? CABINET_SIGN : EXTINGUISHER_SIGN).test(part))) return true;
+    if (cabinet || !BRACKET.test(itself)) return false;
+    const { kg, litres } = chargeFrom(words);
+    return ONLY_BRACKET.test(words) || !(ON_BRACKET.test(words) || ratingFrom(words) || kg || litres || AGENT_NAMES.some(([, re]) => re.test(words)));
+  });
+}
 const OTHER_TERMINALS = new Set(["HOSEREEL", "FIREHYDRANT", "BREECHINGINLET", "SPRINKLER", "SPRINKLERDEFLECTOR", "FIREMONITOR"]);
 /** The product classes an extinguisher was found as, or may be written as (note 5.1 to 5.3). */
 const CANDIDATE_CLASSES = new Set([
@@ -950,30 +982,55 @@ const CANDIDATE_CLASSES = new Set([
 const AGENT_NAMES = [
   ["wet-chemical", /wet[\s_-]?chem|class[\s_-]?k\b|fettbrand/i],
   ["class-d", /class[\s_-]?d\b|metallbrand/i],
-  ["co2", /\bc[o0][\s_-]?2|co₂|carbon[\s_-]?dioxide|kohlendioxid|koldioxid|kooldioxide|hiilidioksidi|karbondioksid|kullsyre|kolsyre/i],
+  ["co2", /\bc[o0][\s_-]?2|co₂|carbon[\s_-]?dioxide|kohlendioxid|koldioxid|kooldioxide|hiilidioksidi|karbondioksid|kullsyre|kolsyre|anidride carbonica|di[oó]xido de carbono/i],
   ["water-mist", /water[\s_-]?mist|wassernebel/i],
-  ["foam", /foam|schaum|mousse|\bskum|schuim|vaahto|\bafff\b/i],
+  ["foam", /foam|schaum|mousse|\bskum|schuim|vaahto|espuma|schiuma|\bafff\b/i],
   ["abc", /\babc\b|multi[\s_-]?purpose|glutbrand|polyvalent/i],
-  ["powder", /powder|dry[\s_-]?chem|pulver|poudre|poeder|jauhe|\bdcp\b/i],
-  ["water", /water|wasser|\beau\b|\bvann\b|\bvatten\b|vesi/i],
+  ["powder", /powder|dry[\s_-]?chem|pulver|poudre|poeder|jauhe|\bpolvo\b|\bpolvere\b|\bdcp\b/i],
+  ["water", /water|wasser|\beau\b|\bvann\b|\bvatten\b|vesi|\bagua\b|\bacqua\b/i],
 ];
 
-/** A rating from a name: UL "2-A:10-B:C", EN "34A 183B C"; null when none is written. */
+/** The numbers each system rates units with (UL 711 and NFPA 10; EN 3-7): no number is in both. */
+const RATED = {
+  UL: { A: new Set([1, 2, 3, 4, 6, 10, 20, 30, 40]), B: new Set([1, 2, 5, 10, 20, 30, 40, 60, 80, 120, 160, 240, 320, 480, 640]) },
+  EN: { A: new Set([5, 8, 13, 21, 27, 34, 43, 55]), B: new Set([8, 13, 21, 34, 55, 70, 89, 113, 144, 183, 233]) },
+};
+/** A number and letter after one of these is a place or a tag, not a rating: "Room 13A", unless a B rating follows it. */
+const PLACE_WORD = /\b(room|rm|raum|zimmer|unit|apt|level|floor|block|zone|area|axis|grid|type|typ|tag|no|nr|mark)[\s.:#_-]*$/i;
+
+/**
+ * A rating from a name: UL "2-A:10-B:C" or "2A:10B:C", EN "34A 183B C"; null
+ * when none is written or the numbers are neither system's.
+ */
 function ratingFrom(text) {
   const A = /\b(\d{1,2})\s?-\s?A\b/i.exec(text);
   const B = /\b(\d{1,3})\s?-\s?B\b/i.exec(text);
+  // The first number read by `re` that is no place's; group 1 is what stands before it.
+  const read = (re) => {
+    for (const m of text.matchAll(re)) {
+      const at = m.index + m[1].length;
+      if (!PLACE_WORD.test(text.slice(0, at)) || /^\d+\s?A\W{0,2}\d+\s?-?\s?B/i.test(text.slice(at))) return Number(m[2]);
+    }
+    return null;
+  };
+  const a = read(/(^|[^\w.,])(\d{1,2})\s?A(?![A-Za-z])/g);
+  const b = read(/(^|[^\d.,])(\d{1,3})\s?B(?=C?(?![A-Za-z]))/g);
+  const hasC = /\d\s?B\s?[:,/\s]?\s?C(?![A-Za-z])/.test(text);
+  const K = /:\s?K\b/i.test(text);
   if (A || B) {
     return {
       system: "UL",
       A: A ? Number(A[1]) : 0,
-      B: B ? Number(B[1]) : 0,
-      C: /-\s?[AB]\s?:\s?(\d{1,3}\s?-\s?B\s?:\s?)?C\b/i.test(text),
-      K: /:\s?K\b/i.test(text),
+      B: B ? Number(B[1]) : RATED.UL.B.has(b) ? b : 0,
+      C: hasC || /-\s?[AB]\s?:\s?(\d{1,3}\s?-\s?B\s?:\s?)?C\b/i.test(text),
+      K,
     };
   }
-  const a = /\b(\d{1,2})\s?A\b/.exec(text);
-  const b = /\b(\d{1,3})\s?B\b/.exec(text);
-  if (a || b) return { system: "EN", A: a ? Number(a[1]) : 0, B: b ? Number(b[1]) : 0, C: /\d\s?B\s?[,:/\s]\s?C\b/.test(text), K: false };
+  if (a === null && b === null) return null;
+  const of = (S) => (a === null || S.A.has(a)) && (b === null || S.B.has(b));
+  if (of(RATED.EN)) return { system: "EN", A: a ?? 0, B: b ?? 0, C: hasC, K: false };
+  // A lone "2A" may be a room or a type: UL's needs its B or C beside it.
+  if (of(RATED.UL) && b !== null && (a !== null || hasC)) return { system: "UL", A: a ?? 0, B: b, C: hasC, K };
   return null;
 }
 
@@ -1006,7 +1063,8 @@ function unitGuess(agent, { kg, litres }) {
  * beside "cabinet"). Anything naming or typed as a hose reel, hydrant,
  * breeching inlet or sprinkler is left out, a combined cabinet included (a
  * hose station is not an extinguisher, NFPA 10 6.2.1.4; leaving one out errs
- * on the safe side). A cabinet counts as one unit. The agent, rating and
+ * on the safe side), and so is a sign, a drawing symbol or a bracket for one.
+ * A cabinet counts as one unit. The agent, rating and
  * catalogue unit are read from the names where written, else "unknown" and
  * null: the attempt then uses the default unit and says so.
  *
@@ -1032,6 +1090,10 @@ export function extinguisherRecords(elements) {
     }
     if ((kind && OTHER_TERMINALS.has(kind)) || NOT_EXTINGUISHER.test(text)) {
       excluded.push({ itemId: el.itemId, name, reason: "names or is typed as a hose reel, hydrant, breeching inlet or sprinkler: not an extinguisher (a hose station, NFPA 10 6.2.1.4)" });
+      continue;
+    }
+    if (namesSign(texts)) {
+      excluded.push({ itemId: el.itemId, name, reason: "names a sign, symbol or bracket for an extinguisher, not the extinguisher" });
       continue;
     }
     let agent = AGENT_NAMES.find(([, re]) => re.test(text))?.[0] ?? "unknown";
@@ -1285,6 +1347,16 @@ export function attempt({
   const firstPoints = burningAt ? pointsOf(burningAt(tLeave)) : [];
   const points0 = firstPoints.length ? firstPoints : [fire];
   const near = Math.max(0, Math.min(standoff, r) - delta);
+  // The agent flies straight, so the place must see every burning point: true, false, or null with no walls to tell by.
+  const sees = (v, points) => {
+    let known = true;
+    for (const q of points) {
+      const c = lineClear(graph, v, q);
+      if (c === false) return false;
+      if (c === null) known = false;
+    }
+    return known || null;
+  };
   const ring = [];
   for (let v = 0; v < n; v += 1) {
     if (kinds[v] === KIND_STAIR || Math.abs(P[v * 3 + up] - fire[up]) > SAME_FLOOR) continue;
@@ -1294,7 +1366,7 @@ export function attempt({
       if (d < lo) lo = d;
       if (d > hi) hi = d;
     }
-    if (lo >= near && hi <= r + delta) ring.push(v);
+    if (lo >= near && hi <= r + delta && (!useWalls || sees(v, points0) !== false)) ring.push(v);
   }
   const toRing = ring.length ? walkFrom(graph, ring, { blocked }) : null;
   const common = {
@@ -1318,7 +1390,7 @@ export function attempt({
     return {
       ...common,
       times: { ...base.times, toExtinguisher: chosen.walk },
-      reasons: [{ id: "out-of-reach", status: "failure", text: `no walkable place on the fire's floor reaches the fire within the unit's ${r} m from at least ${near.toFixed(2)} m` }],
+      reasons: [{ id: "out-of-reach", status: "failure", text: `no walkable place on the fire's floor sees the fire past the walls and reaches it within the unit's ${r} m from at least ${near.toFixed(2)} m` }],
     };
   }
   const attack = ring[toRing.from[chosen.node]];
@@ -1338,6 +1410,11 @@ export function attempt({
   if (farthest > r + delta + 1e-9) {
     reasons.push({ id: "out-of-reach", status: "failure", text: `a burning point ${farthest.toFixed(2)} m from the attack place, beyond the unit's ${r} m (and the ${delta.toFixed(2)} m sampling margin)` });
   }
+
+  // A clear line at t_s.
+  const line = useWalls ? sees(attack, pointsS.length ? pointsS : points0) : null;
+  if (line === false) reasons.push({ id: "sight", status: "failure", text: "by then a wall stands between the attack place and part of the fire" });
+  else if (line === null) reasons.push({ id: "sight", status: "cannot tell", text: useWalls ? "the graph has no walls at this height, so whether one stands between the person and the fire cannot be told" : "walls are switched off, so whether one stands between the person and the fire was not checked" });
 
   // The size of the fire at t_s against the unit's capacity.
   const hrr = typeof hrrAt === "function" ? hrrAt(tS) : null;

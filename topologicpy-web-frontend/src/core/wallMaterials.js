@@ -100,18 +100,25 @@ export const WALL_MATERIALS = Object.freeze({
 });
 
 /**
- * IFC material-name regexes, matching tools/studies/lib/linings.mjs.
+ * IFC material-name regexes, first those of tools/studies/lib/linings.mjs,
+ * which reads the studies' own names and stays as it is.
  * Order matters: mineral wool is tested before glass (so "glass wool" maps to
  * mineralWool), and brick/masonry before concrete.
  */
 export const WALL_MATERIAL_RULES = Object.freeze([
+  // Before insulation: "Isolierglas" is a window pane.
+  ["glass", /(?:isolier|d[aä]mm)(?:ver)?glas(?![wf])|insulat(?:ing|ed)\s*(?:glazing|glass(?!\s*(?:wool|fib)))|isolatieglas|(?:double|triple)[\s-]*glaz/i],
+  // Before glass: fibreglass is wool, except as the reinforcement of a board, a render or a plastic.
+  ["mineralWool", /^(?!.*(?:reinforc|concrete|beton|cement|gypsum|gips|plast|polyester|resin)).*(?:fib(?:er|re)[\s-]*glass|glass[\s-]*fib(?:er|re)|fibres?\s*de\s*verre)/i],
   ["mineralWool", /mineral\s*wool|rock\s*wool|stone\s*wool|glass\s*wool|glaswol|glasull|steinwolle|mineralwolle|laine\s*(de\s*)?(roche|verre|min[eé]rale)|insulati|isolier|d[aä]mm|isolati/i],
   ["gypsum", /gypsum|plasterboard|drywall|sheetrock|gips|gipskarton|gipsplaat|pl[aâ]tre|fermacell/i],
   ["brick", /brick|ziegel|mauerwerk|masonry|baksteen|brique|tegel/i],
-  ["concrete", /concrete|beton|b[eé]ton|screed|estrich|cement|c\d\d\/\d\d/i],
+  // Not "reinforcement" or "placement".
+  ["concrete", /concrete|beton|b[eé]ton|screed|estrich|(?:^|[^ar]|fiber)cement|c\d\d\/\d\d/i],
   ["glass", /glass|glazing|glas(?![a-z]*wol)|verre/i],
-  ["steel", /steel|stahl|st[aå]l|staal|acier|iron/i],
-  ["softwood", /timber|wood|softwood|pine|spruce|(?:^|[^a-z])fir(?![a-z])|holz|(?:^|[^a-z])tre(?![a-z])|hout|bois|lumber|plywood|osb|clt|glulam|lvl/i],
+  // Short words as words: "Installationsebene" holds "stal" and "environment" holds "iron".
+  ["steel", /steel|stahl|(?:^|[^a-zåäöøæ])st[aå]l(?!l)|stål(?![a-zåäöøæ])|staal|acier|(?:^|[^v])iron/i],
+  ["softwood", /timber|wood|softwood|pine|spruce|(?:^|[^a-z])fir(?![a-z])|holz|(?:^|[^a-z])tre(?![a-z])|(?:^|[^a-z])hout|^(?!.*(?:without|throughout)).*hout(?![a-z])|bois|lumber|plywood|osb|clt|glulam|lvl/i],
 ]);
 
 /** Map a single IFC material name to its WALL_MATERIALS key, or null if unmatched. */

@@ -52,6 +52,8 @@ export const CATEGORY_PATTERNS = {
   ducts: /^IFC(DUCTSEGMENT|DUCTFITTING)$/i,
   cableCarriers: /^IFC(CABLECARRIERSEGMENT|CABLECARRIERFITTING)$/i,
   flowSegments: /^IFC(FLOWSEGMENT|FLOWFITTING)$/i,
+  // IFC4's class for extinguishers, hose reels and sprinkler heads (core/extinguishers.js tells them by name).
+  suppression: /^IFCFIRESUPPRESSIONTERMINAL$/i,
 };
 
 /** An IFC2x3 flow terminal named as an air terminal (Revit and ArchiCAD family names). */

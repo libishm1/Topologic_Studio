@@ -171,6 +171,47 @@ function clear(graph, ctx, a, b, opts) {
 }
 
 /**
+ * Whether the straight line between two nodes' places crosses no wall, by the
+ * sections the graph's links were blocked with (0.75 m over the lower floor:
+ * walls, windows, railings and columns; doors count as open). Null where the
+ * graph carries no walls at that height, so nothing can be told. `to` may be
+ * a point [x, y, z] in the graph's frame instead of a node.
+ */
+export function lineClear(graph, a, to, sectionHeight = graph.sectionHeight ?? 0.75) {
+  if (!graph.sections?.length) return null;
+  const ctx = context(graph);
+  const { up, h0, h1, lift, s } = ctx;
+  const P = graph.nodes;
+  const q = typeof to === "number" ? [P[to * 3], P[to * 3 + 1], P[to * 3 + 2]] : to;
+  const index = sectionIndex(ctx, Math.min(P[a * 3 + up], q[up]) - lift, sectionHeight);
+  if (!index?.segs.length) return null;
+  const ax = P[a * 3 + h0], ay = P[a * 3 + h1], bx = q[h0], by = q[h1];
+  if (index.crosses(ax, ay, bx, by)) return false;
+  // Through solid without crossing an outline: only exactly through an outline's corner.
+  const samples = Math.ceil(Math.hypot(bx - ax, by - ay) / s);
+  for (let k = 1; k < samples; k += 1) if (index.inside(ax + ((bx - ax) * k) / samples, ay + ((by - ay) * k) / samples)) return false;
+  return true;
+}
+
+/** Whether a plan point at node v's height (default its own place) lies within `reach` m of a wall. */
+export function nearWall(graph, v, reach, x = null, y = null, sectionHeight = graph.sectionHeight ?? 0.75) {
+  if (!graph.sections?.length) return false;
+  const ctx = context(graph);
+  const P = graph.nodes;
+  const index = sectionIndex(ctx, P[v * 3 + ctx.up] - ctx.lift, sectionHeight);
+  return Boolean(index?.segs.length) && wallDistance(index, x ?? P[v * 3 + ctx.h0], y ?? P[v * 3 + ctx.h1], reach) < reach;
+}
+
+/** Whether a node lies within a wall's or a column's own outline at the sections' height: no place to stand. */
+export function inWall(graph, v, sectionHeight = graph.sectionHeight ?? 0.75) {
+  if (!graph.sections?.length) return false;
+  const ctx = context(graph);
+  const P = graph.nodes;
+  const index = sectionIndex(ctx, P[v * 3 + ctx.up] - ctx.lift, sectionHeight);
+  return Boolean(index?.segs.length && index.inside(P[v * 3 + ctx.h0], P[v * 3 + ctx.h1]));
+}
+
+/**
  * Straighten a route given as node ids.
  *
  * @param {object} opts  useWalls: test against the wall sections (default

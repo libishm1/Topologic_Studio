@@ -28,6 +28,7 @@
 import { exitEntrances, nodeAreaWeight } from "./codeCheck.js";
 import { edgeLengths } from "./route.js";
 import { buildingParts, closeExits, partsWithWayOut } from "./shutDoors.js";
+import { floorHeightAt } from "./spaceFloors.js";
 
 const KIND_STAIR = 1;
 const KIND_DOOR = 2;
@@ -168,7 +169,9 @@ export function roomsOfNodes(graph, rooms) {
     let best = -1;
     for (const i of list) {
       const r = rooms[i], b = boxes[i];
-      if (x < b.a0 || x > b.a1 || y < b.b0 || y > b.b1 || Math.abs(h - r.floor) > 0.6) continue;
+      if (x < b.a0 || x > b.a1 || y < b.b0 || y > b.b1) continue;
+      // On a floor with a stage or a ramp: its height at that place (sprinklers.js floorHeights).
+      if (Math.abs(h - (r.floorHeights ? floorHeightAt(r.footprint, r.floorHeights, x, y) ?? Infinity : r.floor)) > 0.6) continue;
       if ((best < 0 || r.area < rooms[best].area) && inside(r.footprint, x, y)) best = i;
     }
     out[v] = best;

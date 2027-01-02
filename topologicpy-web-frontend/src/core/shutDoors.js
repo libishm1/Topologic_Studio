@@ -24,9 +24,9 @@ const CELL_M = 2;
 /**
  * Each doorway: the places standing in it, and the links that go through it
  * beside those. Only the door's own node where the graph does not say which
- * way the door faces.
+ * way the door faces. Shared with the sprinkler layout (storeyHeads.js).
  */
-function doorways(base) {
+export function doorways(base) {
   const { graph, n, kinds, indptr, neighbours, edgeIds, up, h0, h1 } = base;
   const P = graph.nodes;
   const lift = graph.agentHeight || 0;

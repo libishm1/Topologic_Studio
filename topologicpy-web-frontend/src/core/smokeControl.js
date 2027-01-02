@@ -94,8 +94,8 @@ export function smokeControlLine(summary, smokeExhaust = null) {
 /**
  * Collect smoke-exhaust fan devices from the primary model and any linked MEP
  * models for Step 2 placement. Uses IFC fans when present (preferring fans
- * explicitly tagged as smoke extract if mixed with general fans), else falls
- * back to smoke-extract air terminals.
+ * explicitly tagged as smoke extract if mixed with general fans, and never one
+ * the file says is not), else falls back to smoke-extract air terminals.
  */
 export function collectSmokeExhaustDevices(semantics, linked = []) {
   const buckets = [
@@ -115,6 +115,7 @@ export function collectSmokeExhaustDevices(semantics, linked = []) {
         linkedName,
         kind: "fan",
         smokeExtract: Boolean(f.smokeExtract),
+        notSmokeExtract: Boolean(f.notSmokeExtract),
         nominalAirFlowM3s: typeof f.nominalAirFlowM3s === "number" && f.nominalAirFlowM3s > 0 ? f.nominalAirFlowM3s : null,
       });
     }
@@ -133,10 +134,16 @@ export function collectSmokeExhaustDevices(semantics, linked = []) {
   }
   if (allFans.length > 0) {
     const tagged = allFans.filter((f) => f.smokeExtract);
-    return tagged.length > 0 ? tagged : allFans;
+    if (tagged.length > 0) return tagged;
+    // None marked: every fan the file does not rule out.
+    const open = allFans.filter((f) => !f.notSmokeExtract);
+    if (open.length > 0) return open;
   }
   return allTerminals;
 }
+
+/** A fan above this (m³/s) is more likely a unit read wrongly than a fan: the card asks for a look. */
+export const LARGE_FAN_M3S = 100;
 
 /**
  * Resolve Step 2 smoke-exhaust fan specs from IFC devices, resolved 3D
@@ -152,6 +159,9 @@ export function resolveSmokeExhaustPlan(
   const assumedVal = typeof assumedFlowM3s === "number" && Number.isFinite(assumedFlowM3s) && assumedFlowM3s > 0 ? assumedFlowM3s : null;
   const start = startMode === "time" ? Math.max(0, Number(startDelayS) || 0) : "detection";
   const ifcFlowCount = devices.filter((d) => d.nominalAirFlowM3s > 0).length;
+  const largeFlows = devices.filter((d) => d.nominalAirFlowM3s > LARGE_FAN_M3S);
+  // None is marked, so all were taken (collectSmokeExhaustDevices).
+  const unmarked = devices.filter((d) => d.kind === "fan" && !d.smokeExtract).length;
   const missingFlowCount = devices.length - ifcFlowCount;
 
   if (missingFlowCount > 0 && !(assumedVal > 0)) {
@@ -215,6 +225,8 @@ export function resolveSmokeExhaustPlan(
       totalFlowM3s,
       startMode: start === "detection" ? "detection" : "time",
       startDelayS: start === "detection" ? 0 : start,
+      ...(largeFlows.length ? { largeFlows: largeFlows.length, largestM3s: Math.max(...largeFlows.map((d) => d.nominalAirFlowM3s)) } : {}),
+      ...(unmarked ? { unmarked } : {}),
     },
   };
 }
@@ -238,5 +250,9 @@ export function smokeExhaustCardLine(info) {
         ? `(assumed ${info.assumedFlowM3s} m3/s per fan, not in IFC)`
         : "(from IFC NominalAirFlowRate)";
   const startText = info.startMode === "time" ? `starts at ${info.startDelayS} s` : "starts on first smoke detection";
-  return `${countText}, ${flowTotal} total ${flowSource}; ${startText}; runs on CPU.`;
+  const doubts = [
+    info.unmarked ? "the file marks no fan as smoke extract, so every fan it does not rule out is taken as one" : null,
+    info.largeFlows ? `${info.largeFlows === 1 ? "one fan is" : `${info.largeFlows} fans are`} read as up to ${Math.round(info.largestM3s)} m3/s, which is very large: check its unit in the IFC` : null,
+  ].filter(Boolean);
+  return `${countText}, ${flowTotal} total ${flowSource}; ${startText}; runs on CPU.${doubts.length ? ` ${doubts.map((d) => d[0].toUpperCase() + d.slice(1)).join(". ")}.` : ""}`;
 }

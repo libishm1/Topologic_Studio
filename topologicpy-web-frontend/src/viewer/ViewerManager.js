@@ -1683,13 +1683,13 @@ export class ViewerManager {
   /**
    * Elements that may be portable extinguishers (core/extinguishers.js
    * extinguisherRecords tells them by name): this model's and each linked
-   * model's proxies, flow terminals and furnishings, with their names, and
+   * model's proxies, flow and fire suppression terminals and furnishings, with their names, and
    * which model they are in (`linked`: its id, or null).
    */
   async extinguisherCandidates() {
     const out = [];
     const take = async (model, ids, linked) => {
-      const list = [...new Set([...(ids.proxies || []), ...(ids.flowTerminals || []), ...(ids.ignition || [])])];
+      const list = [...new Set([...(ids.proxies || []), ...(ids.flowTerminals || []), ...(ids.suppression || []), ...(ids.ignition || [])])];
       for (const r of await elementRecords(model, list).catch(() => [])) out.push({ ...r, linked });
     };
     if (this.model && this.categoryIds) await take(this.model, this.categoryIds, null);
