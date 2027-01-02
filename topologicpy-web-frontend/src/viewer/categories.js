@@ -12,7 +12,7 @@
 import { IGNITION_CLASSES } from "../core/ignitionClasses.js";
 
 export const CATEGORY_PATTERNS = {
-  floors: /^IFC(SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|PLATE)$/i,
+  floors: /^IFC(SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|PLATE|PLATESTANDARDCASE)$/i,
   // Floors only when typed FLOORING; ceilings are coverings too (Office A's
   // were the only "floors" at 2.55 m above each storey). Filtered on extraction.
   coverings: /^IFCCOVERING$/i,
@@ -24,7 +24,7 @@ export const CATEGORY_PATTERNS = {
   // Solid at walking height besides walls, cut with them (src/core/lattice.js).
   // Plates appear here and in floors: horizontal plates are floor, vertical
   // ones (curtain-wall glass) are obstacles, and each use ignores the other.
-  obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE)$/i,
+  obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE|PLATESTANDARDCASE)$/i,
   // Also in obstacles. Part of a stair in many files, and never walked on.
   railings: /^IFCRAILING$/i,
   storeys: /^IFCBUILDINGSTOREY$/i,

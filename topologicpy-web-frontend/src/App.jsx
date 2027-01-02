@@ -1638,12 +1638,14 @@ export default function App() {
         const F = await import("./core/federation.js");
         const main = studio.semantics;
         const result = await viewer.loadLinkedIfc(linkedFile, { relativeFor: (semantics) => F.alignment(main, semantics) });
-        const check = F.federationCheck({ name: mainName, semantics: main, box: viewer.mainBox() }, { name: result.name, semantics: result.semantics, box: result.box }, { how: result.how });
+        const check = F.federationCheck({ name: mainName, semantics: main, box: viewer.mainBox() }, { name: result.name, semantics: result.semantics, box: result.box }, { how: result.how, relative: result.relative });
         const ids = result.categoryIds || {};
         const entry = {
           id: result.id,
           name: result.name,
           how: result.how,
+          placedBy: result.how,
+          relative: result.relative,
           check,
           semantics: result.semantics,
           sprinklers: result.semantics?.sprinklers?.length ?? 0,
@@ -1663,8 +1665,9 @@ export default function App() {
     },
     [modelInfo, mainName, studio.semantics, reportError, markUsed],
   );
-  // Moved by hand so the plans' centres and lowest points meet, when the
-  // files were exported from different bases (the check's offset).
+  // Moved by hand onto the first model, plan centre to plan centre and storey
+  // to storey, when the files were exported from different bases (the check's
+  // offset). It stays at "check": a move is a guess until it is compared.
   const alignLinkedModel = useCallback(
     async (id) => {
       const viewer = viewerRef.current;
@@ -1673,14 +1676,10 @@ export default function App() {
       const F = await import("./core/federation.js");
       const shift = entry.check.offset;
       const box = viewer.shiftLinked(id, shift);
-      const check = F.federationCheck({ name: mainName, semantics: studio.semantics, box: viewer.mainBox() }, { name: entry.name, semantics: entry.semantics, box }, { how: entry.how });
-      check.checks.push({
-        id: "moved",
-        status: "warning",
-        text: `Moved by hand ${shift.map((v) => v.toFixed(2)).join(", ")} m so the plans meet: compare it with the drawings before trusting the sprinklers' places`,
-      });
+      const by = (entry.shift || [0, 0, 0]).map((v, k) => v + shift[k]);
+      const check = F.federationCheck({ name: mainName, semantics: studio.semantics, box: viewer.mainBox() }, { name: entry.name, semantics: entry.semantics, box }, { how: entry.placedBy, relative: entry.relative, moved: by });
       const owner = modelInfo;
-      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed", moved: (m.moved ?? 0) + 1 } : m)) }));
+      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed", shift: by, moved: (m.moved ?? 0) + 1 } : m)) }));
     },
     [linkedList, mainName, studio.semantics, modelInfo],
   );

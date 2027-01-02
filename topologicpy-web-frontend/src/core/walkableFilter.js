@@ -39,8 +39,9 @@ export const DEFAULT_STOREY_STEP = 0.45;
  * Returns `{ walkable, bucket, landing, trueRoof }`:
  * - `bucket`: "floor" | "roof" | "ceiling" | "stair" | "drop"
  * - `landing`: true for IfcSlab PredefinedType=LANDING (exempt from storey-elevation cut)
- * - `trueRoof`: true for IfcRoof and elements typed ROOF/ROOFING (used for headroom checks;
- *   roof-named NOTDEFINED slabs still move to fire roofs without clipping ground terraces)
+ * - `trueRoof`: true for IfcRoof and elements typed ROOF (used for headroom checks;
+ *   roof-named NOTDEFINED slabs still move to fire roofs without clipping ground terraces,
+ *   and so does a ROOFING covering, which lies on the slab it covers)
  */
 export function classifyWalkableElement({ type = "", predefinedType = "", predefined = "", name = "", objectType = "" } = {}) {
   const cls = String(type || "").toUpperCase();
@@ -66,7 +67,8 @@ export function classifyWalkableElement({ type = "", predefinedType = "", predef
   if (/^IFCCOVERING/i.test(cls)) {
     if (pre === "FLOORING") return { walkable: true, bucket: "floor", landing: false, trueRoof: false };
     if (pre === "CEILING") return { walkable: false, bucket: "ceiling", landing: false, trueRoof: false };
-    if (pre === "ROOFING") return { walkable: false, bucket: "roof", landing: false, trueRoof: true };
+    // Not a ceiling for standing height: laid 5 cm or more thick on a terrace's slab, it took that floor away.
+    if (pre === "ROOFING") return { walkable: false, bucket: "roof", landing: false, trueRoof: false };
     return { walkable: false, bucket: "drop", landing: false, trueRoof: false };
   }
 

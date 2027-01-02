@@ -828,7 +828,7 @@ const CHECK_TONES = { ok: "ok", warning: "warn", note: "plan", "cannot tell": "p
  * Second models beside the first (core/federation.js): an MEP model's
  * sprinklers and ducts, a structural model's beams. Each with the checks of
  * the MEP report's section 6.4, what it brings, and a way to move it onto
- * the first when their plans miss.
+ * the first when their plans or their storeys miss.
  */
 export function LinkedModels({ linked, onAdd, onAlign, onRemove }) {
   const { list, busy } = linked;

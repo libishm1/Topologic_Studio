@@ -859,12 +859,18 @@ export function lod1FromJsonFiles(jsons) {
  *     and said.
  *
  *   Stairs and lifts: Point or LineString features.
- *     properties: {level, kind: "stair" | "lift" | "ramp", toLevel?, levels?, width?, rooms?}
+ *     properties: {level, kind: "stair" | "lift" | "ramp", toLevel?, levels?, width?, rooms?, footprint?}
  *     They join the room under the point on `level` to the room under it on
  *     `toLevel` (default: the next level up); `levels` lists every level a
  *     stair or lift serves, bottom to top. A LineString is the walking line
  *     in plan, foot to head; its box (0.6 m round it) is where the stair is
- *     walked. rooms: [lower, upper] for a single pair.
+ *     walked. rooms: [lower, upper] for a single pair. footprint: the outline
+ *     of the stair, ramp or lift [[x, y], ...], used before the box round its
+ *     line, where the stair is drawn in it.
+ *
+ * Coordinates are metres in any plan system: a plan in map coordinates (UTM)
+ * is moved near zero when it is built (planOrigin), and one in degrees is said
+ * to be so.
  *
  * @param {object|string} fc  the FeatureCollection (or its text)
  */
@@ -930,6 +936,7 @@ export function parseGeoJSONPlan(fc) {
     if (ids.has(r.id)) warnings.push(`Room id ${r.id} is used twice.`);
     ids.add(r.id);
   }
+  outOfScale(data.features, rooms, warnings);
   underTheFloorAbove(rooms, warnings);
   const levels = [...declared.values()];
   for (const l of levelsFromRooms(rooms)) if (!declared.has(l.id)) levels.push(l);
@@ -990,8 +997,15 @@ export function parseGeoJSONPlan(fc) {
         warnings.push(`Feature ${i}: a ${kind} on ${level} with no level to go to${unknown.length ? ` (${unknown.join(", ")} is not a level of the plan)` : ""}; left out, so nothing leads up or down there.`);
         continue;
       }
-      let footprint = null;
-      if (g.type === "LineString") {
+      // Its own outline when the file gives one (lod1ToGeoJSON), else a box round its line.
+      // Not where the stair was moved since: a drawing tool moves what is drawn and leaves the
+      // property as it was, and a stair laid at its old place led nowhere.
+      let footprint = outlineOf(p.footprint);
+      if (footprint && !pts.every((q) => pointInRing(Number(q[0]), Number(q[1]), footprint) || gap({ footprint, holes: [] }, [Number(q[0]), Number(q[1])]) <= 0.6)) {
+        warnings.push(`Feature ${i}: the outline given for this ${kind} is not where the ${kind} is drawn, so it is not used. Remove its "footprint", or write the new one.`);
+        footprint = null;
+      }
+      if (!footprint && g.type === "LineString") {
         const xs = pts.map((q) => Number(q[0])), ys = pts.map((q) => Number(q[1]));
         const x0 = Math.min(...xs) - 0.6, x1 = Math.max(...xs) + 0.6, y0 = Math.min(...ys) - 0.6, y1 = Math.max(...ys) + 0.6;
         footprint = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -1077,6 +1091,36 @@ export function parseGeoJSONPlan(fc) {
   return model;
 }
 
+/** Rooms spread wider than this (m) are not one site's: some are in other coordinates than the rest. */
+const ONE_SITE = 10000;
+/** No plan has every room longer than this (m): a small house in millimetres does. */
+const LONG_ROOM = 1000;
+
+/**
+ * Says so when a plan's numbers are not one site's metres: degrees, in which
+ * every room has next to no area, millimetres, or rooms in two coordinate
+ * systems. First in the list, for the warnings on each room follow from it.
+ */
+function outOfScale(features, rooms, warnings) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, shortest = Infinity;
+  if (!rooms.length) {
+    const outlines = features.map((f) => f?.geometry).flatMap((g) => (g?.type === "Polygon" ? [g.coordinates?.[0]] : g?.type === "MultiPolygon" ? (g.coordinates || []).map((p) => p?.[0]) : [])).filter((r) => r?.length);
+    const degrees = outlines.length && outlines.every((r) => {
+      const [a, b, c, d] = bboxOf(r.map((p) => [Number(p?.[0]), Number(p?.[1])]));
+      return Math.max(-a, c) <= 180 && Math.max(-b, d) <= 90 && c - a < 0.01 && d - b < 0.01;
+    });
+    if (degrees) warnings.unshift("The plan is in degrees, so its rooms have no size in metres. Export it in metres, in a map system such as UTM.");
+    return;
+  }
+  for (const r of rooms) {
+    const [a, b, c, d] = bboxOf(r.footprint);
+    [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
+    shortest = Math.min(shortest, Math.max(c - a, d - b));
+  }
+  const wide = Math.max(x1 - x0, y1 - y0);
+  if (wide > ONE_SITE || shortest > LONG_ROOM) warnings.unshift(`The plan is ${Math.round(wide / 1000)} km wide: its numbers are not metres, or some rooms are drawn in other coordinates than the rest. The walls and walks of this plan are not reliable.`);
+}
+
 /** What a feature of a plan is, by its kind: the format's own words and the plain ones beside them. */
 const PLAN_KINDS = [
   ["stair", /^(stairs?|staircase|stairway)$/],
@@ -1094,6 +1138,21 @@ function planKind(kind) {
 const OUTSIDE_WORD = /^(outside|outdoors?|exterior|external|street)$/i;
 
 const round = (v) => Math.round(v * 1e6) / 1e6;
+
+/** A stair's outline from its property: a ring [[x, y], ...], or the same as text, as a table tool may write a list; null without one. */
+function outlineOf(value) {
+  let ring = value;
+  if (typeof ring === "string") {
+    try {
+      ring = JSON.parse(ring);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(ring) || !ring.every((q) => Number.isFinite(q?.[0]) && Number.isFinite(q?.[1]))) return null;
+  const clean = simplifyRing(ring);
+  return clean.length >= 3 && Math.abs(ringArea(clean)) > 0.1 ? oriented(clean, true) : null;
+}
 
 /**
  * The model as a GeoJSON plan (the schema of parseGeoJSONPlan): rooms as
@@ -1126,7 +1185,7 @@ export function lod1ToGeoJSON(model) {
       type: "Feature",
       // A walking line as drawn, foot to head; else the link's point.
       geometry: l.line?.length >= 2 ? { type: "LineString", coordinates: l.line.map(([x, y]) => [round(x), round(y)]) } : { type: "Point", coordinates: [round(at[0]), round(at[1])] },
-      properties: { id: l.id, level: lower.level, toLevel: upper.level, kind: l.kind, width: l.width ?? null, rooms: l.rooms },
+      properties: { id: l.id, level: lower.level, toLevel: upper.level, kind: l.kind, width: l.width ?? null, rooms: l.rooms, ...(l.footprint ? { footprint: close(l.footprint) } : {}) },
     });
   }
   return {
@@ -1835,6 +1894,42 @@ function wallPieces(model, { boundary, thickness, slab }) {
   return pieces;
 }
 
+/** Farther than this from zero (m), a plan is drawn in map coordinates and is moved near zero. */
+const FAR_FROM_ZERO = 1000;
+
+/**
+ * The whole metres [x, y] to take off a plan drawn in map coordinates, or
+ * null near zero. At a UTM northing the meshes' 32-bit numbers step by 0.5 m,
+ * and a wall two rooms share no longer falls on one line when it is slanted.
+ */
+export function planOrigin(model) {
+  let x0 = Infinity, y0 = Infinity, far = 0;
+  for (const r of model.rooms) {
+    for (const [x, y] of r.footprint) {
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      far = Math.max(far, Math.abs(x), Math.abs(y));
+    }
+  }
+  return far > FAR_FROM_ZERO ? [Math.floor(x0), Math.floor(y0)] : null;
+}
+
+/**
+ * The model moved by -[ox, oy] in plan: every ring, door, link point and walking
+ * line. Rounded to the micrometre, which takes off the tail a large number
+ * leaves (14.400000000023): a stair 1.2 m wide was laid in one lane or in two by it.
+ */
+function movedModel(model, [ox, oy]) {
+  const at = (p) => (p ? [round(p[0] - ox), round(p[1] - oy), ...p.slice(2)] : p);
+  const ring = (r) => (r ? r.map(at) : r);
+  return {
+    ...model,
+    rooms: model.rooms.map((r) => ({ ...r, footprint: ring(r.footprint), holes: (r.holes || []).map(ring) })),
+    doors: model.doors.map((d) => ({ ...d, position: at(d.position) })),
+    links: model.links.map((l) => ({ ...l, position: at(l.position), footprint: ring(l.footprint), ...(l.line ? { line: ring(l.line) } : {}) })),
+  };
+}
+
 /**
  * Where a door stands and which way its wall runs: its position, and its
  * direction if the model gives one, else the room edge (of its rooms') that
@@ -1906,12 +2001,18 @@ function doorFrame(door, roomsById) {
  *              work as on an IFC.
  *   lod1       for the viewer: rooms, doors and links by itemId, and the
  *              prisms of the rooms nobody walks in (shafts, voids, tanks).
+ *   coordination  the move from the plan's own coordinates into this frame
+ *              (planOrigin), as an IFC's coordination matrix gives it: what
+ *              leaves the app (the TopologicPy graph, the run table) adds it
+ *              back.
  *
  * @param {object} model  a LOD1 model (see the header)
  * @param {object} opts   upAxis; wallThickness, slabThickness, doorHeight,
  *                        doorWidth (where a door gives none), in metres
  */
-export function lod1ToEgressGeometry(model, opts = {}) {
+export function lod1ToEgressGeometry(drawn, opts = {}) {
+  const origin = planOrigin(drawn);
+  const model = origin ? movedModel(drawn, origin) : drawn;
   const { upAxis = "y", wallThickness, slabThickness, doorHeight, doorWidth } = { ...LOD1_DEFAULTS, ...opts };
   const frame = upAxis === "y" ? (x, y, z) => [x, z, -y] : (x, y, z) => [x, y, z];
   const boundary = model.meta?.boundary === "inner" ? "inner" : "shared";
@@ -2236,6 +2337,7 @@ export function lod1ToEgressGeometry(model, opts = {}) {
     cores,
     coreMeshes,
     terminals: [],
+    coordination: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...frame(-(origin?.[0] ?? 0), -(origin?.[1] ?? 0), 0).map((v) => v + 0), 1],
     semantics: {
       schema: "LOD1",
       doors: semanticDoors,

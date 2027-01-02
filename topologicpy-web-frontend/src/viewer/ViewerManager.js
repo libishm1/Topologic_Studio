@@ -24,6 +24,8 @@ import {
   Worlds,
 } from "@thatopen/components";
 
+import { nameSchema, wholeFile } from "../core/stepFile.js";
+import { fillStars } from "../core/stepStars.js";
 import { hashFile, readCached, writeCached, writeCachedSemantics } from "../lib/fragmentCache.js";
 import { PhaseTimer, mark } from "../lib/perf.js";
 import { AIR_TERMINAL_NAME, aggregatedParts, collectCategoryIds, elementRecords, extractMeshes, withPredefinedType } from "./categories.js";
@@ -680,6 +682,8 @@ export class ViewerManager {
     }
 
     this.clearModel();
+    // Before the cache too: a cut file opened by an older version is kept there.
+    if (buffer) wholeFile(new Uint8Array(buffer), file.name);
 
     const record = prepared
       ? { buffer: prepared.fragments, semantics: prepared.semantics }
@@ -716,8 +720,11 @@ export class ViewerManager {
           return converted;
         }
         // No worker could convert it here: convert on this thread, as before.
+        const bytes = new Uint8Array(ifc);
+        fillStars(bytes);
+        nameSchema(bytes);
         const model = await this.ifcLoader.load(
-          new Uint8Array(ifc),
+          bytes,
           false,
           file.name,
           { processData: { progressCallback: (p) => report("converting", p) } },
@@ -824,7 +831,7 @@ export class ViewerManager {
    * It is never walked on: the graph, the fire's walls and the picks stay
    * the first model's. Several can be linked; all go with the first model.
    *
-   * @returns {{id, name, semantics, box, categoryIds, how}}
+   * @returns {{id, name, semantics, box, categoryIds, how, relative}}
    */
   async loadLinkedIfc(file, { onProgress, signal, relativeFor = null } = {}) {
     if (!this.ready || !this.model || this.lod1) throw new Error("Open an IFC model first: a second model is placed in its frame.");
@@ -836,6 +843,7 @@ export class ViewerManager {
     report("reading", file.name);
     const { key, buffer } = await hashFile(file);
     current();
+    wholeFile(new Uint8Array(buffer), file.name);
     const record = await readCached(key);
     current();
     let bytes = record?.buffer ?? null;
@@ -899,7 +907,7 @@ export class ViewerManager {
     const entry = { id, name: file.name, model, object, semantics: read, categoryIds, how, matrix };
     this.linked.set(id, entry);
     const box = model.box;
-    return { id, name: file.name, semantics: read, categoryIds, how, box: box && !box.isEmpty() ? { min: box.min.toArray(), max: box.max.toArray() } : null };
+    return { id, name: file.name, semantics: read, categoryIds, how, relative: relative || undefined, box: box && !box.isEmpty() ? { min: box.min.toArray(), max: box.max.toArray() } : null };
   }
 
   /** Move a linked model by a translation in the viewer frame (aligning it by hand). */
@@ -1307,7 +1315,7 @@ export class ViewerManager {
     const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
     const loose = [...floorRecords, ...(await elementRecords(this.model, [...(ids.coverings || []), ...(ids.transport || [])]).catch(() => []))];
     const typed = loose.some((r) => !r.predefined || /^NOTDEFINED$/i.test(r.predefined)) ? ((await Promise.resolve(this.semantics).catch(() => null))?.predefined ?? null) : null;
-    if (typed) for (const r of floorRecords) if (typed[r.itemId] && (!r.predefined || /^NOTDEFINED$/i.test(r.predefined))) r.predefined = typed[r.itemId];
+    if (typed) for (const r of loose) if (typed[r.itemId] && (!r.predefined || /^NOTDEFINED$/i.test(r.predefined))) r.predefined = typed[r.itemId];
 
     // Coverings join the floors only when typed FLOORING; a failed attribute
     // query just drops them rather than letting ceilings in.
@@ -1326,7 +1334,9 @@ export class ViewerManager {
     // the fire solver keeps them as ceilings.
     const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF", typed).catch(() => []));
     const floorRecById = new Map(floorRecords.map((r) => [r.itemId, r]));
-    const roofs = new Set(explicitRoofs);
+    // Roofing closes a roof for the smoke and the heads; for standing height it is not one (core/walkableFilter.js).
+    const roofing = loose.filter((r) => /^IFCCOVERING$/i.test(r.type) && /^ROOFING$/i.test(r.predefined)).map((r) => r.itemId);
+    const roofs = new Set([...explicitRoofs, ...roofing]);
     const trueRoofIds = new Set([...explicitRoofs, ...(ids.roofElements || [])]);
     const landingIds = new Set();
     const floorIds = [];
@@ -1949,6 +1959,8 @@ export class ViewerManager {
    * the rotation (formal/fireegress Frames.lean).
    */
   async getCoordinationMatrix() {
+    // A rooms model is moved near zero when it is drawn in map coordinates (core/lod1.js planOrigin).
+    if (this.lod1) return this.lod1.coordination ?? null;
     try {
       const matrix = await this.model?.getCoordinationMatrix?.();
       return matrix?.elements ? Array.from(matrix.elements) : null;
