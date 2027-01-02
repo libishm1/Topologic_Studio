@@ -1952,7 +1952,7 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
               Measured finely ({fine.storeys[0]?.cell ?? 0.05} m cells, 16 directions):{" "}
               {fine.storeys
                 .filter((s) => s.walkArea > 20 && s.farthest > 0)
-                .map((s) => `${s.label || "a floor"} ${m(s.farthest)} against the graph's ${m(s.graphFarthest)}${s.fastMarching ? `, Fast Marching within ${(Math.abs(s.fastMarching.mean) * 100).toFixed(1)} %` : ""}`)
+                .map((s) => `${s.label || "a floor"} ${m(s.farthest)} against the graph's ${m(s.graphFarthest)}${s.missed > 0 ? ` (${Math.round(s.missed)} m² that the graph reaches is not on this grid, so the graph's walk stands)` : ""}${s.fastMarching ? `, Fast Marching within ${(Math.abs(s.fastMarching.mean) * 100).toFixed(1)} %` : ""}`)
                 .join("; ")}
               .
             </p>
@@ -1977,10 +1977,18 @@ function notMeasuredText(rooms) {
   return ` Not measured: ${rooms.length} room${rooms.length === 1 ? "" : "s"}${which} more than 0.35 m above or below this storey's main floor.`;
 }
 
+/** The rooms with floor that no exit or stair leads to, in words. */
+function noWayInText(rooms) {
+  if (!rooms?.length) return "";
+  const names = [...new Set(rooms.map((r) => r.name).filter(Boolean))];
+  const which = names.length ? ` (${names.slice(0, 4).join(", ")}${names.length > 4 ? ", and others" : ""})` : "";
+  return ` No way in found to ${rooms.length} more room${rooms.length === 1 ? "" : "s"}${which}: in the model no exit or stair leads to ${rooms.length === 1 ? "it" : "them"}.`;
+}
+
 /** The wheelchair audit and accessible means of egress (core/accessAudit.js), from the fine grid. */
 export function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
   const fine = egress?.fine;
-  const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0 || s.audit.notMeasured?.length);
+  const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0 || s.audit.notMeasured?.length || s.audit.noWayIn?.length);
   const issues = storeys.flatMap((s) => s.audit.issues.map((i) => ({ ...i, storeyLabel: s.label || "" })));
   const act = storeys.flatMap((s) => s.audit.act);
   const stale = fine && fine.profile !== settings.accessProfile;
@@ -2024,18 +2032,19 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
             const roomReasonText = roomReasons.length ? `: ${roomReasons.join("; ")}` : "";
             // No room reached: by its door, or for want of a lift.
             const shutBy = s.audit.issues.find((i) => i.kind === "Revolving door" || i.kind === "Door too narrow")?.kind;
-            const noneText = shutBy === "Revolving door" ? "; the way in is a revolving door" : shutBy ? "; the way in is too narrow" : "; no lift on the graph reaches it (switch lifts on in Graph)";
+            const noneText = shutBy === "Revolving door" ? "; the way in is a revolving door" : shutBy ? "; the way in is too narrow" : s.audit.entrance ? "" : s.audit.lifts ? "; no wheelchair gets to a lift that stops here" : "; no lift on the graph reaches it (switch lifts on in Graph)";
             return (
               <p key={s.storey} className="field__hint">
                 {(s.label || "A floor").replace(/^the/, "The")}: a wheelchair reaches {s.audit.rooms.byChair} of {s.audit.rooms.onFoot} rooms
                 {uncertainRooms ? ` (${uncertainRooms} cannot tell${roomReasonText})` : ""} ({s.audit.rooms.turnable} with a turning circle)
                 {s.audit.rooms.byChair === 0 && !uncertainRooms ? noneText : ""}; {s.audit.egress.filter((e) => e.ok).length} of {s.audit.egress.length} rooms have{" "}
-                {s.audit.required === 2 ? "two" : "one"} accessible way{s.audit.required === 2 ? "s" : ""} out
+                {s.audit.mixed ? "the accessible ways out they need (two, or one where the code allows one exit)" : s.audit.required === 2 ? "two accessible ways out" : "one accessible way out"}
                 {unknownEgress ? ` (${unknownEgress} cannot tell${egressReasonText})` : ""}.
                 {s.audit.bothLeaves?.byChair > s.audit.rooms.byChair
                   ? ` With both leaves of its double doors open, it reaches ${s.audit.bothLeaves.byChair} rooms; the codes want one leaf to be wide enough on its own.`
                   : ""}
                 {notMeasuredText(s.audit.notMeasured)}
+                {noWayInText(s.audit.noWayIn)}
               </p>
             );
           })}

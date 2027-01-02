@@ -871,10 +871,12 @@ function dischargeOf(exitNodes, storeyOf, floors, streetElevation) {
  *   two that stand far enough apart.
  * - `gross()` gives how many times the counted area the gross floor is; asked
  *   only where the load is within a fifth of a limit the pass rests on.
+ * - `needs`: also give each part `needs`, [the fewest, the most] exits its
+ *   group needs, the most by the gross floor (the wheelchair audit asks it).
  */
 export function judgeStoreyExits(
   rawParts,
-  { exits = new Map(), rank = 0, sprinklered = false, limits = EGRESS_B, smallPocketM2 = 10, waysOf = (ids) => ids.length, gross = null } = {},
+  { exits = new Map(), rank = 0, sprinklered = false, limits = EGRESS_B, smallPocketM2 = 10, waysOf = (ids) => ids.length, gross = null, needs = false } = {},
 ) {
   const exitPos = exits instanceof Map ? exits : new Map(Object.entries(exits || {}));
   const single = rank === 0 || rank === -1 ? limits.singleExit.first : rank === 1 ? limits.singleExit.second : null;
@@ -1232,7 +1234,9 @@ export function judgeStoreyExits(
   }
 
   // Return public part summaries without internal Set / raw point arrays.
+  const needsOf = (g) => [g.needed, byGross(g.area, g.occupants, 0, g.oneAllowed)?.needed ?? g.needed];
   const outParts = activeParts.map((p) => ({
+    ...(needs ? { needs: needsOf(p.groupId >= 0 ? groups[p.groupId] : p) } : {}),
     id: p.id,
     name: p.name,
     places: p.places,
@@ -1308,6 +1312,7 @@ export function codeCheck(graph, opts = {}) {
   // Buildings on different levels in one file: each by its own street level, storeys and height.
   const storeys = [], missing = [], buildings = [];
   const travel = new Float64Array(whole.travel.length).fill(Infinity);
+  const needs = whole.needs && [new Uint8Array(travel.length), new Uint8Array(travel.length)];
   for (let k = 0; k < split.count; k += 1) {
     const own = buildingGraph(graph, split, k, { exits, doubtfulExits: opts.doubtfulExits, levels: floors, storeyOf, up });
     const r = checkBuilding(own.graph, { ...opts, exits: own.exits, doubtfulExits: own.doubtfulExits, levels: own.levels });
@@ -1317,11 +1322,13 @@ export function codeCheck(graph, opts = {}) {
     buildings.push(r.building);
     own.places.forEach((v, i) => {
       travel[v] = r.travel[i];
+      needs?.forEach((a, j) => (a[v] = r.needs[j][i]));
     });
   }
   const tallest = buildings.reduce((a, b) => (b.height > a.height ? b : a));
   return {
     ...whole,
+    ...(needs ? { needs } : {}),
     storeys,
     missing,
     travel,
@@ -1385,6 +1392,12 @@ function checkBuilding(graph, opts) {
   const others = readings.map((r) => {
     const other = judgeReading(graph, r.door ? withDoors : opts, { unsureOutdoors: r.floor, looseStairs: !r.stair, assumedStairs: !r.assumed });
     if (r.door && other.doors.status === "fail") narrow = true;
+    // A place judged in both readings: the fewest exits either asks for, and the most.
+    other.needs?.[1].forEach((most, v) => {
+      if (!most) return;
+      first.needs[0][v] = Math.min(first.needs[0][v] || most, other.needs[0][v]);
+      first.needs[1][v] = Math.max(first.needs[1][v], most);
+    });
     return { ...r, sprinklers: other.building.sprinklers.status, storeys: new Map(other.storeys.map((s) => [s.index, s])) };
   });
   // Wide enough without those doors, and some of them are not.
@@ -1435,7 +1448,7 @@ function checkBuilding(graph, opts) {
 }
 
 /** One reading of the model, judged. `open`: per storey, the floor (m2) and the stairs the model leaves open. */
-function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true, streetElevation = null } = {}, reading = {}) {
+function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDoors = [], sprinklered = false, useWalls = true, streetElevation = null, needs = false } = {}, reading = {}) {
   const L = EGRESS_B;
   const n = graph.nodes.length / 3;
   const up = upIndex(graph.upAxis || "y");
@@ -1528,6 +1541,7 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
   const hasFloor = new Uint8Array(floors.length);
   const unsureArea = new Float64Array(floors.length);
   const looseCount = floors.map(() => new Set());
+  const needsAt = needs ? [new Uint8Array(n), new Uint8Array(n)] : null; // by node, the fewest and the most exits its part needs
   for (let v = 0; v < n; v += 1) {
     const s = storeyOf[v];
     if (s < 0) continue;
@@ -1801,7 +1815,9 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
       sprinklered,
       limits: L,
       gross,
+      needs,
     });
+    if (needsAt) for (const p of judged.parts) for (const v of partMap.get(p.id).nodes) p.needs.forEach((x, j) => (needsAt[j][v] = x));
     // No exit door anywhere in the model is a gap in the model, not a count of none.
     if (!exits.length && occupants > 0) {
       judged.exitsCheck.status = "cannot tell";
@@ -2016,5 +2032,6 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
     doors,
     travel,
     limit,
+    ...(needsAt ? { needs: needsAt } : {}),
     open: { unsureArea: [...unsureArea], looseCount: looseCount.map((x) => x.size) } };
 }

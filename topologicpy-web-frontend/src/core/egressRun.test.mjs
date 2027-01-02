@@ -237,12 +237,12 @@ test("egressRun.runFine runs storey raster, distance/access RGBA images, fastMar
   assert.ok(s0.audit.rooms.onFoot >= 2);
   assert.ok(s0.audit.rooms.byChair >= 1);
 
-  // The people who set how many accessible ways out are needed stand on the walkable floor:
-  // at an area each that puts 49 between the two readings, more than 49 of them, so two ways.
-  assert.ok(s0.bodyArea < 0.95 * s0.walkArea);
-  const each = (s0.walkArea + s0.bodyArea) / 2 / 49;
-  const loaded = runFine(graph, { exits, levels: [0, 3], cell: 0.1, limit: 6, doorWidth, profile: "icc", occupantArea: each }, geometry, roomList, new Map());
-  assert.equal(loaded.storeys[0].audit.required, 2);
+  // As many accessible ways out as the code check asks for exits, whatever this grid's cells or the crowd's
+  // area a person: at 9 m² each this storey has fewer than 50 people and one exit is enough; the one above
+  // has no exit at all on this graph, so it lacks the two it needs.
+  const needed = (cell, occupantArea) => runFine(graph, { exits, levels: [0, 3], cell, limit: 6, doorWidth, profile: "icc", occupantArea }, geometry, roomList, new Map()).storeys.map((s) => s.audit.required);
+  assert.deepEqual(needed(0.1, 0.5), [1, 2]);
+  assert.deepEqual(needed(0.05, 9), [1, 2]);
 
   const img0 = out.images[0];
   assert.equal(img0.distance.length, img0.w * img0.h * 4);

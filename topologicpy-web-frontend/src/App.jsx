@@ -3589,7 +3589,8 @@ export default function App() {
       }
       const limit = settings.codeSprinklered ? EGRESS_B.travel.sprinklered : EGRESS_B.travel.unsprinklered;
       const doorMeta = accessDoorWidthMeta(graph, studio.semantics);
-      const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice() }));
+      // `trueRoof`: only a true roof limits the headroom, not a ceiling or a roof-named slab.
+      const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice(), ...(m.trueRoof === false ? { trueRoof: false } : {}) }));
       const payload = {
         kind,
         graph: {
@@ -3603,6 +3604,11 @@ export default function App() {
           blocked: graph.blocked ? graph.blocked.slice() : null,
           // Where each doorway is and which way it faces: an exit closed in the sweep is shut across its opening.
           doors: graph.doors || null,
+          // For the audit: the stairs' widths, the lifts' outlines, and what the code check reads.
+          widths: graph.widths ? graph.widths.slice() : null,
+          assumed: graph.assumed ? graph.assumed.slice() : null,
+          cores: graph.cores || [],
+          lost: graph.lost || [],
           upAxis: graph.upAxis,
           spacing: graph.spacing,
           agentHeight: graph.agentHeight,
@@ -3612,6 +3618,7 @@ export default function App() {
           levels,
           useWalls: settings.useWalls,
           streetElevation: exits?.streetElevation ?? null,
+          doubtfulExits: exits?.doubtful || [],
           limit,
           sprinklered: Boolean(settings.codeSprinklered),
           occupantArea: settings.perfOccupantArea,
@@ -3660,7 +3667,7 @@ export default function App() {
         },
       );
     },
-    [graph, buildingExitNodes, exits?.streetElevation, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
+    [graph, buildingExitNodes, exits?.streetElevation, exits?.doubtful, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
   );
   const clearEgress = useCallback(() => setEgressState({ nodes: null, result: null, fine: null, busy: null, error: null }), []);
   // What the map draws, each layer when asked.

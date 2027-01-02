@@ -29,6 +29,8 @@
 import { sectionAt } from "./lattice.js";
 import { rampOf } from "./stairs.js";
 import { VOID_NAME } from "./spaceFloors.js";
+import { DEFAULT_MIN_HEADROOM } from "./walkableFilter.js";
+import { carryFinish } from "./floorFinish.js";
 
 /**
  * Grid defaults: cell size (m), cell budget a storey, the floor band (m)
@@ -37,9 +39,11 @@ import { VOID_NAME } from "./spaceFloors.js";
  * low wall, a counter or a stair's underside all count), the step a walker
  * takes (m) and a walking body's radius (m; half a shoulder width: the walk
  * keeps its centre this far off obstacles, the configuration space of
- * Lozano-Perez 1983, IEEE Trans. Computers C-32:108-120).
+ * Lozano-Perez 1983, IEEE Trans. Computers C-32:108-120). A stair overhead
+ * blocks the floor only where it is under `headroom` (80 in, 2.03 m, ICC A117.1
+ * 307.4); a roof under the graph's own limit.
  */
-export const RASTER_DEFAULTS = Object.freeze({ cell: 0.05, maxCells: 2.5e6, band: 0.35, cuts: [0.1, 0.45, 0.75, 1.1, 1.45, 1.8], step: 0.35, bodyRadius: 0.25 });
+export const RASTER_DEFAULTS = Object.freeze({ cell: 0.05, maxCells: 2.5e6, band: 0.35, cuts: [0.1, 0.45, 0.75, 1.1, 1.45, 1.8], step: 0.35, bodyRadius: 0.25, headroom: 2.03, underRoof: DEFAULT_MIN_HEADROOM });
 
 /** The 16 moves: the 8 king moves and the 8 knight moves, with the cells each passes through. */
 export const MOVES16 = (() => {
@@ -263,7 +267,7 @@ export class CellHeap {
   }
 }
 
-/** The 16 moves as flat lists for a grid `w` cells wide: the step in i, j and cells, the cells passed (0 for none), the length (m) and the most the floor may change over it. */
+/** The 16 moves as flat lists for a grid `w` cells wide: the step in i, j and cells, the cells passed (0 for none), the length (m) and the most the floor may change over it, level and on a slope. */
 function flatMoves({ w, cell }, levelChange, slope) {
   const list = (f, Type = Int32Array) => Type.from(MOVES16, f);
   const passed = (k) => list((m) => (m.pass[k] ? m.pass[k][1] * w + m.pass[k][0] : 0));
@@ -275,19 +279,26 @@ function flatMoves({ w, cell }, levelChange, slope) {
     passA: passed(0),
     passB: passed(1),
     len: list((m) => m.len * cell, Float64Array),
-    rise: list((m) => Math.max(levelChange, slope * m.len * cell) + 1e-9, Float64Array),
+    // The ramp's allowance is for sloping floor: on coarse cells a long move let a 15 mm step pass as one.
+    level: levelChange + 1e-9,
+    ramp: list((m) => Math.max(levelChange, slope * m.len * cell) + 1e-9, Float64Array),
   };
 }
+
+/** A floor's slope (rise over run) from which a ramp's allowance applies: under it, a change of height is a step. */
+export const SLOPING = 0.01;
 
 /**
  * The walk from the nearest source on 16 neighbours (m), the source each
  * cell reaches and the cell before it. A move needs its end and the cells it
  * passes through `passable`, and a change of floor height no more than
  * max(levelChange, slope x its length) (the wheelchair's: a 13 mm lip, a 1 in
- * 12 ramp) or `step` (walking).
+ * 12 ramp) or `step` (walking). `links` (cell -> [[cell, m]]) are walks the
+ * grid does not hold: steps inside the storey. With `cost` (a value a cell)
+ * the way sought is the one whose worst cell is best, not the shortest.
  */
-export function gridField(R, sources, { passable = R.walk, levelChange = Infinity, slope = 0, waive = null } = {}) {
-  const { w, h, height } = R;
+export function gridField(R, sources, { passable = R.walk, levelChange = Infinity, slope = 0, waive = null, links = null, cost = null } = {}) {
+  const { w, h, height, grade } = R;
   const N = w * h;
   const dist = new Float32Array(N).fill(Infinity);
   const source = new Int32Array(N).fill(-1);
@@ -304,26 +315,33 @@ export function gridField(R, sources, { passable = R.walk, levelChange = Infinit
       heap.push(c);
     });
   }
-  const { count, di, dj, to, passA, passB, len, rise } = flatMoves(R, levelChange, slope);
+  const { count, di, dj, to, passA, passB, len, level, ramp } = flatMoves(R, levelChange, slope);
   const pos = heap.pos;
   while (heap.size) {
     const c = heap.pop();
     const i = c % w, j = (c - i) / w;
-    const dc = dist[c], hc = height[c];
+    const dc = dist[c], hc = height[c], sloped = grade && grade[c] > SLOPING;
     for (let m = 0; m < count; m += 1) {
       const ni = i + di[m], nj = j + dj[m];
       if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
       const nc = c + to[m];
       if (!passable[nc] || pos[nc] === -2 || !passable[c + passA[m]] || !passable[c + passB[m]]) continue;
       // `waive`: cells where the level rule does not apply (a ramp proposed at a step).
-      if (Math.abs(height[nc] - hc) > rise[m] && !(waive && waive[c] && waive[nc])) continue;
-      const nd = dc + len[m];
+      if (Math.abs(height[nc] - hc) > (sloped || (grade && grade[nc] > SLOPING) ? ramp[m] : level) && !(waive && waive[c] && waive[nc])) continue;
+      const nd = cost ? Math.max(dc, cost[nc]) : dc + len[m];
       if (nd < dist[nc]) {
         dist[nc] = nd;
         source[nc] = source[c];
         parent[nc] = c;
         heap.push(nc);
       }
+    }
+    if (links) for (const [nc, along] of links.get(c) || []) {
+      if (!passable[nc] || pos[nc] === -2 || dc + along >= dist[nc]) continue;
+      dist[nc] = dc + along;
+      source[nc] = source[c];
+      parent[nc] = c;
+      heap.push(nc);
     }
   }
   return { dist, source, parent };
@@ -334,7 +352,7 @@ export function gridField(R, sources, { passable = R.walk, levelChange = Infinit
  * it would, Infinity elsewhere. A flood, for the questions that need no walk.
  */
 export function gridReach(R, sources, { passable = R.walk, levelChange = Infinity, slope = 0, waive = null } = {}) {
-  const { w, h, height } = R;
+  const { w, h, height, grade } = R;
   const reach = new Float32Array(w * h).fill(Infinity);
   const next = [];
   for (const { cells } of sources) {
@@ -344,16 +362,16 @@ export function gridReach(R, sources, { passable = R.walk, levelChange = Infinit
       next.push(c);
     }
   }
-  const { count, di, dj, to, passA, passB, rise } = flatMoves(R, levelChange, slope);
+  const { count, di, dj, to, passA, passB, level, ramp } = flatMoves(R, levelChange, slope);
   while (next.length) {
     const c = next.pop();
-    const i = c % w, j = (c - i) / w, hc = height[c];
+    const i = c % w, j = (c - i) / w, hc = height[c], sloped = grade && grade[c] > SLOPING;
     for (let m = 0; m < count; m += 1) {
       const ni = i + di[m], nj = j + dj[m];
       if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
       const nc = c + to[m];
       if (reach[nc] === 0 || !passable[nc] || !passable[c + passA[m]] || !passable[c + passB[m]]) continue;
-      if (Math.abs(height[nc] - hc) > rise[m] && !(waive && waive[c] && waive[nc])) continue;
+      if (Math.abs(height[nc] - hc) > (sloped || (grade && grade[nc] > SLOPING) ? ramp[m] : level) && !(waive && waive[c] && waive[nc])) continue;
       reach[nc] = 0;
       next.push(nc);
     }
@@ -366,7 +384,7 @@ export function gridReach(R, sources, { passable = R.walk, levelChange = Infinit
  * speed from the sources, first-order upwind on the four axis neighbours;
  * isotropic, with no lattice directions. The check on gridField's walk.
  */
-export function fastMarching(R, sources, { passable = R.walk } = {}) {
+export function fastMarching(R, sources, { passable = R.walk, links = null } = {}) {
   const { w, h, cell } = R;
   const N = w * h;
   const T = new Float32Array(N).fill(Infinity);
@@ -404,6 +422,11 @@ export function fastMarching(R, sources, { passable = R.walk } = {}) {
         T[nc] = t;
         heap.push(nc);
       }
+    }
+    if (links) for (const [nc, len] of links.get(c) || []) {
+      if (!passable[nc] || heap.pos[nc] === -2 || T[c] + len >= T[nc]) continue;
+      T[nc] = T[c] + len;
+      heap.push(nc);
     }
   }
   return T;
@@ -476,6 +499,27 @@ function levelLips(R, grade) {
   return kept ? grade : null;
 }
 
+/** One line in plan for each door, whole: most files draw its leaves and its frame as bodies of their own. Along the longest of them, as far as they all go. */
+function wholeDoors(leaves) {
+  const doors = new Map();
+  for (const q of leaves) {
+    const key = q.item ?? q, list = doors.get(key);
+    if (list) list.push(q);
+    else doors.set(key, [q]);
+  }
+  return [...doors.values()].map((list) => {
+    if (list.length === 1) return list[0];
+    const main = list.reduce((a, q) => (q.half > a.half ? q : a));
+    let lo = -main.half, hi = main.half;
+    for (const q of list) {
+      const at = (q.x - main.x) * main.ux + (q.y - main.y) * main.uy, half = q.half * Math.abs(q.ux * main.ux + q.uy * main.uy);
+      lo = Math.min(lo, at - half);
+      hi = Math.max(hi, at + half);
+    }
+    return { ...main, x: main.x + ((lo + hi) / 2) * main.ux, y: main.y + ((lo + hi) / 2) * main.uy, half: (hi - lo) / 2 };
+  });
+}
+
 /**
  * One storey's measuring grid.
  *
@@ -489,7 +533,7 @@ function levelLips(R, grade) {
  */
 export function storeyRaster(geometry, opts = {}) {
   const { level = 0, upAxis = "y", seeds = [], rooms = null, spaceNames = null } = opts;
-  const { cell: minCell, maxCells, band, cuts, step } = { ...RASTER_DEFAULTS, ...opts };
+  const { cell: minCell, maxCells, band, cuts, step, headroom, underRoof } = { ...RASTER_DEFAULTS, ...opts };
   const up = AXES[upAxis] ?? 1;
   const [ha, hb] = [0, 1, 2].filter((c) => c !== up);
   // Bounds: the storey's graph nodes, with a margin.
@@ -521,14 +565,22 @@ export function storeyRaster(geometry, opts = {}) {
   };
   const minUp = Math.cos((12 * Math.PI) / 180);
   const isVoid = (m) => spaceNames && VOID_NAME.test(spaceNames.get?.(m.itemId) || "");
-  const floorFaces = (meshes) => {
+  // `room` (the spaces): only the lowest faces of each, as the graph takes them. A room's top
+  // face lies at the next floor's height, and over an atrium it was laid as floor.
+  const floorFaces = (meshes, room = null) => {
     for (const m of meshes || []) {
       if (!m?.positions || !m?.indices || isVoid(m)) continue;
       const p = m.positions, ix = m.indices;
+      let top = level + band;
+      if (room) {
+        let low = Infinity;
+        for (let o = up; o < p.length; o += 3) low = Math.min(low, p[o]);
+        top = Math.min(top, low + 0.05);
+      }
       for (let t = 0; t + 2 < ix.length; t += 3) {
         const A = ix[t] * 3, B = ix[t + 1] * 3, C = ix[t + 2] * 3;
         const za = p[A + up], zb = p[B + up], zc = p[C + up];
-        if (Math.max(za, zb, zc) > level + band || Math.min(za, zb, zc) < level - band) continue;
+        if (Math.max(za, zb, zc) > top || Math.min(za, zb, zc) < level - band) continue;
         const e1 = [p[B] - p[A], p[B + 1] - p[A + 1], p[B + 2] - p[A + 2]];
         const e2 = [p[C] - p[A], p[C + 1] - p[A + 1], p[C + 2] - p[A + 2]];
         const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
@@ -537,12 +589,15 @@ export function storeyRaster(geometry, opts = {}) {
         const slope = Math.hypot(n[ha], n[hb]) / Math.abs(n[up]);
         fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k, u, v) => {
           lay(k, u * za + v * zb + (1 - u - v) * zc, slope);
+          if (room) room[k] = 1;
         });
       }
     }
   };
   floorFaces(geometry.floors);
-  floorFaces(geometry.spaces);
+  const slab = height.slice();
+  const inRoom = new Uint8Array(N);
+  floorFaces(geometry.spaces, inRoom);
   // An IfcRamp comes with the stairs but is walked like a floor, as the graph
   // does: marked as a stair, it cut the room at its top off. Its surface within
   // the band is floor; where it stands higher, nothing passes over or under it.
@@ -571,11 +626,13 @@ export function storeyRaster(geometry, opts = {}) {
   // Walls and fixed obstacles cut across a walking body's band over this floor.
   const solid = new Uint8Array(N);
   const blockers = [...(geometry.walls || []), ...(geometry.obstacles || [])];
+  const outlines = [];
   for (const mesh of blockers) {
     for (const z of cuts) {
       // Each element's own outline, filled on its own: overlapping elements would cancel under even-odd.
       const cut = sectionAt([mesh], level + z, up, ha, hb);
       if (!cut.length) continue;
+      outlines.push(cut);
       fillOutline(R, solid, cut);
       for (let s = 0; s < cut.length; s += 4) drawSegment(R, solid, cut[s], cut[s + 1], cut[s + 2], cut[s + 3]);
     }
@@ -585,6 +642,8 @@ export function storeyRaster(geometry, opts = {}) {
   // rectangle (its leaf's main axis, by principal axes), widened across the
   // wall, is cut from the obstacles and given floor, as a scan's doors are
   // opened at their leaf (Poux 2026); the graph links through the same doors.
+  const bare = []; // doorway cells with no floor drawn under them
+  const leaves = []; // each body of a door in plan: centre, direction, half its length
   for (const m of geometry.doors || []) {
     if (!m?.positions) continue;
     const p = m.positions;
@@ -618,6 +677,7 @@ export function storeyRaster(geometry, opts = {}) {
     }
     const across = Math.max(0.35, (v1 - v0) / 2 + 0.25);
     const vc = (v0 + v1) / 2;
+    leaves.push({ x: cx + ((u0 + u1) / 2) * ux + vc * vx, y: cy + ((u0 + u1) / 2) * uy + vc * vy, ux, uy, half: (u1 - u0) / 2, item: m.itemId });
     const reach = Math.hypot(u1 - u0, 2 * across) / 2 + cell;
     const i0 = Math.max(0, Math.floor((cx - reach - a0) / cell)), i1 = Math.min(w - 1, Math.floor((cx + reach - a0) / cell));
     const j0 = Math.max(0, Math.floor((cy - reach - b0) / cell)), j1 = Math.min(h - 1, Math.floor((cy + reach - b0) / cell));
@@ -628,10 +688,16 @@ export function storeyRaster(geometry, opts = {}) {
         if (u < u0 || u > u1 || Math.abs(v) > across) continue;
         const k = j * w + i;
         solid[k] = 0;
-        if (!Number.isFinite(height[k])) height[k] = level;
+        if (!Number.isFinite(height[k])) {
+          height[k] = level;
+          bare.push(k);
+        }
       }
     }
   }
+  R.doors = wholeDoors(leaves);
+  // The heights without the finish guessed on floor no room is drawn on, where that differs (accessAudit.js).
+  R.drawnHeight = carryFinish(R, { height, slab, inRoom, solid, bare, maxFinish: step });
   for (const k of overhead) solid[k] = 1;
   // Stairs: their faces off this floor's level (treads above or below it).
   const stair = new Uint8Array(N);
@@ -644,14 +710,41 @@ export function storeyRaster(geometry, opts = {}) {
       const lo = Math.min(...zs), hi = Math.max(...zs);
       if (hi < level - 3 || lo > level + 3 || (Math.abs(lo - level) < 0.05 && Math.abs(hi - level) < 0.05)) continue;
       if (hi < level - 0.05 && lo < level - 2.5) continue;
-      fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k) => {
-        stair[k] = 1;
+      let cells = 0;
+      fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k, u, v) => {
+        cells += 1;
+        if (u * zs[0] + v * zs[1] + (1 - u - v) * zs[2] < level + headroom) stair[k] = 1;
+      });
+      // A string or a rail thinner than a cell (not a riser, which stands on its tread's edge) still blocks where it is low.
+      if (cells || lo >= level + headroom || slopeOf(p, A, B, C, up) > 5) continue;
+      for (const [M, Q] of [[A, B], [B, C], [C, A]]) {
+        const len = Math.hypot(p[Q + ha] - p[M + ha], p[Q + hb] - p[M + hb]);
+        const parts = Math.max(1, Math.ceil(len / 0.25));
+        for (let q = 0; q < parts; q += 1) {
+          const at = (o, f) => p[M + o] + f * (p[Q + o] - p[M + o]);
+          if (at(up, (q + 0.5) / parts) < level + headroom) drawSegment(R, stair, at(ha, q / parts), at(hb, q / parts), at(ha, (q + 1) / parts), at(hb, (q + 1) / parts));
+        }
+      }
+    }
+  }
+  // Under the eaves: a true roof (never a ceiling or a roof-named slab) closer over the floor than the graph allows.
+  const eaves = new Uint8Array(N);
+  for (const m of geometry.roofMeshes || []) {
+    if (!m?.positions || !m?.indices || m.trueRoof === false) continue;
+    const p = m.positions, ix = m.indices;
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const A = ix[t] * 3, B = ix[t + 1] * 3, C = ix[t + 2] * 3;
+      const za = p[A + up], zb = p[B + up], zc = p[C + up];
+      if (Math.max(za, zb, zc) < level - band || Math.min(za, zb, zc) > level + band + underRoof) continue;
+      fillTriangle(R, p[A + ha], p[A + hb], p[B + ha], p[B + hb], p[C + ha], p[C + hb], (k, u, v) => {
+        const over = u * za + v * zb + (1 - u - v) * zc - height[k];
+        if (over >= 0.05 && over < underRoof) eaves[k] = 1;
       });
     }
   }
   // Walkable: floor, not solid, not a stair, joined to the graph's floor (8 neighbours, steps up to `step`).
   const free = new Uint8Array(N);
-  for (let k = 0; k < N; k += 1) free[k] = Number.isFinite(height[k]) && !solid[k] && !stair[k] ? 1 : 0;
+  for (let k = 0; k < N; k += 1) free[k] = Number.isFinite(height[k]) && !solid[k] && !stair[k] && !eaves[k] ? 1 : 0;
   const walk = new Uint8Array(N);
   const stack = [];
   for (const [x, y] of seeds) {
@@ -696,10 +789,10 @@ export function storeyRaster(geometry, opts = {}) {
   R.walk = walk;
   R.grade = grade && levelLips(R, grade);
   R.stair = stair;
-  // Each cell's room: the smallest room whose footprint holds it, its floor within the band.
+  // Each cell's room: the smallest room whose footprint holds it, its floor within the band; of two the same, the first, as the graph's.
   const room = new Int32Array(N).fill(-1);
   if (rooms?.length) {
-    const order = rooms.map((r, i) => i).filter((i) => rooms[i]?.footprint && Math.abs(rooms[i].floor - level) <= band).sort((x, y) => rooms[y].area - rooms[x].area);
+    const order = rooms.map((r, i) => i).filter((i) => rooms[i]?.footprint && Math.abs(rooms[i].floor - level) <= band).sort((x, y) => rooms[y].area - rooms[x].area || y - x);
     for (const i of order) {
       const T = rooms[i].footprint;
       for (let t = 0; t < T.length; t += 6) fillTriangle(R, T[t], T[t + 1], T[t + 2], T[t + 3], T[t + 4], T[t + 5], (k) => {
@@ -709,6 +802,7 @@ export function storeyRaster(geometry, opts = {}) {
   }
   R.room = room;
   R.clear = clearanceOf(R);
+  R.outlines = outlines;
   // Where a walking body's centre can be: clear by its radius.
   const body = opts.bodyRadius ?? RASTER_DEFAULTS.bodyRadius;
   const centre = new Uint8Array(N);

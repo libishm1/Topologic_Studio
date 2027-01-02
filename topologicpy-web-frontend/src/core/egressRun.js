@@ -9,7 +9,8 @@ import { egressMap, prepareEgress, exitField } from "./egressMap.js";
 import { compareFields, fastMarching, gridField, RASTER_DEFAULTS, storeyRaster, cellsNear } from "./floorRaster.js";
 import { auditStorey, snapStairToBody, stairWidths } from "./accessAudit.js";
 import { roomsFromSpaces } from "./sprinklers.js";
-import { storeysOf } from "./codeCheck.js";
+import { codeCheck, nodeAreaWeight, storeysOf } from "./codeCheck.js";
+import { liftLandings, liftShafts, refugeWidth, stepLinks } from "./accessLinks.js";
 import { VOID_NAME } from "./spaceFloors.js";
 const KIND_DOOR = 2;
 const KIND_LIFT = 3;
@@ -157,9 +158,16 @@ export function runFine(graph, opts, geometry, roomList, names) {
   const pairWidths = opts.doorPairWidth || null;
   const pairFrames = opts.doorPairFrame || null;
   const doubts = opts.doorDoubts || {};
-  const storeys = [];
+  const centres = opts.doorCentre || null;
+  const byStorey = new Map(); // storey -> {out, image}
   const nodeWidth = new Float32Array(n);
-  const images = [];
+  const ctx = { graph, base, up, ha, hb, rooms: roomList || [], stairs: geometry.stairs || [] };
+  // How many exits the part of a storey each node is in needs, by the code check's own people and
+  // rule, not by this grid's floor area: the fewest, and the most where the model leaves it open.
+  const { needs } = codeCheck(graph, { exits: opts.exits, levels: opts.levels, useWalls: opts.useWalls, sprinklered: opts.sprinklered, streetElevation: opts.streetElevation ?? null, doubtfulExits: opts.doubtfulExits || [], needs: true });
+  // Each lift, and whether a wheelchair gets to it: null until a storey it stops at has been audited.
+  const shafts = liftShafts(graph, ha, hb);
+  const lifted = new Array(shafts.count).fill(null);
   // When a real stair entrance starts inside the stair's own raster footprint
   // (zero R.body cells within 0.75 m), walk outward on unblocked same-storey
   // graph edges first (never crossing a party wall) to find the nearest
@@ -189,7 +197,8 @@ export function runFine(graph, opts, geometry, roomList, names) {
     }
     return snapStairToBody(R, x0, y0);
   };
-  for (let s = 0; s < floors.length; s += 1) {
+  // One storey. Returns the lifts a wheelchair is now known to get to better than before.
+  const measure = (s) => {
     const level = floors[s];
     const seeds = [], heights = [], indoors = [];
     for (let v = 0; v < n; v += 1) {
@@ -198,22 +207,39 @@ export function runFine(graph, opts, geometry, roomList, names) {
       heights.push(P[v * 3 + up] - (graph.agentHeight || 0));
       if (!graph.exterior?.[v]) indoors.push(heights[heights.length - 1]);
     }
-    if (!seeds.length) continue;
+    if (!seeds.length) return [];
     const laid = gridLevel(indoors.length ? indoors : heights, level);
     const R = storeyRaster(geometry, { level: laid, upAxis: graph.upAxis || "y", seeds, rooms: roomList, spaceNames: names, cell: opts.cell || 0.05, maxCells: opts.maxCells || 2.5e6 });
-    if (!R) continue;
+    if (!R) return [];
+    R.links = stepLinks(ctx, R, s, (v) => walkToBody(R, s, v, P[v * 3 + ha], P[v * 3 + hb]));
     // Sources: this storey's exit entrances (exit doors, stair entrances), each from the plan point of its nodes.
     const ways = [];
+    // On the entrance floor a stair is a way out only for floor that reaches no exit door, as on the
+    // graph, and not for the hall beside it: each cell goes by the graph's node nearest to it.
+    const leavesBy = (c, g) => {
+      const x = R.a0 + ((c % R.w) + 0.5) * R.cell, y = R.b0 + (Math.floor(c / R.w) + 0.5) * R.cell;
+      let best = -1, bestD = Infinity;
+      for (let u = 0; u < n; u += 1) {
+        if (storeyOf[u] !== s || kinds[u] === KIND_DOOR) continue;
+        const d = Math.hypot(P[u * 3 + ha] - x, P[u * 3 + hb] - y);
+        if (d < bestD) {
+          bestD = d;
+          best = u;
+        }
+      }
+      return graphField.exit[best] === g;
+    };
     base.groupOf[s].forEach((g, v) => {
       const kind = base.groups[g].kind === "door" ? "exit" : "stair";
       const rx = P[v * 3 + ha], ry = P[v * 3 + hb];
       const pt = kind === "stair" ? walkToBody(R, s, v, rx, ry) : { x: rx, y: ry };
+      if (kind === "stair" && base.discharge.has(s) && !cellsNear(R, pt.x, pt.y, 0.75, R.body).cells.some((c) => leavesBy(c, g))) return;
       // An exit is passed through its own door, which must be wide enough like any other.
       const own = kind === "exit" && kinds[v] === KIND_DOOR ? [v] : [];
       ways.push({ x: pt.x, y: pt.y, rawX: rx, rawY: ry, g, kind, viaDoors: [...(pt.viaDoors || []), ...own] });
     });
     const sources = ways.map((w) => ({ ...cellsNear(R, w.x, w.y, 0.75, R.body), id: w.g }));
-    const field = gridField(R, sources, { passable: R.body, levelChange: 0.35 });
+    const field = gridField(R, sources, { passable: R.body, levelChange: 0.35, links: R.links });
     let far = 0, farAt = -1, sum = 0, count = 0, none = 0;
     for (let k = 0; k < field.dist.length; k += 1) {
       if (!R.body[k]) continue;
@@ -229,10 +255,25 @@ export function runFine(graph, opts, geometry, roomList, names) {
       sum += d;
       count += 1;
     }
-    // The graph's farthest walk on this storey, for the comparison.
-    let graphFar = 0;
-    for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] !== KIND_DOOR && Number.isFinite(graphField.dist[v])) graphFar = Math.max(graphFar, graphField.dist[v]);
-    const check = opts.fastMarching ? compareFields(field.dist, fastMarching(R, sources, { passable: R.body }), R.body) : null;
+    // The graph's farthest walk on this storey, for the comparison, and the floor it reaches that this grid does not.
+    let graphFar = 0, onGrid = 0, missed = 0;
+    const onGraph = new Map(); // room -> {reached: whether the graph reaches it, asks: its nodes by the exits their part needs}
+    for (let v = 0; v < n; v += 1) {
+      if (storeyOf[v] !== s || kinds[v] === KIND_DOOR) continue;
+      const reached = Number.isFinite(graphField.dist[v]);
+      const r = base.roomOf[v];
+      if (r >= 0 && kinds[v] === 0) {
+        if (!onGraph.has(r)) onGraph.set(r, { reached: false, asks: new Map() });
+        const q = onGraph.get(r), ask = 10 * needs[0][v] + needs[1][v];
+        q.reached ||= reached;
+        if (ask) q.asks.set(ask, (q.asks.get(ask) || 0) + 1);
+      }
+      if (!reached) continue;
+      graphFar = Math.max(graphFar, graphField.dist[v]);
+      if (cellsNear(R, P[v * 3 + ha], P[v * 3 + hb], 0.4, R.body).cells.some((k) => Number.isFinite(field.dist[k]))) onGrid = Math.max(onGrid, graphField.dist[v]);
+      else missed += nodeAreaWeight(graph, v) * (graph.spacing || 0.5) ** 2;
+    }
+    const check = opts.fastMarching ? compareFields(field.dist, fastMarching(R, sources, { passable: R.body, links: R.links }), R.body) : null;
     // Each graph node's clear width on the grid, for the dead-end exception.
     for (let v = 0; v < n; v += 1) {
       if (storeyOf[v] !== s) continue;
@@ -249,8 +290,10 @@ export function runFine(graph, opts, geometry, roomList, names) {
         const fw = frameWidths && frameWidths[v] > 0 ? frameWidths[v] : null;
         const est = Boolean(estimatedFlags && estimatedFlags[v]);
         doors.push({
-          x: P[v * 3 + ha],
-          y: P[v * 3 + hb],
+          // The door's own centre: its node may stand up to a grid step beside it.
+          x: centres && !Number.isNaN(centres[v * 2]) ? centres[v * 2] : P[v * 3 + ha],
+          y: centres && !Number.isNaN(centres[v * 2 + 1]) ? centres[v * 2 + 1] : P[v * 3 + hb],
+          nodeAt: [P[v * 3 + ha], P[v * 3 + hb]],
           width: declared[v] > 0 ? declared[v] : null,
           frameWidth: fw,
           widthEstimated: est,
@@ -263,14 +306,23 @@ export function runFine(graph, opts, geometry, roomList, names) {
         });
       }
     }
-    const stairList = stairWidths(R);
-    const lifts = [];
-    for (let v = 0; v < n; v += 1) if (storeyOf[v] === s && kinds[v] === KIND_LIFT) lifts.push({ x: P[v * 3 + ha], y: P[v * 3 + hb], kind: "lift" });
+    const stairList = graph.widths ? [] : stairWidths(R);
     const discharge = base.discharge.has(s);
+    const lifts = [];
+    for (const [v, shaft] of shafts.of) {
+      // On the entrance floor a lift is only asked for; elsewhere it brings what it got there.
+      const known = discharge ? "pass" : lifted[shaft] || "fail";
+      for (const at of storeyOf[v] === s ? liftLandings(ctx, R, s, v) : []) {
+        const state = at.unsure && known === "pass" ? "cannot tell" : known;
+        const why = known === "fail" ? "no wheelchair way to the lift from the entrance" : at.unsure ? "no door drawn in the lift's shaft" : "the way to the lift from the entrance is not certain";
+        lifts.push({ x: at.x, y: at.y, kind: "lift", shaft, viaDoors: at.viaDoors, unsure: at.unsure, state, why });
+      }
+    }
     const entrances = discharge ? ways.filter((w) => w.kind === "exit") : lifts;
     const wayList = [
       ...ways.filter((w) => w.kind === "exit"),
       ...ways.filter((w) => w.kind === "stair").map((w) => {
+        if (graph.widths) return { ...w, width: refugeWidth(ctx, R, s, w.g) };
         let width = null, best = Infinity;
         const sx = w.rawX ?? w.x, sy = w.rawY ?? w.y;
         for (const st of stairList) {
@@ -282,12 +334,19 @@ export function runFine(graph, opts, geometry, roomList, names) {
         }
         return { ...w, width };
       }),
-      ...lifts,
+      // On the entrance floor a lift leads only to other floors: no way out.
+      ...(discharge ? [] : lifts),
     ];
-    // The load is on the walkable floor, as in the code check, not on where a body's
-    // centre fits: that left out a strip along every wall and undercounted by a fifth.
-    const occupants = Math.ceil(R.walkArea / (opts.occupantArea || 9));
-    const audit = auditStorey(R, { profile: opts.profile || "icc", rooms: roomList, doors, entrances, ways: wayList, required: occupants > 49 ? 2 : 1 });
+    // Two accessible ways out where the code check asks a room's part of the storey for two exits or
+    // more, else one; for a room with no part of its own, what most of the storey is asked.
+    const most = (asks) => [...asks].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
+    const storeyAsks = new Map();
+    for (const { asks } of onGraph.values()) for (const [ask, k] of asks) storeyAsks.set(ask, (storeyAsks.get(ask) || 0) + k);
+    const required = (r) => {
+      const ask = most(onGraph.get(r)?.asks || []) ?? most(storeyAsks) ?? 11;
+      return [Math.floor(ask / 10) > 1 ? 2 : 1, ask % 10 > 1 ? 2 : 1];
+    };
+    const audit = auditStorey(R, { profile: opts.profile || "icc", rooms: roomList, doors, entrances, ways: wayList, lifts: discharge ? lifts : [], required });
     // Rooms of this storey with floor on the graph, too far above or below the grid to be measured on it.
     const notMeasured = (roomList || []).filter((r) => {
       if (!r?.footprint || !Number.isFinite(r.floor) || Math.abs(r.floor - laid) <= RASTER_DEFAULTS.band || VOID_NAME.test(r.name || "")) return false;
@@ -295,6 +354,29 @@ export function runFine(graph, opts, geometry, roomList, names) {
       for (let i = 0; i < floors.length; i += 1) if (floors[i] <= r.floor + 0.5) of = i;
       return of === s && seeds.some(([x, y], i) => Math.abs(heights[i] - r.floor) <= RASTER_DEFAULTS.band && inFootprint(r.footprint, x, y));
     }).map((r) => ({ name: r.name || null, above: r.floor - laid }));
+    // Rooms on this grid that it could not walk to: by the graph there is a way in, or there is none.
+    const offGrid = [], noWayIn = [];
+    const left = new Map([...onGraph.keys()].filter((r) => !audit.reached.foot.has(r) && Math.abs(roomList[r].floor - laid) <= RASTER_DEFAULTS.band && !VOID_NAME.test(roomList[r].name || "")).map((r) => [r, { cells: 0, stair: 0, body: 0 }]));
+    if (left.size) for (let k = 0; k < R.room.length; k += 1) {
+      const c = left.get(R.room[k]);
+      if (!c) continue;
+      c.cells += 1;
+      c.stair += R.stair[k];
+      c.body += R.body[k];
+    }
+    for (const [r, c] of left) {
+      // A stair's own room, its floor all treads, is no room to reach.
+      if (c.stair > c.cells / 2 || (c.stair && !c.body)) continue;
+      const { reached } = onGraph.get(r);
+      (reached ? offGrid : noWayIn).push({ name: roomList[r].name || null, area: roomList[r].area });
+      if (!reached) continue;
+      audit.reached.cannotTell.add(r);
+      audit.issues.push({ kind: "Not on the fine grid (cannot tell)", severity: "medium", room: r, name: roomList[r].name || `Room ${r}`, measured: "the graph reaches it, the fine grid does not", required: "a check on site" });
+    }
+    audit.rooms.onFoot += offGrid.length;
+    audit.rooms.total += offGrid.length;
+    audit.rooms.cannotTell += offGrid.length;
+    if (offGrid.length) audit.rooms.cannotTellReasons.push("not on the fine grid");
     const at = (k) => {
       const p = [0, 0, 0];
       p[ha] = R.a0 + ((k % R.w) + 0.5) * R.cell;
@@ -310,7 +392,13 @@ export function runFine(graph, opts, geometry, roomList, names) {
       p[up] = laid;
       return p;
     };
-    storeys.push({
+    const better = audit.lifts.filter(({ shaft, state }) => state !== "fail" && lifted[shaft] !== "pass" && lifted[shaft] !== state).map(({ shaft, state }) => {
+      // One that is surely reached at one of its stops stays so.
+      if (lifted[shaft] !== "pass") lifted[shaft] = state;
+      return shaft;
+    });
+    const asked = audit.egress.map((q) => q.required);
+    const out = {
       storey: s,
       level,
       cell: R.cell,
@@ -322,22 +410,42 @@ export function runFine(graph, opts, geometry, roomList, names) {
       graphFarthest: graphFar,
       mean: count ? sum / count : 0,
       noWayOut: none * R.cell * R.cell,
+      // Floor the graph reaches and this grid does not, m2, where the graph's farthest walk starts on
+      // it: `farthest` is then not the storey's. Null otherwise.
+      missed: graphFar > onGrid + 0.5 ? missed : null,
       fastMarching: check,
-      stairs: stairList.map((st) => ({ width: st.width, at: lift3([st.x, st.y]) })),
+      stairs: wayList.filter((w) => w.kind === "stair").map((w) => ({ width: w.width, at: lift3([w.x, w.y]) })),
       audit: {
         profile: audit.profile.label,
         clause: audit.profile.clause,
         rooms: audit.rooms,
         notMeasured,
+        noWayIn,
         bothLeaves: audit.bothLeaves,
         issues: audit.issues.map((i) => ({ ...i, at: lift3(i.at) })),
         act: audit.act.map((a) => ({ ...a, at: lift3(a.at) })),
         egress: audit.egress,
-        required: occupants > 49 ? 2 : 1,
+        // The ways out a room needs, the most of any; `mixed` where parts of the storey need different numbers.
+        required: asked.length ? Math.max(...asked) : required(-1)[1],
+        mixed: new Set(asked).size > 1,
+        entrance: discharge,
+        lifts: new Set(lifts.map((q) => q.shaft)).size,
       },
-    });
-    images.push({ storey: s, level: laid, a0: R.a0, b0: R.b0, cell: R.cell, w: R.w, h: R.h, distance: distanceImage(R, field.dist, opts.limit), access: accessImage(R, audit) });
+    };
+    byStorey.set(s, { out, image: { storey: s, level: laid, a0: R.a0, b0: R.b0, cell: R.cell, w: R.w, h: R.h, distance: distanceImage(R, field.dist, opts.limit), access: accessImage(R, audit) } });
+    return better;
+  };
+  // The entrance floor first: which lifts a wheelchair gets to there decides the other floors, and
+  // a lift reached only by another lift is taken to its floors after that.
+  const stops = (s, shaft) => [...shafts.of].some(([v, g]) => g === shaft && storeyOf[v] === s);
+  const left = floors.map((_, s) => s).sort((a, b) => (base.discharge.has(b) ? 1 : 0) - (base.discharge.has(a) ? 1 : 0));
+  while (left.length) {
+    const next = left.findIndex((s) => base.discharge.has(s) || lifted.some((state, g) => state && stops(s, g)));
+    const s = left.splice(Math.max(0, next), 1)[0];
+    for (const g of measure(s)) for (const t of byStorey.keys()) if (t !== s && !base.discharge.has(t) && !left.includes(t) && stops(t, g)) left.push(t);
   }
+  const done = [...byStorey.keys()].sort((a, b) => a - b).map((s) => byStorey.get(s));
+  const storeys = done.map((q) => q.out), images = done.map((q) => q.image);
   const map = runMap(graph, opts, roomList, nodeWidth);
   return { storeys, images, map, ms: performance.now() - t0 };
 }

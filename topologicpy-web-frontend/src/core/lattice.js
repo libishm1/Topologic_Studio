@@ -1266,11 +1266,14 @@ export function buildLatticeGraph({
     edges.push(a, b);
   };
   for (const core of stacks) {
+    const [midX, midY] = fromUV((core.u0 + core.u1) / 2, (core.v0 + core.v1) / 2);
     const report = {
       kind: CORE_NAMES[core.kind],
       names: core.names.slice(0, 4),
       sources: core.sources,
       itemIds: core.itemIds.slice(0, 16),
+      // Its plan outline: centre, direction and half sizes, m (accessLinks.js).
+      outline: { x: midX, y: midY, ux: cos, uy: sin, along: (core.u1 - core.u0) / 2, across: (core.v1 - core.v0) / 2 },
       levels: 0,
       linked: 0,
       modelled: 0,

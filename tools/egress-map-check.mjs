@@ -48,6 +48,9 @@ for (const file of models) {
     blocked: built.blocked,
     kinds: built.kinds,
     landing: built.landing,
+    widths: built.widths,
+    assumed: built.assumed,
+    cores: built.cores,
     wallFace: built.wallFace,
     exterior: built.exterior,
     openAir: built.openAir,
@@ -98,7 +101,7 @@ for (const file of models) {
   if (map.deadEnds) console.log(`  one-way ${Math.round(map.deadEnds.oneWayShare * 100)} %; dead-end corridors ${map.deadEnds.corridors.length} (longest ${r1(map.deadEnds.corridors[0]?.length ?? 0)} m, over ${map.deadEnds.corridors.filter((c) => c.over).length}); rooms' common path longest ${r1(map.deadEnds.rooms[0]?.length ?? 0)} m, over ${map.deadEnds.rooms.filter((c) => c.over).length}`);
   console.log(`  critical doors ${map.critical.doors.length}, suites ${map.critical.suites.length}${map.critical.suites[0] ? ` (largest: ${map.critical.suites[0].rooms.length} rooms)` : ""}`);
   const t1 = performance.now();
-  const fine = runFine(graph, opts, geo, roomList, names);
+  const fine = runFine(graph, opts, { ...geo, roofMeshes: geo.roofs || [] }, roomList, names);
   const fineMs = performance.now() - t1;
   console.log(`  fine ${Math.round(fineMs)} ms:`);
   for (const s of fine.storeys) {
