@@ -34,6 +34,10 @@ import {
 } from "./smokeControl.js";
 
 const val = (a) => (a && typeof a === "object" && "value" in a ? a.value : a);
+/** A property value that says no: false, 0, "No", "Nein", "None", "Not applicable" ("No 3" is a name). */
+const saysNo = (v) => v === false || v === 0 || (typeof v === "string" && /^\s*(\.?f\.?|false|n|no|none|non|nein|kein|nej|nee|ei|0([.,]0+)?|-+|n\/?a|not\b.*|without\b.*|ohne\b.*|sans\b.*|no\s+[^\d\s].*|kein\w*\s.*)\s*$/i.test(v));
+/** A property value that says nothing: empty, or a logical left unknown. */
+const saysNothing = (v) => v === null || v === undefined || (typeof v === "string" && /^\s*(\.?u\.?|unknown|unset|undefined)?\s*$/i.test(v));
 const truthy = (v) => v === true || v === "T" || v === ".T." || v === "TRUE" || v === 1;
 
 export function ifcSemantics(api, modelID, W) {
@@ -380,7 +384,7 @@ const OTHER_TERMINALS = new Set(["HOSEREEL", "FIREHYDRANT", "BREECHINGINLET", "S
 const SPRINKLER_PSET = /^Pset_FireSuppressionTerminalTypeSprinkler$/i;
 const REVIT_PSET = /revit.*fire ?protection/i;
 /** Bulb colours (NFPA 13 temperature-rating table; codes report rows 50 and 51), °C. */
-const BULB_C = { ORANGE: 57, RED: 68, YELLOW: 79, GREEN: 93, BLUE: 141 };
+const BULB_C = { ORANGE: 57, RED: 68, YELLOW: 79, GREEN: 93, BLUE: 141, MAUVE: 182, PURPLE: 182 };
 /** L/(min bar^1/2) per gpm/psi^1/2: 3.785411784 L per US gallon over √0.0689475729 bar per psi. */
 const K_US = 3.785411784 / Math.sqrt(0.0689475729);
 /** Revit's internal units, in which it writes plain IfcReal properties: feet, kelvin. */
@@ -414,9 +418,11 @@ const REVIT = { flowLpm: 0.028316846592 * 1000 * 60, pascal: 1 / 0.3048, squareM
  *   pressureBar  ResidualFlowingPressure; Revit "Pressure Drop" (Revit's internal
  *                kg/(ft s²)), the pressure across the head
  * A plain IfcReal in a Revit set is in Revit's internal units; a typed measure
- * anywhere is in the project's. Each is null where the file says nothing.
+ * anywhere is in the project's. A property's own unit goes before either
+ * (the K-factor's is not read). Each is null where the file says nothing.
  *
- * @returns {Array<{id, name, typeName, activationC, kFactor, response, coverage, flowLpm, pressureBar}>}
+ * @returns {Array<{id, name, typeName, activationC, bulbUnread?, kFactor, response, coverage, flowLpm, pressureBar}>}
+ *          bulbUnread: a bulb colour stated that does not say one temperature
  */
 function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
   const FST = W.IFCFIRESUPPRESSIONTERMINAL;
@@ -436,11 +442,7 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
 
   const units = projectUnits(W, ids, line);
   const scaleOf = (type) => unitScale(units.get(type), line);
-  const temperatureUnit = (() => {
-    const unit = units.get("THERMODYNAMICTEMPERATUREUNIT");
-    const name = String(val(unit?.Name) ?? "");
-    return /CELSIUS/i.test(name) ? "C" : /FAHRENHEIT/i.test(name) ? "F" : "K";
-  })();
+  const temperatureUnit = () => degreesOf(units.get("THERMODYNAMICTEMPERATUREUNIT")) ?? "K";
   const scales = {
     area: scaleOf("AREAUNIT"),
     flow: scaleOf("VOLUMETRICFLOWRATEUNIT"),
@@ -453,6 +455,12 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
     const x = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
     return Number.isFinite(x) ? x : null;
   };
+  // A property's own unit goes before the project's (IfcPropertySingleValue.Unit).
+  const scaleFor = (unit, project) => (unit ? unitScale(unit, line) : project);
+  const degreesOf = (unit) => {
+    const name = String(val(unit?.Name) ?? "");
+    return /CELSIUS|°\s*C\b/i.test(name) ? "C" : /FAHRENHEIT|°\s*F\b/i.test(name) ? "F" : /KELVIN/i.test(name) ? "K" : null;
+  };
   const celsius = (v, unit) => {
     const c = unit === "C" ? v : unit === "F" ? ((v - 32) * 5) / 9 : v >= 200 ? v - 273.15 : v;
     return c >= 30 && c <= 400 ? c : null;
@@ -463,17 +471,27 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
     activationC: {
       std: ["ActivationTemperature"],
       revit: ["Temperature Rating"],
-      read: (nominal, revit) => {
+      read: (nominal, revit, unit) => {
         const v = numberOf(nominal);
         if (v == null) return null;
         const typed = /TEMPERATURE/.test(kindOf(nominal));
-        return celsius(v, revit && !typed ? "K" : temperatureUnit);
+        // Its own unit first; one that is none of these says nothing.
+        const degrees = unit ? degreesOf(unit) : revit && !typed ? "K" : temperatureUnit();
+        return degrees && celsius(v, degrees);
       },
     },
     bulb: {
       std: ["BulbLiquidColour", "BulbLiquidColor"],
       revit: [],
       read: (nominal) => BULB_C[String(val(nominal) ?? "").toUpperCase()] ?? null,
+    },
+    bulbName: {
+      std: ["BulbLiquidColour", "BulbLiquidColor"],
+      revit: [],
+      read: (nominal) => {
+        const s = String(val(nominal) ?? "").trim();
+        return s && !/^(other|notknown|unset|notdefined|userdefined)$/i.test(s) ? s.toLowerCase() : null;
+      },
     },
     kFactor: {
       std: ["DischargeCoefficient"],
@@ -495,35 +513,35 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
     coverage: {
       std: ["CoverageArea"],
       revit: ["Coverage"],
-      read: (nominal, revit) => {
+      read: (nominal, revit, unit) => {
         const kind = kindOf(nominal);
         if (/INTEGER/.test(kind)) return null;
         const v = numberOf(nominal);
         if (!(v > 0)) return null;
-        return revit && !/MEASURE/.test(kind) ? v * REVIT.squareMetre : v * scales.area;
+        return revit && !unit && !/MEASURE/.test(kind) ? v * REVIT.squareMetre : v * scaleFor(unit, scales.area);
       },
     },
     flowLpm: {
       std: ["DischargeFlowRate"],
       revit: ["Flow"],
-      read: (nominal, revit) => {
+      read: (nominal, revit, unit) => {
         const v = numberOf(nominal);
         if (!(v > 0)) return null;
-        return revit && !/MEASURE/.test(kindOf(nominal)) ? v * REVIT.flowLpm : v * scales.flow * 60000;
+        return revit && !unit && !/MEASURE/.test(kindOf(nominal)) ? v * REVIT.flowLpm : v * scaleFor(unit, scales.flow) * 60000;
       },
     },
     pressureBar: {
       std: ["ResidualFlowingPressure"],
       revit: ["Pressure Drop"],
-      read: (nominal, revit) => {
+      read: (nominal, revit, unit) => {
         const v = numberOf(nominal);
         if (!(v > 0)) return null;
-        return (revit && !/MEASURE/.test(kindOf(nominal)) ? v * REVIT.pascal : v * scales.pressure) / 1e5;
+        return (revit && !unit && !/MEASURE/.test(kindOf(nominal)) ? v * REVIT.pascal : v * scaleFor(unit, scales.pressure)) / 1e5;
       },
     },
   };
 
-  // Property sets, read once each: {revit, props: Map name -> nominal value}, or null if not one of ours.
+  // Property sets, read once each: {revit, props: Map name -> {value, unit}}, or null if not one of ours.
   const setCache = new Map();
   const readSet = (setId) => {
     if (setCache.has(setId)) return setCache.get(setId);
@@ -535,7 +553,7 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
       for (const h of set.HasProperties || []) {
         const p = line(val(h));
         const key = val(p?.Name);
-        if (key != null && !props.has(key)) props.set(key, p.NominalValue ?? p.EnumerationValues?.[0] ?? null);
+        if (key != null && !props.has(key)) props.set(key, { value: p.NominalValue ?? p.EnumerationValues?.[0] ?? null, unit: p.Unit ? line(val(p.Unit)) : null });
       }
       entry = { revit: !SPRINKLER_PSET.test(name), props };
     }
@@ -581,17 +599,22 @@ function sprinklerHeads(api, modelID, W, { ids, line, ownSets, typeOf }) {
       for (const entry of ordered) {
         for (const key of entry.revit ? spec.revit : spec.std) {
           if (!entry.props.has(key)) continue;
-          const v = spec.read(entry.props.get(key), entry.revit);
+          const { value, unit } = entry.props.get(key);
+          const v = spec.read(value, entry.revit, unit);
           if (v != null) return v;
         }
       }
       return null;
     };
+    const activationC = field("activationC") ?? field("bulb");
+    const bulbUnread = activationC == null ? field("bulbName") : null;
     heads.push({
       id,
       name: val(occ?.Name) ?? null,
       typeName: val(type?.Name) ?? val(occ?.ObjectType) ?? null,
-      activationC: field("activationC") ?? field("bulb"),
+      activationC,
+      // A bulb colour that does not say one temperature (black stands for several): the card names it.
+      ...(bulbUnread ? { bulbUnread } : {}),
       kFactor: field("kFactor"),
       response: field("response"),
       coverage: field("coverage"),
@@ -988,7 +1011,8 @@ function smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }) {
       return null;
     }
     const setName = String(val(set.Name) ?? "");
-    let smokeExtract = SMOKE_EXTRACT_RE.test(setName);
+    // Smoke extract, as a property says it: yes, no, or nothing (null).
+    let says = null;
     let smokeDamper = SMOKE_DAMPER_NAME_RE.test(setName);
     let nominalAirFlowM3s = null;
     const isFanPset = /Pset_FanTypeCommon/i.test(setName);
@@ -999,34 +1023,44 @@ function smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }) {
       const rawVal = p.NominalValue ?? p.EnumerationValues?.[0] ?? null;
       const v = val(rawVal);
       const sVal = typeof v === "string" ? v : "";
-      if (SMOKE_EXTRACT_RE.test(pName) || SMOKE_EXTRACT_RE.test(sVal)) smokeExtract = true;
-      if (SMOKE_DAMPER_NAME_RE.test(pName) || SMOKE_DAMPER_NAME_RE.test(sVal)) smokeDamper = true;
+      // "Smoke extract: FALSE" says it is not one; an empty value says nothing.
+      const no = saysNo(v);
+      const yes = !no && !saysNothing(v);
+      if ((yes && SMOKE_EXTRACT_RE.test(pName)) || (!no && SMOKE_EXTRACT_RE.test(sVal))) says = true;
+      else if (no && SMOKE_EXTRACT_RE.test(pName)) says ??= false;
+      if ((yes && SMOKE_DAMPER_NAME_RE.test(pName)) || (!no && SMOKE_DAMPER_NAME_RE.test(sVal))) smokeDamper = true;
       if (nominalAirFlowM3s === null && (isFanPset || /Fan/i.test(setName)) && /^NominalAirFlowRate$/i.test(pName)) {
         const num = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
-        if (Number.isFinite(num) && num > 0) nominalAirFlowM3s = num * flowScale;
+        // The property's own unit before the project's (IfcPropertySingleValue.Unit).
+        if (Number.isFinite(num) && num > 0) nominalAirFlowM3s = num * (p.Unit ? unitScale(safeLine(val(p.Unit)), line) : flowScale);
       }
     }
-    const entry = { smokeExtract, smokeDamper, nominalAirFlowM3s };
+    const entry = { says, named: SMOKE_EXTRACT_RE.test(setName), smokeDamper, nominalAirFlowM3s };
     psetCache.set(setId, entry);
     return entry;
   };
 
   const psetsFor = (id, typeId, typeRec) => {
-    const setIds = [
-      ...(ownSets.get(id) || []),
-      ...(typeId ? [...(typeRec?.HasPropertySets || []).map(val), ...(ownSets.get(typeId) || [])] : []),
-    ];
-    let smokeExtract = false;
+    const own = ownSets.get(id) || [];
+    const typed = typeId ? [...(typeRec?.HasPropertySets || []).map(val), ...(ownSets.get(typeId) || [])] : [];
+    // The element's own word before its type's, and either before a set's name ("Smoke control").
+    let says = null;
+    let named = false;
     let smokeDamper = false;
     let nominalAirFlowM3s = null;
-    for (const sid of setIds) {
-      const info = inspectSet(sid);
-      if (!info) continue;
-      if (info.smokeExtract) smokeExtract = true;
-      if (info.smokeDamper) smokeDamper = true;
-      if (nominalAirFlowM3s === null && info.nominalAirFlowM3s != null) nominalAirFlowM3s = info.nominalAirFlowM3s;
+    for (const setIds of [own, typed]) {
+      let here = null;
+      for (const sid of setIds) {
+        const info = inspectSet(sid);
+        if (!info) continue;
+        if (info.says !== null) here = here || info.says;
+        if (info.named) named = true;
+        if (info.smokeDamper) smokeDamper = true;
+        if (nominalAirFlowM3s === null && info.nominalAirFlowM3s != null) nominalAirFlowM3s = info.nominalAirFlowM3s;
+      }
+      says ??= here;
     }
-    return { smokeExtract, smokeDamper, nominalAirFlowM3s };
+    return { smokeExtract: says ?? named, refused: says === false, smokeDamper, nominalAirFlowM3s };
   };
 
   const textsOf = (occ, typeRec) =>
@@ -1066,6 +1100,8 @@ function smokeControlDevices(api, modelID, W, { ids, line, ownSets, typeOf }) {
       typeName: val(typeRec?.Name) ?? val(typeRec?.ElementType) ?? null,
       predefinedType: effectiveEnum(occ, typeRec),
       smokeExtract,
+      // The file says it is no smoke extract fan: never taken as one.
+      ...(pinfo.refused && !smokeExtract ? { notSmokeExtract: true } : {}),
       nominalAirFlowM3s: pinfo.nominalAirFlowM3s,
     });
   }

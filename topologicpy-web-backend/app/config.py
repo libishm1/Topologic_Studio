@@ -65,18 +65,29 @@ class Settings:
     #: Hard ceiling on the edges of an imported graph. The browser lattice has
     #: at most about four per node.
     max_graph_edges: int = field(default_factory=lambda: _env_int("MAX_GRAPH_EDGES", 300000))
-    #: Hard ceiling on a JSON request body under /api/, in MiB.
-    max_json_mib: int = field(default_factory=lambda: _env_int("MAX_JSON_MIB", 64))
+    # The sizes below fit a server with 512 MB, about 200 MB of which it takes
+    # before any request. A larger machine can raise them (README.md).
+    #: Hard ceiling on a JSON request body, in MiB. Parsed, JSON of many small
+    #: lists takes about 26 times its size. The largest graph the limits above
+    #: allow is under 5.
+    max_json_mib: int = field(default_factory=lambda: _env_int("MAX_JSON_MIB", 8))
+    #: The same for a TopologicPy export (/upload-topology), which takes some
+    #: 50 times its size.
+    max_topology_mib: int = field(default_factory=lambda: _env_int("MAX_TOPOLOGY_MIB", 4))
     #: Longest server-sent fire stream, in seconds, and how many run at once.
     max_stream_seconds: float = field(default_factory=lambda: _env_float("MAX_STREAM_SECONDS", 300.0))
     max_streams: int = field(default_factory=lambda: _env_int("MAX_STREAMS", 8))
     #: Longest server-side policy training, in seconds.
     rl_time_budget: float = field(default_factory=lambda: _env_float("RL_TIME_BUDGET", 10.0))
-    #: Hard ceiling on the raw upload size accepted for an IFC file, in MiB.
-    max_upload_mib: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_MIB", 256))
-    #: Most triangles /upload-ifc turns into an answer. On 512 MB: 192,000 of
-    #: them peak at 430 MB and 290,000 at 540 MB, before the answer is written.
-    max_ifc_triangles: int = field(default_factory=lambda: _env_int("MAX_IFC_TRIANGLES", 150_000))
+    #: Hard ceiling on the raw upload size accepted for an IFC file, in MiB. A
+    #: cross-check takes about 21 times the file's size.
+    max_upload_mib: int = field(default_factory=lambda: _env_int("MAX_UPLOAD_MIB", 15))
+    #: Most triangles /upload-ifc turns into an answer.
+    max_ifc_triangles: int = field(default_factory=lambda: _env_int("MAX_IFC_TRIANGLES", 100_000))
+    #: Longest an IFC may take to convert (/upload-ifc), in seconds, and the
+    #: most memory the process that does it may hold, in MiB.
+    max_ifc_seconds: float = field(default_factory=lambda: _env_float("MAX_IFC_SECONDS", 300.0))
+    max_ifc_memory_mib: int = field(default_factory=lambda: _env_int("MAX_IFC_MEMORY_MIB", 300))
 
     @property
     def cors_origins(self) -> List[str]:

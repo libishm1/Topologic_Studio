@@ -160,7 +160,8 @@ export function guidedHeadline(run, facts = {}) {
     return `${parts.join("; ")}.`;
   }
   if (run.plan && plan) {
-    if (!Number.isFinite(plan.out)) return "No safe route within the forecast.";
+    // `noWay`: why no route was found (core/planWords.js), when none was.
+    if (!Number.isFinite(plan.out)) return `${plan.noWay || "No safe route within the forecast"}.`;
     return `Out in ${seconds(plan.out)} by the earliest safe route${Number.isFinite(plan.leave) ? `; leave within ${plan.leaveAtLeast ? "at least " : ""}${seconds(plan.leave)}` : ""}.`;
   }
   // The route during the fire: its first change kept, and when it was clear again.
@@ -169,6 +170,8 @@ export function guidedHeadline(run, facts = {}) {
       ? null
       : reroute.found === false
         ? "no safe route left"
+        : Number.isFinite(reroute.lostAt)
+          ? `there was no safe route from step ${reroute.lostAt}; one again by step ${reroute.safeBy}`
         : Number.isFinite(reroute.firstChange)
           ? `the route changed at step ${reroute.firstChange}${reroute.clearBy ? `; clear again by step ${reroute.clearBy}` : ""}`
           : `the route stayed clear to step ${reroute.step}`;
@@ -176,8 +179,10 @@ export function guidedHeadline(run, facts = {}) {
     if (!combustion) return null;
     const parts = [`Peak ${Math.round(combustion.peak)} kW`];
     // Under sprinklers, when the first head opened; else when a smoke detector did.
-    if (run.fire.sprinklers) parts.push(Number.isFinite(combustion.firstSprinkler) ? `the first sprinkler opens at ${Math.round(combustion.firstSprinkler)} s` : "no sprinkler opens");
-    else parts.push(Number.isFinite(combustion.detectedAt) ? `a smoke detector responds at ${Math.round(combustion.detectedAt)} s` : "no smoke detector responds");
+    // Nothing is said of the sprinklers where the run holds no reading of them.
+    if (run.fire.sprinklers) {
+      if (combustion.firstSprinkler !== undefined) parts.push(Number.isFinite(combustion.firstSprinkler) ? `the first sprinkler opens at ${Math.round(combustion.firstSprinkler)} s` : "no sprinkler opens");
+    } else parts.push(Number.isFinite(combustion.detectedAt) ? `a smoke detector responds at ${Math.round(combustion.detectedAt)} s` : combustion.detectors === 0 ? "no ceiling over the fire on the run's grid, so no smoke detector" : "no smoke detector responds");
     if (run.fire.onRoute && rerouted()) parts.push(rerouted());
     // On the validated grid, the run card's one-line verdict too.
     return `${parts.join("; ")}.${run.fire.calibratedGrid && combustion.verdict ? ` ${combustion.verdict}` : ""}`;
@@ -190,7 +195,22 @@ export function guidedHeadline(run, facts = {}) {
   const walk = `Route ${route.length.toFixed(1)} m, from the room furthest from an exit.`;
   // Everyone walking out, and the check the crowd model passes (Route, People leaving).
   if (!run.people || !crowd) return walk;
-  return `${walk} ${crowd.people.toLocaleString("en")} people walk out, the last at ${Math.round(crowd.lastOut)} s. ${CROWD_CHECK}`;
+  const all = crowd.people.toLocaleString("en"), out = crowd.people - (crowd.inside || 0);
+  // Those left out of the simulation do not queue, so the last one would be out later than it says.
+  const some = crowd.wanted > crowd.people ? `${all} of ${crowd.wanted.toLocaleString("en")} people were simulated` : "";
+  if (!out) return `${walk} ${some ? `${some} and none of them gets out` : `Nobody of the ${all} people gets out`}. ${CROWD_CHECK}`;
+  const last = `walk out, the last at ${Math.round(crowd.lastOut)} s`, part = out < crowd.people ? out.toLocaleString("en") : "";
+  if (some) return `${walk} ${some}${part ? `; ${part} of them` : " and"} ${last}; everyone would take longer. ${CROWD_CHECK}`;
+  return `${walk} ${part ? `${part} of ${all}` : all} people ${last}. ${CROWD_CHECK}`;
+}
+
+/**
+ * The user's settings a guided run gives back when it ends: only those still
+ * at the value the run set, so what the user chose since stays. `kept` holds,
+ * for each setting the run changed, the user's value (`was`) and the run's (`set`).
+ */
+export function settingsBack(kept, now) {
+  return Object.fromEntries(Object.entries(kept || {}).filter(([key, k]) => Object.is(now[key], k.set)).map(([key, k]) => [key, k.was]));
 }
 
 /** What the people-leaving model is checked against (ui/Panels.jsx, People leaving; Methods). */

@@ -50,8 +50,13 @@
  */
 
 import { EGRESS_B, storeysOf } from "./codeCheck.js";
-import { VOID_NAME } from "./spaceFloors.js";
+import { ceilingOverHead, hangHeads } from "./headCeiling.js";
+import { KIND_DOOR } from "./lattice.js";
+import { VOID_NAME, floorHeightAt, unevenFloor } from "./spaceFloors.js";
+import { doorwayLinks, floorParts, storeyHeads } from "./storeyHeads.js";
+import { inWall } from "./straighten.js";
 import { HIGH_RISE_RULE, TALL } from "./tallBuilding.js";
+import { DEFAULT_MIN_HEADROOM } from "./walkableFilter.js";
 
 /** Both codes require NFPA 13; every placement check carries this. */
 const CODES = "SBC 801-CR-2018 903.3.1.1 and IBC 2021 903.3.1.1: installed to NFPA 13 (editions by reference: 2013 through IFC 2015, 2019 in IBC 2021)";
@@ -433,9 +438,17 @@ export function roomsFromSpaces(spaceMeshes, { upAxis = "y", names = null, overh
         (n[up] < 0 ? down : upward).push(p[a + h0], p[a + h1], p[b + h0], p[b + h1], p[c + h0], p[c + h1]);
       }
     }
-    const tris = down.length ? down : upward;
+    let tris = down.length ? down : upward;
     let area = 0;
     for (let k = 0; k < tris.length; k += 6) area += triArea(tris, k);
+    // A floor with a step, a sunken door niche or a ramp: all of it, at the level most of it lies.
+    const uneven = unevenFloor(meshes, up, area);
+    if (uneven) {
+      tris = uneven.tris;
+      area = uneven.area;
+      room.floor = uneven.floor;
+      room.floorHeights = Float64Array.from(uneven.heights);
+    }
     if (area < MIN_ROOM_AREA) {
       room.problem = area > 0
         ? `its floor faces cover ${area.toFixed(2)} m², less than ${MIN_ROOM_AREA} m²: a shaft or a sliver, not a room`
@@ -451,21 +464,22 @@ export function roomsFromSpaces(spaceMeshes, { upAxis = "y", names = null, overh
       room.problem = `${(2 * rect.half[1]).toFixed(2)} m wide, less than ${MIN_ROOM_WIDTH} m: a shaft or a sliver, which the room rules do not cover`;
       continue;
     }
+    // Five points of the room (its centre and half way to its corners), those in
+    // its footprint, else the middles of its largest floor triangles: an L-shaped
+    // room does not take the ceiling of the room it wraps.
+    const own = fivePoints(rect).filter(([a, b]) => inFootprint(tris, a, b));
+    const points = own.length ? own : largestMiddles(tris);
+    const from = (a, b) => (uneven ? floorHeightAt(tris, uneven.heights, a, b) ?? room.floor : lo) + CEILING_SEARCH_FROM;
+    const middle = (over) => {
+      const hits = points.map(over).filter((z) => z < Infinity).sort((p, q) => p - q);
+      return hits.length ? hits[Math.floor(hits.length / 2)] : Infinity;
+    };
     let slab = Infinity;
     if (above) {
-      // What is really over the room: the nearest slab or roof face above
-      // each of five points of the footprint (its centre and four points
-      // half way to the rectangle's corners).
-      const { centre: o, axis: x, half } = rect;
-      const y = [-x[1], x[0]];
-      const hits = [];
-      for (const [a, b] of [[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]) {
-        const pa = o[0] + a * half[0] * x[0] + b * half[1] * y[0];
-        const pb = o[1] + a * half[0] * x[1] + b * half[1] * y[1];
-        const z = above(pa, pb, lo + CEILING_SEARCH_FROM);
-        if (z < Infinity) hits.push(z);
-      }
-      if (!hits.length) {
+      // What is really over the room: the nearest slab or roof face above each point.
+      slab = middle(([a, b]) => above(a, b, from(a, b)));
+      if (slab === Infinity) {
+        const { centre: o, half } = rect;
         // Walls round it rising well over its floor: a room whose slab is
         // not in the model. None: a space outside the building.
         const reach = Math.hypot(half[0], half[1]) + WALL_MARGIN;
@@ -479,25 +493,17 @@ export function roomsFromSpaces(spaceMeshes, { upAxis = "y", names = null, overh
           room.outside = true;
           continue;
         }
-      } else {
-        hits.sort((p, q) => p - q);
-        slab = hits[Math.floor(hits.length / 2)];
-        if (slab < room.ceiling - 0.02) room.ceiling = slab;
-      }
+      } else if (slab < room.ceiling - 0.02) room.ceiling = slab;
     }
+    let ceilingOver = Infinity;
     if (hung) {
-      // A suspended ceiling under the slab: the same five points, the middle hit.
-      const { centre: o, axis: x, half } = rect;
-      const y = [-x[1], x[0]];
-      const hits = [];
-      for (const [a, b] of [[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]) {
-        const z = hung(o[0] + a * half[0] * x[0] + b * half[1] * y[0], o[1] + a * half[0] * x[1] + b * half[1] * y[1], lo + CEILING_SEARCH_FROM);
-        if (z < Infinity) hits.push(z);
-      }
-      if (hits.length) {
-        hits.sort((p, q) => p - q);
-        const over = hits[Math.floor(hits.length / 2)];
-        if (over < room.ceiling - 0.02) room.ceiling = over;
+      // A suspended ceiling under the slab: one above it hangs in the storey above.
+      ceilingOver = middle(([a, b]) => {
+        const z = hung(a, b, from(a, b));
+        return above && z > above(a, b, from(a, b)) ? Infinity : z;
+      });
+      if (ceilingOver < Infinity) {
+        if (ceilingOver < room.ceiling - 0.02) room.ceiling = ceilingOver;
       } else if (slab < Infinity && slab > room.ceiling + 0.02 && slab - room.ceiling <= OPEN_TO_SLAB) {
         // A model that draws its ceilings and none over this room: the room
         // is open to the slab (the Clinic's mechanical room, its space 2.8 m
@@ -505,12 +511,69 @@ export function roomsFromSpaces(spaceMeshes, { upAxis = "y", names = null, overh
         room.ceiling = slab;
       }
     }
+    // A space drawn lower than a person stands (a balcony up to its parapet, a
+    // pit): its top is no ceiling. What is over it is, if it is near.
+    const low = hi - room.floor < DEFAULT_MIN_HEADROOM;
+    if (low) {
+      const over = Math.min(slab, ceilingOver);
+      if (over - hi <= OPEN_TO_SLAB) room.ceiling = over;
+      // Else kept as a room with no heads: layoutRooms says why.
+      else room.problem = `only ${(hi - room.floor).toFixed(2)} m high, and ${over < Infinity ? `the nearest slab, roof or ceiling is ${(over - room.floor).toFixed(1)} m over its floor` : "no slab or roof was found over it"}: where its ceiling is cannot be told`;
+    }
     room.footprint = Float64Array.from(tris);
     room.area = area;
     room.rect = rect;
+    // The ceiling over one place of the room, by the same rules; the room's own off its footprint.
+    const open = room.ceiling > hi;
+    let near = null;
+    const ceilingAt = (a, b) => {
+      if (!near) {
+        const box = planBox(tris);
+        near = { top: topOver(meshes, up, h0, h1, box), above: above?.over(box), hung: hung?.over(box) };
+      }
+      const z0 = from(a, b);
+      const t = near.top(a, b);
+      if (t === Infinity) return room.ceiling;
+      const s = near.above ? near.above(a, b, z0) : Infinity;
+      const h = near.hung ? near.hung(a, b, z0) : Infinity;
+      if (h < s) return low ? h : Math.min(h, t);
+      if (s <= t) return s;
+      // Open to the slab here (on a ramp too, where the space's top is lower than a
+      // person), or where the rest of the room is and the slab stops short of a wall.
+      if ((hung || low || (uneven && t - z0 < DEFAULT_MIN_HEADROOM - CEILING_SEARCH_FROM)) && s - t <= OPEN_TO_SLAB) return s;
+      return open ? room.ceiling : t;
+    };
+    // Not enumerable: a room record is posted between threads, a function cannot be.
+    Object.defineProperties(room, { ceilingAt: { value: ceilingAt }, lookedUp: { value: Boolean(above || hung) } });
   }
-  openAtria(rooms, hung);
+  openAtria(rooms, hung, above);
   return rooms;
+}
+
+/** The plan box [a0, a1, b0, b1] of footprint triangles, a millimetre wider. */
+function planBox(T) {
+  let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+  for (let k = 0; k < T.length; k += 2) {
+    a0 = Math.min(a0, T[k]);
+    a1 = Math.max(a1, T[k]);
+    b0 = Math.min(b0, T[k + 1]);
+    b1 = Math.max(b1, T[k + 1]);
+  }
+  return [a0 - 1e-3, a1 + 1e-3, b0 - 1e-3, b1 + 1e-3];
+}
+
+/** The space's own top at plan point (a, b) of its box: its highest face there, or Infinity off it. */
+function topOver(meshes, up, h0, h1, box) {
+  const turned = meshes.map((m) => {
+    const p = Float64Array.from(m.positions);
+    for (let o = up; o < p.length; o += 3) p[o] = -p[o];
+    return { positions: p, indices: m.indices };
+  });
+  const under = overheadIndex(turned, up, h0, h1).over(box);
+  return (a, b) => {
+    const z = under(a, b, -Infinity);
+    return z === Infinity ? z : -z;
+  };
 }
 
 /** How far over a room's floor the search for its ceiling starts (m): past its own floor slab. */
@@ -526,6 +589,8 @@ const WALL_ENCLOSES = 1.5;
 const WALL_MARGIN = 0.5;
 /** A space named as an outdoor area: with nothing over it, outside the building whatever walls stand near. */
 const OUTSIDE_NAME = /\b(roof|rooftop|terrace|terrasse|balcon|balcony|balkon|deck|patio|veranda|loggia|outdoor|exterior|dach)/i;
+/** A void in the construction, not one the room under it opens into. */
+const CLOSED_VOID_NAME = /\b(roof|ceiling|floor|service|cavity|installation)[\s_-]*void\b|\bvoid[\s_-]+(under\b|(above|over)[\s_-]+(the[\s_-]+)?((suspended|false|hung)[\s_-]+)?(ceiling|roof)\b)/i;
 /** A void opens onto a room whose top is within this of its floor (m). */
 const ATRIUM_JOIN = 0.3;
 /** IBC 2021 404.3 exception 2: no heads at an atrium's ceiling more than 55 ft (m) over its floor. */
@@ -543,25 +608,34 @@ function fivePoints({ centre: o, axis: x, half }) {
   return [[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]].map(([a, b]) => [o[0] + a * half[0] * x[0] + b * half[1] * y[0], o[1] + a * half[0] * x[1] + b * half[1] * y[1]]);
 }
 
+/** The middles of the five largest of plan triangles T. */
+function largestMiddles(T) {
+  return Array.from({ length: T.length / 6 }, (_, k) => k * 6)
+    .sort((p, q) => triArea(T, q) - triArea(T, p))
+    .slice(0, 5)
+    .map((k) => [(T[k] + T[k + 2] + T[k + 4]) / 3, (T[k + 1] + T[k + 3] + T[k + 5]) / 3]);
+}
+
 /**
  * Atria (IBC 2021 404.3): a space named as a void opens the rooms under it
  * (their tops at its floor, overlapping it in plan) to its top, unless a
- * suspended ceiling closes most of it there. Those rooms keep a list of the
+ * suspended ceiling or a slab closes most of it there. Those rooms keep a list of the
  * voids' footprints over them (openAbove) and lose their heads under them;
  * a void with another over it is such a room too. The topmost void of each
  * stack keeps its heads, at its own top, the atrium's ceiling; where that is
  * more than ATRIUM_NO_HEADS over the atrium's floor it gets none (exempt).
  * The NIBS Clinic hung six heads at each storey in its atria's air.
  */
-function openAtria(rooms, hung) {
-  const voids = rooms.filter((r) => r.footprint && VOID_NAME.test(r.name || ""));
+function openAtria(rooms, hung, above) {
+  const voids = rooms.filter((r) => r.footprint && VOID_NAME.test(r.name || "") && !CLOSED_VOID_NAME.test(r.name));
   if (!voids.length) return;
   const overlapping = (r, v) => fivePoints(v.rect).some(([a, b]) => inFootprint(r.footprint, a, b)) || fivePoints(r.rect).some(([a, b]) => inFootprint(v.footprint, a, b));
   const under = (v) => rooms.filter((r) => r !== v && r.footprint && Math.abs(r.top - v.floor) <= ATRIUM_JOIN && overlapping(r, v));
   for (const v of voids) {
     for (const r of under(v)) {
       const inside = fivePoints(v.rect).filter(([a, b]) => inFootprint(r.footprint, a, b));
-      const closed = hung ? inside.filter(([a, b]) => hung(a, b, r.floor + CEILING_SEARCH_FROM) < v.floor - 0.05).length : 0;
+      // Closed off by a suspended ceiling, or by a slab between the room and the void.
+      const closed = inside.filter(([a, b]) => (hung && hung(a, b, r.floor + CEILING_SEARCH_FROM) < v.floor - 0.05) || (above && above(a, b, r.floor + CEILING_SEARCH_FROM) < v.floor + 0.05)).length;
       if (inside.length && 2 * closed > inside.length) continue;
       (r.openAbove ||= []).push(v.footprint);
     }
@@ -621,7 +695,7 @@ function overheadIndex(meshes, up, h0, h1) {
       }
       return { m, a0, a1, b0, b1, top };
     });
-  return (a, b, from) => {
+  const at = (a, b, from) => {
     let best = Infinity;
     for (const { m, a0, a1, b0, b1, top } of boxes) {
       if (a < a0 || a > a1 || b < b0 || b > b1 || top < from) continue;
@@ -640,6 +714,34 @@ function overheadIndex(meshes, up, h0, h1) {
     }
     return best;
   };
+  // The same rays for the many places of one room: its plan box [a0, a1, b0, b1] picks the triangles once.
+  at.over = ([r0, r1, s0, s1]) => {
+    const T = [];
+    for (const { m, a0, a1, b0, b1 } of boxes) {
+      if (a0 > r1 || a1 < r0 || b0 > s1 || b1 < s0) continue;
+      const p = m.positions, ix = m.indices;
+      for (let t = 0; t + 2 < ix.length; t += 3) {
+        const i = ix[t] * 3, j = ix[t + 1] * 3, k = ix[t + 2] * 3;
+        const ax = p[i + h0], ay = p[i + h1], bx = p[j + h0], by = p[j + h1], cx = p[k + h0], cy = p[k + h1];
+        if (Math.min(ax, bx, cx) > r1 || Math.max(ax, bx, cx) < r0 || Math.min(ay, by, cy) > s1 || Math.max(ay, by, cy) < s0) continue;
+        const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if (Math.abs(d) >= 1e-12) T.push(ax, ay, bx, by, cx, cy, d, p[i + up], p[j + up], p[k + up]);
+      }
+    }
+    return (a, b, from) => {
+      let best = Infinity;
+      for (let t = 0; t < T.length; t += 10) {
+        const ax = T[t], ay = T[t + 1], bx = T[t + 2], by = T[t + 3], cx = T[t + 4], cy = T[t + 5], d = T[t + 6];
+        const u = ((by - cy) * (a - cx) + (cx - bx) * (b - cy)) / d;
+        const v = ((cy - ay) * (a - cx) + (ax - cx) * (b - cy)) / d;
+        if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
+        const z = u * T[t + 7] + v * T[t + 8] + (1 - u - v) * T[t + 9];
+        if (z >= from && z < best) best = z;
+      }
+      return best;
+    };
+  };
+  return at;
 }
 
 const triArea = (T, k) => Math.abs((T[k + 2] - T[k]) * (T[k + 5] - T[k + 1]) - (T[k + 4] - T[k]) * (T[k + 3] - T[k + 1])) / 2;
@@ -879,7 +981,7 @@ export function layoutRooms(rooms, { hazardFor = null, response = null, obstruct
   const query = model ? boxIndex(model.list.map((o) => o.box)) : null;
   const tally = { over: new Set(), moved: 0, added: 0, unresolved: 0 };
   for (const room of rooms || []) {
-    if (!room?.footprint || !room.rect || room.exempt) {
+    if (!room?.footprint || !room.rect || room.problem) {
       // A space outside the building is not a room to sprinkler at all, nor an atrium the code exempts.
       const none = room?.outside || room?.exempt;
       out.push({
@@ -932,7 +1034,8 @@ export function layoutRooms(rooms, { hazardFor = null, response = null, obstruct
     const resp = response === "quick" || response === "standard" ? response : SPRINKLER_DEFAULTS.responseFor(hazard);
     const placed = layoutRoom(room, hazardOf(hazard), resp);
     if (model) {
-      const obs = obstructionsOver(room, model.list, query);
+      const over = upIndex(room.upAxis);
+      const obs = obstructionsOver(room, model.list, query, placed.heads.reduce((z, h) => Math.max(z, h.position[over] + LINK_BELOW + DEFLECTOR_BELOW), room.ceiling));
       const cleared = clearObstructions(room, hazardOf(hazard), placed, obs);
       for (const o of obs) tally.over.add(o);
       tally.moved += cleared.moved.length;
@@ -1059,9 +1162,11 @@ function containers(rooms, i) {
     y1 = Math.max(y1, T[k + 1]);
   }
   return rooms.filter((q, j) => {
-    if (i === j || q.area >= r.area || Math.abs(q.floor - r.floor) > 0.5) return false;
+    if (i === j || q.area >= r.area || (!r.floorHeights && Math.abs(q.floor - r.floor) > 0.5)) return false;
     const [x, y] = representative(q);
     if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+    // On a ramp or a stage: r's floor at that place.
+    if (r.floorHeights) return Math.abs(q.floor - (floorHeightAt(T, r.floorHeights, x, y) ?? Infinity)) <= 0.5;
     for (let k = 0; k < T.length; k += 6) if (inTriangle(T, k, x, y)) return true;
     return false;
   });
@@ -1106,6 +1211,25 @@ function layoutRoom(room, H, resp) {
       if (!best || fails(r) < fails(best) || (fails(r) === fails(best) && r.heads.length < best.heads.length)) best = r;
     }
   }
+  if (!room.ceilingAt) return best;
+  // Each head under the ceiling over it. Where that slopes or steps by more than
+  // the deflector rule allows, the standard has rules of its own, not checked here.
+  const { uneven, most } = hangHeads(room, (a, b) => inFootprint(room.footprint, a, b), best.heads, {
+    up: upIndex(room.upAxis),
+    plan: planAxes(room.upAxis),
+    drop: DEFLECTOR_BELOW + LINK_BELOW,
+    below: DEFLECTOR_BELOW,
+    ...H.deflector,
+  });
+  best.checks = best.checks.map((k) => {
+    if (k.id !== "deflector" || k.status === "fail" || (!uneven && !room.lookedUp)) return k;
+    if (!uneven) return { ...k, text: `every deflector ${DEFLECTOR_BELOW} m below the ceiling over it, taken as smooth` };
+    return {
+      ...k,
+      status: "cannot tell",
+      text: `every deflector ${DEFLECTOR_BELOW} m below the ceiling over it, but over ${uneven} of ${best.heads.length} heads the ceiling slopes or steps by up to ${most.toFixed(2)} m within what they protect: the rules for such ceilings are not checked here`,
+    };
+  });
   return best;
 }
 
@@ -1779,7 +1903,7 @@ function convexOverlap(P, Q) {
  * The obstructions over a room: their plan overlaps its floor triangles,
  * and their bottom lies between its floor and its ceiling.
  */
-function obstructionsOver(room, list, query) {
+function obstructionsOver(room, list, query, top = room.ceiling) {
   const T = room.footprint;
   const box = [Infinity, -Infinity, Infinity, -Infinity];
   for (let k = 0; k < T.length; k += 2) {
@@ -1791,7 +1915,7 @@ function obstructionsOver(room, list, query) {
   const out = [];
   for (const i of query(box)) {
     const o = list[i];
-    if (o.bottom < room.floor - EPS || o.bottom > room.ceiling + EPS) continue;
+    if (o.bottom < room.floor - EPS || o.bottom > top + EPS) continue;
     for (let k = 0; k < T.length; k += 6) {
       if (Math.max(T[k], T[k + 2], T[k + 4]) < o.box[0] || Math.min(T[k], T[k + 2], T[k + 4]) > o.box[1]) continue;
       if (Math.max(T[k + 1], T[k + 3], T[k + 5]) < o.box[2] || Math.min(T[k + 1], T[k + 3], T[k + 5]) > o.box[3]) continue;
@@ -2056,7 +2180,7 @@ function clearObstructions(room, H, placed, obs) {
     for (const w of walls) if (distanceToSegment(a, b, w) < wallMin - 1e-9) return false;
     return true;
   };
-  const heads = placed.heads.map((h) => ({ ...h, a: h.position[h0], b: h.position[h1], d: ceilingDeflector, level: "ceiling", under: null, obstruction: null }));
+  const heads = placed.heads.map((h) => ({ ...h, a: h.position[h0], b: h.position[h1], d: h.position[up] + LINK_BELOW, level: "ceiling", under: null, obstruction: null }));
   const idOf = (k) => `${room.id}/${k + 1}`;
   const moved = [], added = [], unresolved = [];
   const apart = (k, a, b) => heads.every((g, j) => j === k || g.level !== heads[k].level || Math.hypot(g.a - a, g.b - b) >= H.minBetween.value - 1e-9);
@@ -2113,6 +2237,8 @@ function clearObstructions(room, H, placed, obs) {
       const [a, b] = at(u, v);
       if (blocked(a, b) || !clear(a, b) || !apart(k, a, b) || (h.under && !inConvex(h.under.hull, a, b))) continue;
       if (!meets(governing(a, b, h.d, H.id, near))) continue;
+      // It stays under the same ceiling: elsewhere it would hang too low, or stand above it.
+      if (room.ceilingAt && !h.under && Math.abs(ceilingOverHead(room, inside, a, b, h.footprint.axis) - DEFLECTOR_BELOW - h.d) > MOVE_STEP) continue;
       const from = [h.a, h.b];
       h.a = a;
       h.b = b;
@@ -2169,7 +2295,8 @@ function clearObstructions(room, H, placed, obs) {
   // Under structural members hanging below the deflector the construction
   // is obstructed: the deflector rule is the second option of 10.2.6.1.2.
   const members = obs.filter((o) => o.structural && o.bottom < ceilingDeflector - EPS && o.top >= ceilingDeflector - THREE.depth - EPS);
-  const deflector = members.length
+  const uneven = placed.checks.some((c) => c.id === "deflector" && c.status === "cannot tell");
+  const deflector = members.length && !uneven
     ? {
         id: "deflector",
         status: DEFLECTOR_BELOW <= OBSTRUCTION_RULES.obstructed.deck + EPS ? "pass" : "fail",
@@ -2312,11 +2439,11 @@ function obstructionCheck(obs, per, wide, moved, added, unresolved, underMembers
 // ------------------------------------------------------------------ fallback: no rooms
 
 /**
- * Heads for a model with no IfcSpace: per storey, a square lattice at the
- * hazard's spacing √A (at most S), turned with the walkable graph's own grid
- * (graph.angle), kept where a node of that storey lies within half a spacing
- * of the lattice point along each axis, so every walkable place is in a
- * head's square. Storeys are codeCheck's (storeysOf); stair nodes belong to
+ * Heads for a model with no IfcSpace: per storey, a grid of bays at most the
+ * hazard's spacing √A (at most S) a side over each part of the floor between
+ * doors, turned with the walkable graph's own grid (graph.angle), so that
+ * every walkable place is within reach of a head on its side of the walls
+ * (storeyHeads.js). Storeys are codeCheck's (storeysOf); stair nodes belong to
  * none and get no heads. The heads stand at their storey's floor: the
  * ceiling is not known, and comes later from the fire grid (provenance
  * ceiling "unknown"). The wall rules cannot be checked without rooms.
@@ -2344,35 +2471,34 @@ export function layoutStoreys(graph, levels = [], hazard = null, { response = nu
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const storeyOf = n ? storeysOf(graph, levels) : new Int32Array(0);
   const floors = levels.length ? levels.slice().sort((a, b) => a - b) : null;
-  const per = new Map(); // storey -> {u0, v0, floor, places}
+  const per = new Map(); // storey -> {u0, v0, floor, places, inside}
   for (let v = 0; v < n; v += 1) {
     const st = storeyOf[v];
-    if (st < 0 || leaveOut?.[v] || (only && !only.has(st))) continue;
+    // A doorway is in no room, and what a wall stands on is no floor.
+    if (st < 0 || leaveOut?.[v] || (only && !only.has(st)) || graph.kinds?.[v] === KIND_DOOR || inWall(graph, v)) continue;
     const a = graph.nodes[v * 3 + h0], b = graph.nodes[v * 3 + h1];
     const u = a * cos + b * sin, w = -a * sin + b * cos;
-    const e = per.get(st) || { u0: Infinity, v0: Infinity, floor: Infinity, places: 0, cells: new Map() };
+    const e = per.get(st) || { u0: Infinity, v0: Infinity, floor: Infinity, places: 0, inside: new Uint8Array(n) };
     e.u0 = Math.min(e.u0, u);
     e.v0 = Math.min(e.v0, w);
     e.floor = Math.min(e.floor, graph.nodes[v * 3 + up] - lift);
-    e.places += 1;
+    if (!graph.wallFace?.[v]) e.places += 1;
+    e.inside[v] = 1;
     per.set(st, e);
   }
-  for (let v = 0; v < n; v += 1) {
-    const e = per.get(storeyOf[v]);
-    if (!e || leaveOut?.[v]) continue;
-    const a = graph.nodes[v * 3 + h0], b = graph.nodes[v * 3 + h1];
-    const i = Math.floor((a * cos + b * sin - e.u0) / s), j = Math.floor((-a * sin + b * cos - e.v0) / s);
-    e.cells.set(`${i},${j}`, [i, j]);
-  }
+  const cut = n ? doorwayLinks(graph) : null;
   const heads = [];
   const storeys = [];
   for (const st of [...per.keys()].sort((x, y) => x - y)) {
     const e = per.get(st);
     const floor = floors ? floors[st] : e.floor;
     let k = 0;
-    for (const [i, j] of [...e.cells.values()].sort((p, q) => p[1] - q[1] || p[0] - q[0])) {
-      const u = e.u0 + (i + 0.5) * s, w = e.v0 + (j + 0.5) * s;
-      const a = u * cos - w * sin, b = u * sin + w * cos;
+    const at = (v) => [graph.nodes[v * 3 + h0] * cos + graph.nodes[v * 3 + h1] * sin - e.u0, -graph.nodes[v * 3 + h0] * sin + graph.nodes[v * 3 + h1] * cos - e.v0];
+    const toPlan = (x, y) => [(e.u0 + x) * cos - (e.v0 + y) * sin, (e.u0 + x) * sin + (e.v0 + y) * cos];
+    const height = (v, a, b) => [0, 1, 2].map((c) => (c === h0 ? a : c === h1 ? b : graph.nodes[v * 3 + up]));
+    const { heads: laid, close, walled, unseen, unknown } = storeyHeads(graph, floorParts(graph, e.inside, cut), { at, toPlan, height }, { side: s, span: S, area: A, between: H.minBetween.value, fromWall: H.wallMin.value });
+    const most = laid.reduce((m, { box }) => Math.max(m, (box[1] - box[0]) * (box[3] - box[2])), 0);
+    for (const { a, b, box } of laid) {
       const position = [0, 0, 0];
       position[h0] = a;
       position[h1] = b;
@@ -2385,8 +2511,8 @@ export function layoutStoreys(graph, levels = [], hazard = null, { response = nu
           position,
           hazard: H.id,
           response: resp,
-          coverage: s * s,
-          footprint: { centre: [a, b], axis: [cos, sin], half: [s / 2, s / 2] },
+          coverage: (box[1] - box[0]) * (box[3] - box[2]),
+          footprint: { centre: toPlan((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), axis: [cos, sin], half: [(box[1] - box[0]) / 2, (box[3] - box[2]) / 2] },
           provenance: {
             position: "default",
             ceiling: "unknown",
@@ -2406,21 +2532,25 @@ export function layoutStoreys(graph, levels = [], hazard = null, { response = nu
       {
         id: "spacing",
         status: s <= S + EPS ? "pass" : "fail",
-        text: `a square lattice of ${s.toFixed(2)} m (√${A} m², at most ${S} m)`,
+        text: `bays of at most ${s.toFixed(2)} m a side (√${A} m², at most ${S} m) over each part of the floor between doors, split where a wall crosses them`,
         clause: withCodes(H.maxSpacing.clause),
       },
-      { id: "area", status: s * s <= A + EPS ? "pass" : "fail", text: `${(s * s).toFixed(1)} m² per head; at most ${A} m²`, clause: withCodes(H.areaPerHead.clause) },
+      { id: "area", status: most <= A + EPS ? "pass" : "fail", text: `every head protects at most ${most.toFixed(1)} m²; at most ${A} m²`, clause: withCodes(H.areaPerHead.clause) },
       {
         id: "coverage",
-        status: "pass",
-        text: `every one of the storey's ${e.places} walkable places lies in a head's square (the graph's nodes; stairs left out)`,
+        status: unseen || unknown ? "cannot tell" : "pass",
+        text: unseen
+          ? `${unseen} of the storey's ${e.places} walkable places have a wall between them and their head`
+          : unknown
+            ? `every one of the storey's ${e.places} walkable places is within a head's reach, but the graph has no walls at this height, so whether one stands between cannot be told`
+            : `every one of the storey's ${e.places} walkable places is within a head's reach with no wall between them (the graph's nodes; stairs, doorways and the edge along the walls left out)`,
         clause: withCodes(H.maxSpacing.clause, H.wallMax.clause),
       },
-      { id: "between", status: k < 2 ? "n/a" : s >= H.minBetween.value - EPS ? "pass" : "fail", text: k < 2 ? "one head" : `heads ${s.toFixed(2)} m apart`, clause: withCodes(H.minBetween.clause) },
+      { id: "between", status: k < 2 ? "n/a" : close ? "fail" : "pass", text: k < 2 ? "one head" : close ? `${close} of ${k} heads less than ${H.minBetween.value} m from another with no wall between them` : `heads at least ${H.minBetween.value} m apart, or with a wall between them`, clause: withCodes(H.minBetween.clause) },
       {
         id: "walls",
         status: "cannot tell",
-        text: `no rooms: the distances to walls (at most ${S / 2} m, at least ${H.wallMin.value} m) were not checked`,
+        text: `no rooms: the distances to walls (at most ${S / 2} m, at least ${H.wallMin.value} m) were not checked${walled ? `, and ${walled} of ${k} heads stand nearer than that to a wall, a window or a railing` : ""}`,
         clause: withCodes(H.wallMax.clause, H.wallMin.clause),
       },
       {
@@ -2542,13 +2672,20 @@ export function sprinklersFromIfc(records, positions, { hazard = "light", rooms 
   }
   const n = heads.length;
   const D = SPRINKLER_DEFAULTS;
+  // A bulb colour that stands for no one temperature (ifcSemantics.js bulbUnread): the default is taken, and that is said.
+  const unread = new Map();
+  for (const r of records || []) if (r.bulbUnread && !(r.activationC > 0)) unread.set(r.bulbUnread, (unread.get(r.bulbUnread) || 0) + 1);
+  const bulbNote = unread.size
+    ? `the bulb colour ${[...unread].map(([c, k]) => `${c} (${k} head${k === 1 ? "" : "s"})`).join(", ")} does not say one temperature: ${D.activationC.value} °C taken`
+    : null;
   const notes = [
     `${n} head${n === 1 ? "" : "s"} from the IFC${unplaced.length ? `; ${unplaced.length} without geometry left out` : ""}`,
     `from the file: activation temperature ${fromFile.activationC}, K-factor ${fromFile.kFactor}, response ${fromFile.response}, coverage ${fromFile.coverage}, flow or pressure ${fromFile.flowLpm} of ${n}; the rest take the defaults`,
+    ...(bulbNote ? [bulbNote] : []),
     `RTI and C are in no IFC: quick ${D.response.quick.rti}, standard ${D.response.standard.rti} (m s)^1/2, C ${D.c.value} (m/s)^1/2`,
     `defaults: activation ${D.activationC.value} °C, K ${D.kFactor.value} L/(min bar^1/2), coverage the hazard's largest area per head, flow ${D.flow}`,
   ];
-  return Object.assign(heads, { unplaced, notes });
+  return Object.assign(heads, { unplaced, notes, bulbNote });
 }
 
 // ------------------------------------------------------------------ where sprinklers are required

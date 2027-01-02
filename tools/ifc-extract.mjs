@@ -4,8 +4,10 @@
  */
 import { coreItems } from "../topologicpy-web-frontend/src/core/cores.js";
 import { ifcSemantics, predefinedByType } from "../topologicpy-web-frontend/src/core/ifcSemantics.js";
+import { nameSchema, wholeFile } from "../topologicpy-web-frontend/src/core/stepFile.js";
 import { fillStars } from "../topologicpy-web-frontend/src/core/stepStars.js";
 import { classifyWalkableElement } from "../topologicpy-web-frontend/src/core/walkableFilter.js";
+import { CATEGORY_PATTERNS } from "../topologicpy-web-frontend/src/viewer/categories.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -26,6 +28,11 @@ const GROUPS = {
   // Solid at walking height besides walls: cut with them (see lattice.js).
   obstacles: ["IFCWINDOW", "IFCRAILING", "IFCCOLUMN", "IFCCURTAINWALL", "IFCMEMBER", "IFCPLATE"],
 };
+// And every other class the page puts in the group (IfcSlabStandardCase,
+// IfcWallElementedCase, ...): the tools saw no floor in a file of those.
+for (const [group, names] of Object.entries(GROUPS)) {
+  names.push(...Object.keys(WebIFC).filter((k) => typeof WebIFC[k] === "number" && CATEGORY_PATTERNS[group].test(k) && !names.includes(k)));
+}
 
 /**
  * Exit flags per door, from Pset_DoorCommon (IsExternal, FireExit), on the
@@ -201,7 +208,9 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
   api.SetWasmPath(path.join(HERE, "../topologicpy-web-frontend/node_modules/web-ifc/"), true);
   await api.Init();
   const bytes = new Uint8Array(readFileSync(ifcPath));
+  wholeFile(bytes, path.basename(ifcPath));
   fillStars(bytes);
+  nameSchema(bytes);
   const model = api.OpenModel(bytes, { COORDINATE_TO_ORIGIN: true });
   const typed = predefinedByType(api, model, WebIFC);
   const out = {};
@@ -255,12 +264,13 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
     }
   };
 
+  const predefinedOf = (id) => typed[id] ?? value(api.GetLine(model, id)?.PredefinedType) ?? "";
   const classifyId = (id) => {
     const line = api.GetLine(model, id);
     const type = api.GetNameFromTypeCode(api.GetLineType(model, id));
     return classifyWalkableElement({
       type,
-      predefinedType: typed[id] ?? value(line?.PredefinedType) ?? "",
+      predefinedType: predefinedOf(id),
       name: value(line?.Name) ?? "",
       objectType: value(line?.ObjectType) ?? "",
     });
@@ -282,7 +292,9 @@ export async function extract(ifcPath, { withDoorFlags = false, withMaterials = 
           }
           return;
         }
-        meshesOf(mesh, meshes, cls.landing ? { landing: true } : null);
+        // The lattice classes a mesh again by its type: a covering is floor by its PredefinedType alone.
+        const covering = api.GetLineType(model, mesh.expressID) === WebIFC.IFCCOVERING;
+        meshesOf(mesh, meshes, { ...(cls.landing ? { landing: true } : {}), ...(covering ? { predefinedType: predefinedOf(mesh.expressID) } : {}) });
         return;
       }
       meshesOf(mesh, meshes);

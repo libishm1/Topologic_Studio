@@ -10,7 +10,7 @@
  * yen       The k shortest loopless paths (Yen 1971), TGraph.KShortestPaths'
  *           semantics. On a lattice its runners-up tie with the best route.
  */
-import { astar, componentLabels, csr, edgeLengths, snap } from "./route.js";
+import { astar, componentLabels, csr, edgeLengths, snap, wallNote } from "./route.js";
 
 export const SEPARATION = 1.5;
 
@@ -97,8 +97,8 @@ function pathCost(graph, nodes, weights) {
 }
 
 function distinct(graph, start, end, k, base, blocked, { maxOverlap, maxStretch, separation, penalty }) {
-  // useWalls must follow blocked: astar() falls back to graph.blocked when
-  // given none, which made "walls off" a no-op here (found by Yen.lean's review).
+  // useWalls follows blocked, which is null with walls off: "walls off" was once
+  // a no-op here (found by Yen.lean's review).
   const first = astar(graph, start, end, { weights: base, blocked, useWalls: Boolean(blocked) });
   if (!first) return { routes: [], notes: ["No route between the two points."] };
   const best = pathCost(graph, first.nodes, base).cost;
@@ -251,7 +251,7 @@ export function alternativeRoutes(graph, startPoint, endPoint, {
       length: lengthOf(points),
       engine: "browser",
       fallback_from: null,
-      note: null,
+      note: useWalls ? wallNote(graph, route.nodes) : null,
       rank: i + 1,
       stretch: route.cost / routes[0].cost,
       overlap,

@@ -59,8 +59,8 @@ test("a pick in a cut-off room of a large model stays in that room, and has no r
 });
 
 test("a scrap of a few places is still not taken for a room", () => {
-  const g = hallAndRoom(20, 3);
-  assert.ok(snap(g, [10.5, 0, 0.5]) < 400);
+  const g = hallAndRoom(20, 2);
+  assert.ok(snap(g, [10.2, 0, 0.6]) < 400);
 });
 
 test("a terrace paved over its roof slab keeps its floor", () => {

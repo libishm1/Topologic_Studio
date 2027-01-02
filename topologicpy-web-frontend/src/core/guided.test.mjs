@@ -88,7 +88,7 @@ test("a finished run leads with its numbers, from the result it ends on", () => 
     guidedHeadline(run("fire-on-route"), { combustion: { peak: 212.4, firstSprinkler: 48.6 }, reroute: { found: true, step: 60, firstChange: 30 } }),
     "Peak 212 kW; the first sprinkler opens at 49 s; the route changed at step 30.",
   );
-  assert.equal(guidedHeadline(run("fire-on-route"), { combustion: { peak: 40 }, reroute: { found: true, step: 60 } }), "Peak 40 kW; no sprinkler opens; the route stayed clear to step 60.");
+  assert.equal(guidedHeadline(run("fire-on-route"), { combustion: { peak: 40, firstSprinkler: null }, reroute: { found: true, step: 60 } }), "Peak 40 kW; no sprinkler opens; the route stayed clear to step 60.");
   assert.equal(guidedHeadline(run("smoke-doors"), { combustion: { peak: 41.6, detectedAt: 23.2 } }), "Peak 42 kW; a smoke detector responds at 23 s.");
   assert.equal(guidedHeadline(run("smoke-doors"), { combustion: { peak: 41.6, detectedAt: null } }), "Peak 42 kW; no smoke detector responds.");
   // On the 0.27 m grid, the run card's verdict follows.

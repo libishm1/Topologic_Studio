@@ -59,9 +59,11 @@ export function normal(random) {
 
 /**
  * The grid that holds every mesh with `margin` cells of air round it, at
- * cell size `cell`, or coarser when that would exceed `maxCells`.
+ * cell size `cell`, or coarser when that would exceed `maxCells`. It reaches
+ * `top` (local up axis, m) at least: with only a floor in the box it ended at
+ * people's knees, and every head over it read clear air.
  */
-export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom = 2, maxCells = 60000, bounds = null } = {}) {
+export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom = 2, maxCells = 60000, bounds = null, top = -Infinity } = {}) {
   const up = axisIndex(upAxis);
   const [a0, a1] = horizontalAxes(upAxis);
   const axes = [a0, up, a1];
@@ -87,6 +89,7 @@ export function gridFor(meshes, { upAxis = "y", cell = 0.3, margin = 2, headroom
       hi[d] = Math.min(hi[d], bounds.hi[d]);
     }
   }
+  if (top > hi[1]) hi[1] = top;
   const extent = (h, d) => hi[d] - lo[d] + 2 * margin * h + (d === 1 ? headroom * h : 0);
   let h = cell;
   // Coarsen until the grid fits: the cell count falls as 1 / h^3.
@@ -123,19 +126,37 @@ export function volumeFractions(grid, meshes, { rays = 2 } = {}) {
   const { nx, ny, nz, h, origin, axes } = grid;
   const S = Math.max(1, Math.floor(rays));
   const fraction = new Float32Array(grid.cells * MATERIALS);
-  const columns = nx * S;
+  const columns = nx * S, rows = nz * S;
   // Sub-ray offsets inside a cell, nudged off the cell's symmetric points so a
   // ray rarely runs exactly along a triangle edge of an axis-aligned model.
   const offset = (s) => (s + 0.5) / S + 0.0137 / S;
-  const rayA = (I) => origin[0] + (Math.floor(I / S) + offset(I % S)) * h;
-  const rayC = (K) => origin[2] + (Math.floor(K / S) + offset(K % S)) * h;
+  const rayA = Float64Array.from({ length: columns }, (_, I) => origin[0] + (Math.floor(I / S) + offset(I % S)) * h);
+  const rayC = Float64Array.from({ length: rows }, (_, K) => origin[2] + (Math.floor(K / S) + offset(K % S)) * h);
   const weight = 1 / (S * S * h);
+  // A mesh's crossings, one list a ray through the arrays: a crossing's height
+  // and sign, and the next one of its ray (-1 at the end). `hit` holds the
+  // rays in the order first crossed, the order their lengths are summed in.
+  const first = new Int32Array(columns * rows).fill(-1), last = new Int32Array(columns * rows), hit = new Int32Array(columns * rows);
+  let room = 1 << 14;
+  let height = new Float64Array(room), sign = new Int8Array(room), next = new Int32Array(room);
+  // The length of a ray inside a mesh of material m, from height a to height b, over the cells of its column.
+  const fill = (i, k, m, a, b) => {
+    const y0 = (a - origin[1]) / h;
+    const y1 = (b - origin[1]) / h;
+    const j0 = Math.max(0, Math.floor(y0));
+    const j1 = Math.min(ny - 1, Math.floor(y1));
+    for (let j = j0; j <= j1; j += 1) {
+      const overlap = Math.min(y1, j + 1) - Math.max(y0, j);
+      if (overlap <= 0) continue;
+      fraction[(i + nx * (j + ny * k)) * MATERIALS + m] += overlap * h * weight;
+    }
+  };
 
   for (const mesh of meshes) {
     const P = mesh.positions;
     const ix = mesh.indices;
     const m = mesh.material;
-    const hits = new Map();
+    let crossings = 0, hits = 0;
     for (let t = 0; t < ix.length; t += 3) {
       const A = ix[t] * 3, B = ix[t + 1] * 3, C = ix[t + 2] * 3;
       const ax = P[A + axes[0]], ab = P[A + axes[1]], ac = P[A + axes[2]];
@@ -146,27 +167,53 @@ export function volumeFractions(grid, meshes, { rays = 2 } = {}) {
       const I0 = Math.max(0, Math.ceil(((Math.min(ax, bx, cx) - origin[0]) / h) * S - 0.5 - 0.0137));
       const I1 = Math.min(columns - 1, Math.floor(((Math.max(ax, bx, cx) - origin[0]) / h) * S - 0.5 - 0.0137) + 1);
       const K0 = Math.max(0, Math.ceil(((Math.min(ac, bc, cc) - origin[2]) / h) * S - 0.5 - 0.0137));
-      const K1 = Math.min(nz * S - 1, Math.floor(((Math.max(ac, bc, cc) - origin[2]) / h) * S - 0.5 - 0.0137) + 1);
+      const K1 = Math.min(rows - 1, Math.floor(((Math.max(ac, bc, cc) - origin[2]) / h) * S - 0.5 - 0.0137) + 1);
       for (let I = I0; I <= I1; I += 1) {
-        const pa = rayA(I);
+        const pa = rayA[I];
         for (let K = K0; K <= K1; K += 1) {
-          const pc = rayC(K);
+          const pc = rayC[K];
           // Barycentric coordinates of the ray's foot in the triangle's plan.
           const u = ((pa - ax) * (cc - ac) - (cx - ax) * (pc - ac)) / det;
           const v = ((bx - ax) * (pc - ac) - (pa - ax) * (bc - ac)) / det;
           if (u < 0 || v < 0 || u + v > 1) continue;
-          const height = ab + u * (bb - ab) + v * (cb - ab);
-          const key = I + columns * K;
+          if (crossings === room) {
+            room *= 2;
+            const grown = [new Float64Array(room), new Int8Array(room), new Int32Array(room)];
+            grown[0].set(height);
+            grown[1].set(sign);
+            grown[2].set(next);
+            [height, sign, next] = grown;
+          }
+          height[crossings] = ab + u * (bb - ab) + v * (cb - ab);
           // With the crossing, its sign: the triangle's facing along the ray (det's sign).
-          const list = hits.get(key);
-          if (list) list.push(height, det > 0 ? 1 : -1);
-          else hits.set(key, [height, det > 0 ? 1 : -1]);
+          sign[crossings] = det > 0 ? 1 : -1;
+          next[crossings] = -1;
+          const key = I + columns * K;
+          if (first[key] < 0) {
+            first[key] = crossings;
+            hit[hits] = key;
+            hits += 1;
+          } else next[last[key]] = crossings;
+          last[key] = crossings;
+          crossings += 1;
         }
       }
     }
-    for (const [key, flat] of hits) {
+    for (let r = 0; r < hits; r += 1) {
+      const key = hit[r], one = first[key], two = next[one];
+      first[key] = -1;
+      if (two < 0) continue; // a single crossing encloses nothing
+      const I = key % columns;
+      const K = Math.floor(key / columns);
+      const i = Math.floor(I / S);
+      const k = Math.floor(K / S);
+      // Into one face and out of another, as most rays go: the length between them.
+      if (next[two] < 0 && sign[one] !== sign[two]) {
+        fill(i, k, m, Math.min(height[one], height[two]), Math.max(height[one], height[two]));
+        continue;
+      }
       const list = [];
-      for (let q = 0; q < flat.length; q += 2) list.push([flat[q], flat[q + 1]]);
+      for (let q = one; q >= 0; q = next[q]) list.push([height[q], sign[q]]);
       list.sort((p, q) => p[0] - q[0]);
       // Two triangles sharing an edge the ray passes through give one crossing:
       // merged only when they face the same way. Two closed solids stacked face
@@ -174,8 +221,8 @@ export function volumeFractions(grid, meshes, { rays = 2 } = {}) {
       // parity merged them into one and dropped the upper solid.
       const merged = [];
       for (const [y, sg] of list) {
-        const last = merged[merged.length - 1];
-        if (last && y - last[0] <= 1e-6 && last[1] === sg) continue;
+        const before = merged[merged.length - 1];
+        if (before && y - before[0] <= 1e-6 && before[1] === sg) continue;
         merged.push([y, sg]);
       }
       // Inside where the running sum of signs is not zero (either winding). A
@@ -195,21 +242,7 @@ export function volumeFractions(grid, meshes, { rays = 2 } = {}) {
       } else {
         for (const [y] of list) if (!ys.length || y - ys[ys.length - 1] > 1e-6) ys.push(y);
       }
-      const I = key % columns;
-      const K = Math.floor(key / columns);
-      const i = Math.floor(I / S);
-      const k = Math.floor(K / S);
-      for (let q = 0; q + 1 < ys.length; q += 2) {
-        const y0 = (ys[q] - origin[1]) / h;
-        const y1 = (ys[q + 1] - origin[1]) / h;
-        const j0 = Math.max(0, Math.floor(y0));
-        const j1 = Math.min(ny - 1, Math.floor(y1));
-        for (let j = j0; j <= j1; j += 1) {
-          const overlap = Math.min(y1, j + 1) - Math.max(y0, j);
-          if (overlap <= 0) continue;
-          fraction[(i + nx * (j + ny * k)) * MATERIALS + m] += overlap * h * weight;
-        }
-      }
+      for (let q = 0; q + 1 < ys.length; q += 2) fill(i, k, m, ys[q], ys[q + 1]);
     }
   }
   // Meshes that overlap (a slab running into a wall) cannot fill a cell twice.
@@ -343,9 +376,18 @@ export function occupancy(grid, fraction, { strictSeal = false } = {}) {
  * that opened cells, cells cleared, openings narrower than half a cell (closed,
  * as in FDS), boxes skipped and boxes outside the grid (one clipped round
  * the fire).
+ *
+ * `keepJambs` (off by default, FDS's own rounding): the box is deeper than most
+ * walls, so where a partition meets the wall at the jamb its end lies in the
+ * box, and clearing it cut a slot into the room behind it. With it on, a solid
+ * cell in an outer column of the opening stays when the cell beside it, just
+ * outside the opening, was open before any hole was cut, and what it is part
+ * of runs on past the box. The wall's own cells have wall beside them and are
+ * cleared, so the door keeps its width in it.
  */
-export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } = {}) {
+export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6, keepJambs = false } = {}) {
   const { nx, ny, nz, h, origin } = grid;
+  const before = keepJambs ? solid.slice() : null;
   const n = [nx, ny, nz];
   const out = { opened: 0, cleared: 0, narrow: 0, skipped: 0, outside: 0 };
   for (const b of boxes) {
@@ -391,12 +433,19 @@ export function snapHoles(grid, solid, fraction, boxes, { maxThickness = 0.6 } =
     // (narrower than the wall is thick) has wall on both sides all the way up.
     const sinkTop = Math.floor((lo[1] + hi[1]) / 2);
     while (through !== 1 && lo[1] < sinkTop && side(lo[through] - 1, lo[1]) && side(hi[through], lo[1])) lo[1] += 1;
+    const beside = across === 0 ? 1 : nx * ny, deep = across === 0 ? nx * ny : 1;
+    const partition = (a, t, c) => {
+      if (!before || through === 1) return false;
+      const end = (a === lo[across] && a > 0 && !before[c - beside]) || (a === hi[across] - 1 && a < n[across] - 1 && !before[c + beside]);
+      // It runs on past the box: a post between two doors does not.
+      return end && ((lo[through] > 0 && before[c + (lo[through] - 1 - t) * deep]) || (hi[through] < n[through] && before[c + (hi[through] - t) * deep])) === 1;
+    };
     let cleared = 0;
     for (let k = lo[2]; k < hi[2]; k += 1) {
       for (let j = lo[1]; j < hi[1]; j += 1) {
         for (let i = lo[0]; i < hi[0]; i += 1) {
           const c = i + nx * (j + ny * k);
-          if (!solid[c]) continue;
+          if (!solid[c] || partition(across === 0 ? i : k, across === 0 ? k : i, c)) continue;
           solid[c] = 0;
           fraction.fill(0, c * MATERIALS, (c + 1) * MATERIALS);
           cleared += 1;
@@ -418,9 +467,12 @@ export function raysFor(grid, spacing = 0.05) {
  * The room-contents cells (paper section 4.2.1, "Modeling of interior
  * fuel"): gas cells resting on a solid with a solid at most `ceiling` metres
  * above and at least `headroom` (2 m) of gas between, and the `layers` - 1
- * gas cells over them.
+ * gas cells over them. A floor and a ceiling each snap to a cell, so a room can
+ * measure a cell less than it is: `snap` (0 by default) is how much the
+ * measured height may lack, m. `inside`, if given, tells whether a cell is
+ * indoors; contents stand in no other (fireSetup.js indoors).
  */
-export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction), headroom = 2.0 } = {}) {
+export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMask = occupancy(grid, fraction), headroom = 2.0, snap = 0, inside = null } = {}) {
   const { nx, ny, nz, h } = grid;
   const solid = (i, j, k) => solidMask[i + nx * (j + ny * k)] === 1;
   const reach = Math.max(1, Math.round(ceiling / h));
@@ -435,11 +487,11 @@ export function interiorCells(grid, fraction, { ceiling = 5, layers = 2, solidMa
         let covered = false;
         for (let up = j + 1; up < Math.min(ny, j + reach + 1); up += 1) {
           if (solid(i, up, k)) {
-            covered = (up - j) * h >= headroom - 1e-9;
+            covered = (up - j) * h >= headroom - snap - 1e-9;
             break;
           }
         }
-        if (!covered) continue;
+        if (!covered || (inside && !inside(i + nx * (j + ny * k)))) continue;
         for (let d = 0; d < layers && j + d < ny && !solid(i, j + d, k); d += 1) cells.push(i + nx * (j + d + ny * k));
       }
     }

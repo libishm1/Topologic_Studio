@@ -17,9 +17,11 @@ export function accessDoorWidthMeta(graph, semantics) {
   const doorPairWidth = new Float32Array(n);
   const doorPairFrame = new Float32Array(n);
   const doorDoubts = {};
+  const doorCentre = new Float32Array(n * 2).fill(NaN); // plan centre of each door, on its node
   const byId = new Map((semantics?.doors || []).map((d) => [d.id, d]));
   for (const d of graph.doors || []) {
     if (!(d.node >= 0)) continue;
+    if (Number.isFinite(d.x) && Number.isFinite(d.y)) doorCentre.set([d.x, d.y], d.node * 2);
     const sem = byId.get(d.itemId);
     const clear = sem && (sem.leafM > 0 ? sem.leafM : sem.widthM > 0 ? sem.widthM : 0);
     if (clear > 0) {
@@ -45,5 +47,5 @@ export function accessDoorWidthMeta(graph, semantics) {
     if (read.clear !== null) doorWidth[d.node] = read.clear;
     if (read.most !== null) doorFrameWidth[d.node] = read.most;
   }
-  return { doorWidth, doorFrameWidth, doorEstimated, doorSizesStated, doorPairWidth, doorPairFrame, doorDoubts };
+  return { doorWidth, doorFrameWidth, doorEstimated, doorSizesStated, doorPairWidth, doorPairFrame, doorDoubts, doorCentre };
 }

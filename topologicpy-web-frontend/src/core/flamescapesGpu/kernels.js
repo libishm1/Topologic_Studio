@@ -76,7 +76,8 @@
  *     steps and z, y, x on odd ones as the CPU's. The CPU counts the mass its
  *     floor adds (stats.massFloor), the faces whose Courant number it clamps
  *     (stats.courantClamped) and the heat the shell's gas carries out
- *     (stats.shellHeat); the GPU keeps none of these tallies.
+ *     (stats.shellHeat); the GPU keeps none of these tallies. It does keep
+ *     the soot made and gone out of the grid, a sum per cell (U.redSoot).
  *   - Porous cells weight their faces inside the projection (the CPU's), but
  *     only the cells with a porous cell among themselves and their
  *     neighbours take the weighted sums (topology's bit 6); elsewhere every
@@ -226,6 +227,11 @@ export const PARAMS = [
   ["burnerVapour", "u32"], ["burnerVapourKind", "u32"], ["vapourMixing", "u32"],
   // Prescribed validation-burner golden-angle rays (TASK-103): fuel slot for burnIn, ray count, unit directions in io, and axis cell.
   ["burnerFuelKind", "u32"], ["burnerRays", "u32"], ["burnerDirsAt", "u32"], ["burnerAxis", "u32"],
+  // Water goes on down past contents burnt away (flamescapes.js wetBelow: the app's scenes).
+  ["wetBelow", "u32"],
+  // Where in `red` each cell's soot made (N) and, in the outer layer, soot gone out of the grid (N) add up over the
+  // run, kg (the CPU's stats.sootReleased and sootLeft): written only, read back once at its end (smokeBudget.js).
+  ["redSoot", "u32"],
 ];
 /** Blocks of 64 threads that reduce each pressure zone (zonePartial), their partial sums then added by zoneCommit. */
 export const ZONE_BLOCKS = 32;
@@ -403,7 +409,7 @@ export const KERNELS = {
   zoneMassPartial: { uses: [0, 1, 10, 11], threads: (d) => (d.zonesOn ? (d.sealedN || 0) * ZONE_BLOCKS * WG : 0) },
   zoneMassCommit: { uses: [0, 10], threads: (d) => (d.zonesOn ? d.sealedN || 0 : 0) },
   zoneScale: { uses: [0, 1, 3, 10], threads: cells },
-  densityBoundaries: { uses: [0, 1, 2, 3], threads: cells },
+  densityBoundaries: { uses: [0, 1, 2, 3, 10], threads: cells },
   topology: { uses: [0, 3], threads: cells },
   projectZero: { uses: [0, 3, 4], threads: faces },
   divergence: { uses: [0, 1, 3, 4, 5, 10], threads: cells },
@@ -2306,7 +2312,9 @@ ${perThread("spray", "U.sprayN", `
   let TB = 373.15;
   let e = 4186.0 * (TB - 293.15) + U.latent;
   let drag = abs(U.gravity) / (5.0 * U.h * U.h);
-  for (var n = 0u; n < count && jCol >= 0; n++) {
+  // Past the column's end where the fuel it ended on has burnt away, down to the next fuel or the floor (the CPU's wetBelow).
+  let below = U.wetBelow != 0u && U.sprayWet > 0.0;
+  for (var n = 0u; jCol >= 0 && (n < count || (below && !(cf[ix(fFuel, c)] > 0.0))); n++) {
     if (!(m > 0.0) || kindOf(c) == SOLID) { break; }
     let T = cf[ix(fT, c)];
     if (T > TB) {
@@ -2361,7 +2369,10 @@ fn flooded(c: u32) -> bool {
  */
 ${perThread("systemsWet", "U.sysWetN", `
   let base = U.sysWetAt + 4u * t;
-  let c = bitcast<u32>(sys[base]);
+  var c = bitcast<u32>(sys[base]);
+  if (U.wetBelow != 0u) {
+    while ((c / U.nx) % U.ny > 0u && kindOf(c) != SOLID && !(cf[ix(fFuel, c)] > 0.0)) { c -= U.nx; }
+  }
   let share = roomState(bitcast<u32>(sys[base + 1u]), 4u);
   if (!(share > 0.0) || kindOf(c) == SOLID || !(cf[ix(fFuel, c)] > 0.0)) { return; }
   let st = fuelOf(ci[ix(iFuelKind, c)]);
@@ -2383,6 +2394,7 @@ ${perThread("systemsWet", "U.sysWetN", `
 fn chemCell(c: u32) -> vec2<f32> {
   var released = 0.0;
   var burnt = 0.0;
+  var soot = 0.0;
   let kc = kindOf(c);
   ci[ix(iBurning, c)] = 0u;
   cf[ix(fLoss, c)] = 0.0;
@@ -2479,6 +2491,7 @@ fn chemCell(c: u32) -> vec2<f32> {
       let heat = dOx * st.heat;
       if (burnout) { Qb += heat; } else { Ts += heat / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addProducts(c, st, dOx, false);
+      soot += st.soot * dOx;
       released += heat;
       burnt += dOx;
       // flamescapes.js's burning floor (DEFAULTS.burningFlux).
@@ -2489,6 +2502,7 @@ fn chemCell(c: u32) -> vec2<f32> {
       if (burnout) { Qb -= dPy * U.pyHeat; } else { Ts -= (dPy * U.pyHeat) / max(capOf(inertC, fuel, area, moist, st.cp), 1e-6); }
       addGas(c, 0u, dPy * U.pyFuel);
       addGas(c, 4u, dPy * (1.0 - U.pyFuel));
+      soot += dPy * (1.0 - U.pyFuel);
       ci[ix(iVapour, c)] = fk;
     }
     cf[ix(fLoss, c)] = dOx + dPy;
@@ -2539,6 +2553,7 @@ fn chemCell(c: u32) -> vec2<f32> {
       dF = min(dF, (yO * mass) / st.o2);
       if (dF > 1e-12) {
         addProducts(c, st, dF, true);
+        soot += st.soot * dF;
         let heat = dF * st.heat;
         cf[ix(fT, c)] += heat / (mass * mixtureCp(c));
         released += heat;
@@ -2547,6 +2562,7 @@ fn chemCell(c: u32) -> vec2<f32> {
       }
     }
   }
+  if (soot > 0.0) { red[U.redSoot + c] += soot; }
   return vec2<f32>(released, burnt);
 }
 
@@ -2964,6 +2980,9 @@ ${perCell("densityBoundaries", `
   if (kindOf(c) == SOLID) { return; }
   let p = coords(c);
   if (p.x == 0u || p.z == 0u || p.x == U.nx - 1u || p.z == U.nz - 1u || p.y == U.ny - 1u) {
+    // The soot its gas carries leaves the grid with it (the CPU's boundaries).
+    let ys = Y[c * NS + 4u];
+    if (ys > 0.0) { red[U.redSoot + U.N + c] += gasDensity(cf[ix(fT, c)], c) * U.V * ys; }
     cf[ix(fT, c)] = U.ambient;
     for (var q = 0u; q < NS; q++) { Y[c * NS + q] = 0.0; }
     Y[c * NS + 1u] = Y_O2_AIR;

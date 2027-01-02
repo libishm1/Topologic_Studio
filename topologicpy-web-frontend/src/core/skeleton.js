@@ -320,9 +320,9 @@ export function bottlenecks(graph, links, people, { clearance, doorWidth = null,
 
 /**
  * One way out: each node's walk before a second, separate way out opens,
- * the part its shortest walks to its two nearest exits share (the common
- * path of egress travel; a dead end's depth): (dA + dB - dAB) / 2, with dA
- * and dB its walks to the two nearest exits and dAB the walk between them
+ * the part its shortest walks to two exits share, for the pair that shares
+ * least (the common path of egress travel; a dead end's depth):
+ * (dA + dB - dAB) / 2, with dA and dB its walks to the two and dAB the walk between them
  * (the Gromov product; on the lattice the two walks often run side by side
  * through different nodes, so comparing their steps would find them apart
  * at once). A node that reaches one exit only is all common path. Worked
@@ -358,24 +358,20 @@ export function commonPath(adj, exits, { maxExits = 32 } = {}) {
     return { dist, parent };
   });
   const out = new Float32Array(n).fill(Infinity);
+  const between = trees.map((t) => list.map((e) => t.dist[e]));
+  const reached = [];
   for (let v = 0; v < n; v += 1) {
-    let first = -1, second = -1;
-    for (let g = 0; g < trees.length; g += 1) {
-      const d = trees[g].dist[v];
-      if (!(d < Infinity)) continue;
-      if (first < 0 || d < trees[first].dist[v]) {
-        second = first;
-        first = g;
-      } else if (second < 0 || d < trees[second].dist[v]) second = g;
+    reached.length = 0;
+    for (let g = 0; g < trees.length; g += 1) if (trees[g].dist[v] < Infinity) reached.push(g);
+    if (!reached.length) continue;
+    let least = Infinity;
+    for (const g of reached) least = Math.min(least, trees[g].dist[v]);
+    // Any two exits will do, not the two nearest: both may be at the same end of the corridor.
+    for (let x = 0; x < reached.length; x += 1) for (let y = x + 1; y < reached.length; y += 1) {
+      const a = reached[x], b = reached[y], apart = between[a][b];
+      if (apart < Infinity) least = Math.min(least, Math.max(0, (trees[a].dist[v] + trees[b].dist[v] - apart) / 2));
     }
-    if (first < 0) continue;
-    const A = trees[first];
-    if (second < 0) {
-      out[v] = A.dist[v];
-      continue;
-    }
-    const between = A.dist[list[second]];
-    out[v] = between < Infinity ? Math.max(0, (A.dist[v] + trees[second].dist[v] - between) / 2) : A.dist[v];
+    out[v] = least;
   }
   return out;
 }

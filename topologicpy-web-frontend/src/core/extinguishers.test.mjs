@@ -41,7 +41,12 @@ function chain(points, spacing = 0.5) {
     nodes.push(x, 0.75, z);
     if (i) edges.push(i - 1, i);
   });
-  return { nodes: Float32Array.from(nodes), edges: Uint32Array.from(edges), kinds: new Uint8Array(points.length), upAxis: "y", agentHeight: 0.75, spacing };
+  return { nodes: Float32Array.from(nodes), edges: Uint32Array.from(edges), kinds: new Uint8Array(points.length), upAxis: "y", agentHeight: 0.75, spacing, sections: cutAt([[-9, -9, -9, -8]]) };
+}
+
+/** Wall lines [x0, z0, x1, z1] as the lattice keeps them (graph.sections), 0.75 m over a floor at 0. */
+function cutAt(lines) {
+  return [{ key: 8, segs: Float64Array.from(lines.flat()), owners: Int32Array.from(lines, (_, i) => i) }];
 }
 
 /**
@@ -67,7 +72,10 @@ function rooms({ nx = 121, nz = 21, s = 0.5, wall = 60, door = [9, 11] } = {}) {
   }
   const kinds = new Uint8Array(nx * nz);
   for (let j = door[0]; j <= door[1]; j += 1) kinds[id(wall, j)] = kinds[id(wall + 1, j)] = KIND_DOOR;
-  return { nodes: Float32Array.from(nodes), edges: Uint32Array.from(edges), blocked: Uint8Array.from(blocked), kinds, upAxis: "y", agentHeight: 0.75, spacing: s, id };
+  // The wall itself, open at the doorway.
+  const x = (wall + 0.5) * s;
+  const sections = cutAt([[x, -s, x, (door[0] - 0.5) * s], [x, (door[1] + 0.5) * s, x, nz * s]]);
+  return { nodes: Float32Array.from(nodes), edges: Uint32Array.from(edges), blocked: Uint8Array.from(blocked), kinds, upAxis: "y", agentHeight: 0.75, spacing: s, id, sections };
 }
 
 test("the code values: travel, area per unit, area per extinguisher, least rating, the margin and the units", () => {

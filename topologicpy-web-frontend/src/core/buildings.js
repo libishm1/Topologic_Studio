@@ -92,12 +92,13 @@ export function buildingGraph(graph, { of, nearest }, k, { exits = [], doubtfulE
     });
     return out;
   };
-  const edges = [], blocked = [];
+  const edges = [], blocked = [], through = [];
   for (let e = 0; e < graph.edges.length / 2; e += 1) {
     const a = at[graph.edges[e * 2]], b = at[graph.edges[e * 2 + 1]];
     if (a < 0 || b < 0) continue;
     edges.push(a, b);
     if (graph.blocked) blocked.push(graph.blocked[e]);
+    if (graph.throughWall) through.push(graph.throughWall[e]);
   }
   const heights = levels.map(() => []);
   for (const v of nodes) if (graph.kinds?.[v] === KIND_FLOOR && storeyOf[v] >= 0) heights[storeyOf[v]].push(graph.nodes[v * 3 + up] - (graph.agentHeight || 0));
@@ -115,6 +116,7 @@ export function buildingGraph(graph, { of, nearest }, k, { exits = [], doubtfulE
       nodes: pick(graph.nodes, 3),
       edges: Uint32Array.from(edges),
       blocked: graph.blocked ? Uint8Array.from(blocked) : graph.blocked,
+      throughWall: graph.throughWall ? Uint8Array.from(through) : graph.throughWall,
       doors: (graph.doors || []).filter((d) => of[d.node] === k).map((d) => ({ ...d, node: at[d.node] })),
       lost: (graph.lost || []).filter((l) => !Number.isFinite(l.x) || nearest(l.x, l.y) === k),
     },

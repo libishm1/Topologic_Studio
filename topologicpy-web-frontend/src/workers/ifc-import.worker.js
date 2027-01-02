@@ -40,6 +40,7 @@ import * as WEBIFC from "web-ifc";
 import { trimImporter } from "../core/importSettings.js";
 import { ifcSemantics } from "../core/ifcSemantics.js";
 import { memoryKind } from "../core/memoryNotice.js";
+import { nameSchema, readsSchema } from "../core/stepFile.js";
 import { fillStars } from "../core/stepStars.js";
 
 // The loader's tape is reserved up front, 64 MiB by default. Reading the
@@ -74,6 +75,7 @@ self.onmessage = (event) => {
 async function convert({ bytes: buffer, name = "the file", wasm = {}, webIfc = {} }) {
   const bytes = new Uint8Array(buffer);
   fillStars(bytes);
+  nameSchema(bytes);
   try {
     const importer = new IfcImporter();
     importer.wasm = { path: wasm.path ?? "", absolute: Boolean(wasm.absolute) };
@@ -121,6 +123,7 @@ async function convert({ bytes: buffer, name = "the file", wasm = {}, webIfc = {
 async function semantics(bytes, wasm = {}) {
   try {
     fillStars(bytes);
+    nameSchema(bytes);
     const api = new WEBIFC.IfcAPI();
     api.SetWasmPath(wasm.path ?? "", Boolean(wasm.absolute));
     await api.Init();
@@ -150,8 +153,6 @@ function describeEngineFailure(error, wasm) {
   );
 }
 
-const SUPPORTED_SCHEMAS = ["IFC2X3", "IFC4", "IFC4X3"];
-
 /** A message that says what went wrong and what to do about it. */
 function describeFailure(error, name, bytes) {
   const raw = messageOf(error);
@@ -164,22 +165,10 @@ function describeFailure(error, name, bytes) {
     );
   }
 
-  // What the first bytes say the file is.
-  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096)).trimStart();
-  if (!head.startsWith("ISO-10303-21")) {
-    if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      return `${name} looks like a zipped IFC (.ifczip). Unzip it and open the .ifc file inside.`;
-    }
-    if (head.startsWith("<")) {
-      return `${name} looks like IFC-XML, which Studio cannot read. Export it from the authoring tool as an .ifc (STEP) file.`;
-    }
-    return (
-      `${name} is not an IFC file: it does not start with the ISO-10303-21 header. ` +
-      "Export the model from the authoring tool as IFC2x3 or IFC4 and open that file."
-    );
-  }
+  // That it is whole STEP text was checked before (core/stepFile.js wholeFile).
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096));
   const schema = /FILE_SCHEMA\s*\(\s*\(\s*'([^']*)'/i.exec(head)?.[1]?.toUpperCase();
-  if (schema && !SUPPORTED_SCHEMAS.some((s) => schema.startsWith(s))) {
+  if (schema && !readsSchema(schema)) {
     return `${name} uses the ${schema} schema, which the IFC engine does not read. Export it as IFC2x3 or IFC4.`;
   }
   return (

@@ -151,6 +151,9 @@ const planAxes = (upAxis) => (upAxis === "z" ? [0, 1] : upAxis === "x" ? [1, 2] 
  * fuel or floor, the fuel cells under them, and whether it is under the
  * fire's own ceiling (a clear line from the plume's ceiling cell at the
  * ceiling, so walls and lintels part rooms) with its distance from the fire.
+ * A head 0.1 to 0.2 m from a wall falls in the column the wall made solid: in
+ * the app's scenes (`scene.sight`, fireSetup.js) it reads and sprays from the
+ * open column beside it, or is marked `inWall` when there is none.
  *
  * @param {object} scene  buildScene's (grid, solid, ignition, contents)
  * @param {Array} heads   sprinkler records: position (viewer frame), footprint {centre, axis, half} in plan
@@ -178,6 +181,22 @@ export function sprinklerSetup(scene, heads, { upAxis = "y", fuel = null } = {})
     while (jj + 1 < g.ny && !solid[at(i, jj + 1, k)]) jj += 1;
     return jj;
   };
+  // The nearest open column within two cells of a point that no wall of the model hides from it, [i, k, its top row],
+  // or null: looked for 0.3 m under the head, clear of the ceiling.
+  const columnBeside = (x, y, z) => {
+    const across = (v) => g.origin[0] + v * g.h, along = (v) => g.origin[2] + v * g.h;
+    let best = null, near = Infinity;
+    for (let k = Math.floor(z) - 2; k <= Math.floor(z) + 2; k += 1) {
+      for (let i = Math.floor(x) - 2; i <= Math.floor(x) + 2; i += 1) {
+        const d = Math.hypot(i + 0.5 - x, k + 0.5 - z);
+        const top = d < near ? topFrom(i, Math.floor(y), k) : -1;
+        if (top < 0 || !scene.sight(g.origin[1] + y * g.h - 0.3, across(x), along(z), across(i + 0.5), along(k + 0.5))) continue;
+        near = d;
+        best = [i, k, top];
+      }
+    }
+    return best;
+  };
   // A straight line between two cell centres crosses no solid cell.
   const clear = (a, b) => {
     const [ai, aj, ak] = ijk(a), [bi, bj, bk] = ijk(b);
@@ -204,9 +223,14 @@ export function sprinklerSetup(scene, heads, { upAxis = "y", fuel = null } = {})
     // The storey fallback's heads stand at the floor: climb from 1.5 m above it.
     const [x, y0, z] = local(head.position);
     const y = head.provenance?.ceiling === "unknown" ? y0 + 1.5 / g.h : y0;
-    const i = Math.floor(x), k = Math.floor(z);
-    const jTop = topFrom(i, Math.floor(y), k);
+    let i = Math.floor(x), k = Math.floor(z);
+    let jTop = topFrom(i, Math.floor(y), k);
     const base = { ...head, sensor: -1, columns: [], covered: [], inSight: false, r: null, H: null };
+    if (jTop < 0 && scene.sight && inside(i, Math.floor(y), k)) {
+      const beside = columnBeside(x, y, z);
+      if (!beside) return { ...base, inWall: true };
+      [i, k, jTop] = beside;
+    }
     if (jTop < 0) return base;
     const sensor = at(i, jTop, k);
     // The footprint's columns, each from its own ceiling down to the fuel or the floor.
@@ -422,6 +446,7 @@ export function activationSummary(setup, state) {
   return setup.heads.map((head, h) => ({
     id: head.id,
     onGrid: head.sensor >= 0,
+    ...(head.inWall ? { inWall: true } : {}),
     inSight: head.inSight,
     r: head.r,
     H: head.H,

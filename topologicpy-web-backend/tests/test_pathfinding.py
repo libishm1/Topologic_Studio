@@ -84,6 +84,17 @@ class TestMasksAndComponents:
         mask = pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0)
         assert mask is not None and mask.any()
 
+    def test_lethality_closes_a_link_by_its_hotter_end(self, grid_graph):
+        # 150 beside 20 has a mean of 85: under the limit, though the place is over it.
+        temps = np.full(grid_graph.node_count, 20.0)
+        temps[0] = 150.0
+        mask = pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0)
+        assert mask is not None
+        assert mask.tolist() == (grid_graph.edges == 0).any(axis=1).tolist()
+        # A link with one end not known is closed by the other, as in the browser.
+        temps[1] = np.nan
+        assert pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0).sum() == mask.sum()
+
     def test_largest_component_ignores_orphans(self):
         graph = NavGraph(
             points=np.array(
@@ -525,13 +536,26 @@ class TestPartsOfTheBuilding:
         mask = pathfinding.routable_mask(graph)
         assert mask[starts[1]], "a pick in the room stays in the room"
 
-    def test_a_scrap_is_not(self):
+    def test_a_small_room_the_graph_keeps_is_a_real_part(self):
+        # Nine places: the graph keeps and shows parts of eight or more (src/core/lattice.js, minFragment).
         graph, starts = self._grids([20, 3])
+        assert pathfinding.routable_mask(graph)[starts[1]]
+
+    def test_a_point_on_a_node_is_that_node_however_small_its_part(self):
+        graph, starts = self._grids([20, 2])
+        mask = pathfinding.routable_mask(graph)
+        on = graph.points[starts[1]]
+        assert pathfinding.resolve_endpoint(graph, on, restrict=mask) == starts[1]
+        beside = on + np.array([0.1, 0.1, 0.0])
+        assert mask[pathfinding.resolve_endpoint(graph, beside, restrict=mask)], "a free point beside a scrap goes to the floor"
+
+    def test_a_scrap_is_not(self):
+        graph, starts = self._grids([20, 2])
         mask = pathfinding.routable_mask(graph)
         assert mask[starts[0]] and not mask[starts[1]]
 
     def test_links_a_wall_blocks_do_not_join_parts(self):
-        graph, starts = self._grids([8, 8, 3], joined_blocked=True)
+        graph, starts = self._grids([8, 8, 2], joined_blocked=True)
         assert graph.components()[0] == 3
         assert not pathfinding.same_part(graph, starts[0], starts[1])
         mask = pathfinding.routable_mask(graph)

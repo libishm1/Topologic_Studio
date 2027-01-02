@@ -27,6 +27,7 @@
  * work. Runs are kept in `cache` (a Map), so Hyperband's brackets and a
  * replay share them.
  */
+import { beyondForecast } from "./beyondForecast.js";
 import { doseDeadlineMap } from "./deadline.js";
 import { seeded } from "./doorStates.js";
 import { performanceCheck, walkTree } from "./performanceCheck.js";
@@ -107,10 +108,14 @@ export async function successiveHalving(arms, rungs, run, { eta = 3, keep = null
     for (const arm of alive) evaluated.push(await evaluate(arm, rung, run, state));
     evaluated.sort((a, b) => a.score - b.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const row = { id: rung.id, evaluated, cutoff: null, band: 0, kept: evaluated.map((e) => e.id), cut: [] };
-    if (!last && evaluated.length) {
-      const want = Math.max(1, Math.min(evaluated.length, keep?.[r] ?? Math.ceil(evaluated.length / eta)));
-      row.cutoff = evaluated[want - 1].score;
-      row.band = band === "auto" ? seedBand(evaluated) : Number(band) || 0;
+    // A failed run says nothing of its fire: it goes on beside the places, and
+    // takes none of them (its score of -Infinity made a few failures push out
+    // every fire that was scored, the worst one too).
+    const scored = evaluated.filter((e) => !e.failed);
+    if (!last && scored.length) {
+      const want = Math.max(1, Math.min(scored.length, keep?.[r] ?? Math.ceil(scored.length / eta)));
+      row.cutoff = scored[want - 1].score;
+      row.band = band === "auto" ? seedBand(scored) : Number(band) || 0;
       // Ties with the cutoff, and arms within the band of it, go on too.
       const stay = new Set(evaluated.filter((e) => e.score <= row.cutoff + row.band).map((e) => e.id));
       row.kept = evaluated.filter((e) => stay.has(e.id)).map((e) => e.id);
@@ -299,7 +304,7 @@ export function scenarioScore(graph, forecast, { exits, levels = [], speed = 1.2
   }
   const exposure = n && H > 0 ? lost / (n * H) : 0;
   const walk = walkTree(graph, exits || [], { speed, blocked: graph.blocked }).time;
-  const map = doseDeadlineMap(graph, { exits, forecast, limit, speed, blocked: graph.blocked });
+  const map = doseDeadlineMap(graph, { exits, forecast, limit, speed, blocked: graph.blocked, standFrom: 0 });
   let places = 0, trapped = 0, sum = 0;
   for (let v = 0; v < n; v += 1) {
     if (!(walk[v] < Infinity)) continue;
@@ -309,7 +314,8 @@ export function scenarioScore(graph, forecast, { exits, levels = [], speed = 1.2
     else sum += Math.min(H, Math.max(0, d));
   }
   if (!places) return { score: NaN, places, trapped, untenable, exposure, margin: null, share: null, status: "cannot tell", censored: true, error: "no place reaches an exit on the graph" };
-  const check = performanceCheck(graph, map.deadline, { levels, exits, horizon: H, step: map.step, speed, detection, alarm, pre1, pre99 });
+  const beyond = beyondForecast(graph, { exits, forecast, limit, speed, blocked: graph.blocked, standFrom: 0, step: map.step, deadline: map.deadline });
+  const check = performanceCheck(graph, map.deadline, { levels, exits, horizon: H, step: map.step, beyond, speed, detection, alarm, pre1, pre99 });
   let margin = Infinity, judged = 0, started = 0;
   for (const s of check.storeys) {
     if (!s.judged) continue;
@@ -317,6 +323,8 @@ export function scenarioScore(graph, forecast, { exits, levels = [], speed = 1.2
     judged += s.judged;
     started += s.share * s.judged;
   }
+  // Beside a storey the forecast is too short to tell, another's margin is not the worst.
+  if (check.status === "cannot tell" && check.storeys.some((s) => s.open)) margin = Infinity;
   return {
     score: sum / places,
     places,

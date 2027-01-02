@@ -84,7 +84,7 @@ for (const file of models) {
   const rows = [];
   for (const [label, extra] of VARIANTS) {
     const runs = [];
-    for (let s = 1; s <= SEEDS; s += 1) runs.push(compareEgressSlime(graph, map, slimeEgress(graph, { exits: exitNodes, seed: s, ...extra })));
+    for (let s = 1; s <= SEEDS; s += 1) runs.push(compareEgressSlime(graph, map, slimeEgress(graph, { exits: exitNodes, blocked: graph.blocked, seed: s, ...extra })));
     const row = {
       variant: label,
       onShortest: r3(mean(runs.map((c) => c.onShortest))),

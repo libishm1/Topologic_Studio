@@ -12,7 +12,7 @@
 import { IGNITION_CLASSES } from "../core/ignitionClasses.js";
 
 export const CATEGORY_PATTERNS = {
-  floors: /^IFC(SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|PLATE)$/i,
+  floors: /^IFC(SLAB|SLABSTANDARDCASE|SLABELEMENTEDCASE|PLATE|PLATESTANDARDCASE)$/i,
   // Floors only when typed FLOORING; ceilings are coverings too (Office A's
   // were the only "floors" at 2.55 m above each storey). Filtered on extraction.
   coverings: /^IFCCOVERING$/i,
@@ -24,7 +24,7 @@ export const CATEGORY_PATTERNS = {
   // Solid at walking height besides walls, cut with them (src/core/lattice.js).
   // Plates appear here and in floors: horizontal plates are floor, vertical
   // ones (curtain-wall glass) are obstacles, and each use ignores the other.
-  obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE)$/i,
+  obstacles: /^IFC(WINDOW|WINDOWSTANDARDCASE|RAILING|COLUMN|COLUMNSTANDARDCASE|CURTAINWALL|MEMBER|MEMBERSTANDARDCASE|PLATE|PLATESTANDARDCASE)$/i,
   // Also in obstacles. Part of a stair in many files, and never walked on.
   railings: /^IFCRAILING$/i,
   storeys: /^IFCBUILDINGSTOREY$/i,
@@ -39,6 +39,8 @@ export const CATEGORY_PATTERNS = {
   roofElements: /^IFCROOF$/i,
   // Windows (also in obstacles): left out of the fire grid when the run opens them.
   windows: /^IFC(WINDOW|WINDOWSTANDARDCASE)$/i,
+  // Glass plates of curtain walls (also in obstacles and floors): airtight on the fire grid.
+  plates: /^IFCPLATE$/i,
   // Air terminals: where the ventilation's ducts meet the rooms (the fire
   // solver's ducts, flamescapes.js). IFC2x3 writes them as flow terminals,
   // told apart by name (AIR_TERMINAL_NAME).
@@ -52,6 +54,8 @@ export const CATEGORY_PATTERNS = {
   ducts: /^IFC(DUCTSEGMENT|DUCTFITTING)$/i,
   cableCarriers: /^IFC(CABLECARRIERSEGMENT|CABLECARRIERFITTING)$/i,
   flowSegments: /^IFC(FLOWSEGMENT|FLOWFITTING)$/i,
+  // IFC4's class for extinguishers, hose reels and sprinkler heads (core/extinguishers.js tells them by name).
+  suppression: /^IFCFIRESUPPRESSIONTERMINAL$/i,
 };
 
 /** An IFC2x3 flow terminal named as an air terminal (Revit and ArchiCAD family names). */

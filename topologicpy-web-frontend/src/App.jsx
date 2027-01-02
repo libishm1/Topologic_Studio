@@ -16,7 +16,7 @@
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { api, isGraphGone, legacyApi } from "./lib/api.js";
+import { api, fitsServer, isGraphGone, legacyApi } from "./lib/api.js";
 import { PhaseTimer, formatBytes, formatMs } from "./lib/perf.js";
 import { CONVERTER } from "./lib/fragmentCache.js";
 import { isPhone } from "./lib/hardware.js";
@@ -25,9 +25,10 @@ import { FORECAST_COLORS, NAV_COLOR, hexToInt, routeColor } from "./lib/routeCol
 import { createViewerGate } from "./core/viewerGate.js";
 import { graphIsSplit, graphStats, reachablePct } from "./core/graph.js";
 import { findRoute, snap } from "./core/route.js";
-import { VOID_NAME, floorsFromSpaces, slabsMissing } from "./core/spaceFloors.js";
+import { VOID_NAME, floorsFromSpaces, roomsWithoutSlab, slabsMissing } from "./core/spaceFloors.js";
 import { DETECTOR_VISIBILITY, buildForecast, earliestArrival, firstDetection, forecastFromFrames, runRange, runSummary, stackFrames } from "./core/forecast.js";
 import { exitDoors } from "./core/ifcSemantics.js";
+import { doubtfulText } from "./core/exitEvidence.js";
 import { resolveWallMaterials } from "./core/wallMaterials.js";
 import { collectSmokeExhaustDevices, resolveSmokeExhaustPlan, summarizeSmokeControl } from "./core/smokeControl.js";
 import { healthReason } from "./core/runHealth.js";
@@ -35,27 +36,33 @@ import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { latestJob } from "./core/latestJob.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
-import { runFire } from "./core/fire.js";
+import { runFire, untenableRule } from "./core/fire.js";
+import { followRoute } from "./core/lostRoute.js";
 import { comparisonFacts } from "./core/engineCompare.js";
 import { linkedKey } from "./core/linkedKey.js";
 import { storeysAt } from "./core/storeyHeights.js";
 import { roomlessFloor } from "./core/roomlessFloor.js";
-import { coverageText, outsideRun } from "./core/fireCoverage.js";
-import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
+import { coverageText, outsideRun, unreadPlaces } from "./core/fireCoverage.js";
+import { smokeDoubt } from "./core/smokeBudget.js";
+import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, terminalsKey, wallSlotsKey, writeRun } from "./core/runCache.js";
 import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
-import { zoneNodeFrames } from "./core/zone.js";
+import { nodeUntenableTimes, zoneNodeFrames } from "./core/zone.js";
+import { GRAPH_FIRE_SETTINGS, ZONE_FIRE_SETTINGS, changedSince, changedText, fireInputs, mapStale, otherCase } from "./core/madeWith.js";
+import { WALK_LIMIT, walkShown } from "./core/crowdWords.js";
+import { frameShown, runShown, shownTime, startedWith } from "./core/fireShown.js";
+import { noRouteText } from "./core/planWords.js";
 import { RL_MAX_STEPS } from "./core/rl.js";
 import { DEFAULT_SETTINGS, RUN_SETTINGS, fireModelIn, isFlamescapes, keepGuidedBefore, planSettings, useStudio } from "./state/useStudio.js";
 import { runHorizon } from "./core/fireService.js";
 import { validationVerdict } from "./core/calibrationStatus.js";
 import { compareEgressSlime } from "./core/egressCompare.js";
-import { sprinklerDrawing, systemsDrawing } from "./core/suppressionView.js";
+import { sprinklerDrawing, suppressionOf, suppressionSoFar, systemsDrawing } from "./core/suppressionView.js";
 import { checkHeap, freedText, noticeText, onMemoryProblem, reportMemoryProblem, shouldShow } from "./core/memoryNotice.js";
 import { cachedSizes, clearCaches } from "./lib/caches.js";
 import { FIRE_CLASSES, designFireFor, fuelsFor } from "./core/fireClasses.js";
 import { centroidOf } from "./core/centroid.js";
-import { GUIDED_HOLD_MS, GUIDED_RUNS, farthestFromExits, fireStageNext, guidedHeadline, guidedOrigin, guidedResultPlace, nodeAlong, stagesFor } from "./core/guided.js";
+import { GUIDED_HOLD_MS, GUIDED_RUNS, farthestFromExits, fireStageNext, guidedHeadline, guidedOrigin, guidedResultPlace, nodeAlong, settingsBack, stagesFor } from "./core/guided.js";
 import { withoutSessionOnly } from "./core/settingsMigration.js";
 import { describeFacts } from "./core/describeFacts.js";
 import { accessDoorWidthMeta } from "./core/doorMeta.js";
@@ -71,8 +78,9 @@ import { FieldNotesButton, FieldNotesDialog, HintCard } from "./ui/FieldNotes.js
 import { CLOUD_URL, describeInCloud, describeOnDevice, onDeviceStatus } from "./lib/describe.js";
 import { humanToken } from "./lib/turnstile.js";
 import { LoadPanel, ResultsPanel, RunPanel } from "./ui/WorkflowPanels.jsx";
-import { PREVIEW_PRESET, WORKFLOW_TABS, hiddenSettingsPatch, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
-import { SECTION_ABOVE_FLOOR } from "./viewer/sectionConstants.js";
+import { PREVIEW_PRESET, WORKFLOW_TABS, exitSourceText, hiddenSettingsPatch, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
+import { anyWarm, warmPlaces } from "./viewer/nodeColours.js";
+import { storeyCut } from "./viewer/sectionConstants.js";
 import { Stepper } from "./ui/Stepper.jsx";
 import { TopologyPanel } from "./ui/TopologyPanel.jsx";
 import { Viewport } from "./ui/Viewport.jsx";
@@ -292,7 +300,7 @@ export default function App() {
   // outlive any single render, and must not be re-created when the callback
   // identity changes mid-simulation.
   const burningRef = useRef(new Set());
-  const temperatureRef = useRef(new Map());
+  const temperatureRef = useRef(null);
   const [tab, setTabState] = useState("load");
   const setTab = useCallback((next) => setTabState(resolveWorkflowTab(next)), []);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -351,7 +359,6 @@ export default function App() {
     };
   }, [settingsOpen]);
   const [runBusy, setRunBusy] = useState(false);
-  const [runPreview, setRunPreview] = useState(false);
   // Explanations (static hints, "How it works" notes) hidden unless asked for
   // (Dr Jabi, 2026-11-25: "It's not like a lecture"). Remembered per browser;
   // the browser checks' expand-all flag shows them.
@@ -568,10 +575,8 @@ export default function App() {
     if (view.kind === "smoke") viewer.setSmoke(frame.vis);
     else if (view.kind === "levels") viewer.setNodeLevels(view.levels(frame, view.key === "tenability" ? tenabilityOf(run, k) : null));
     else {
-      const temperatures = new Map();
-      for (let i = 0; i < frame.T.length; i += 1) if (frame.T[i] > 21) temperatures.set(i, frame.T[i]);
       // On the fixed ramp, or one fitted to the run (drawing only).
-      viewer.setTemperatures(temperatures, { peak: view.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK });
+      viewer.setTemperatures(frame.T, { peak: view.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK });
     }
   }, [tenabilityOf]);
 
@@ -833,6 +838,12 @@ export default function App() {
               ...geometry.doors,
               ...(geometry.obstacles || []),
             ]);
+            // The first view was of the whole model; one object left far away made the building a dot in it.
+            const past = viewer.farObjects();
+            if (past) {
+              viewer.fitToModel();
+              toast(`Something in the file lies about ${past >= 1000 ? `${(past / 1000).toFixed(1)} km` : `${Math.round(past)} m`} from the building. The view shows the building only.`, { variant: "info", ttl: 8000 });
+            }
             setLevels(floorLevels(geometry.floors, settings.upAxis, { stairs: geometry.stairs }));
             return geometry;
           })
@@ -1080,6 +1091,8 @@ export default function App() {
         // Floor the model has and the graph lacks (core/lostFloor.js): the code check and the notices name it.
         lost: local.lost || [],
         blocked: local.blocked,
+        // Door links kept though they pass a second wall (core/lattice.js), or null: a route that takes one says so.
+        throughWall: local.throughWall ?? null,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
         sectionHeight: built.sectionHeight,
@@ -1087,6 +1100,8 @@ export default function App() {
         // What the IFC's heights are raised by here: street level is placed with it (core/ifcSemantics.js exitDoors).
         levelShift: shift,
         spacing: built.spacing,
+        // The grid's turn about the up axis: sprinkler heads without rooms are laid along it (core/sprinklers.js layoutStoreys).
+        angle: built.angle,
         lattice: {
           angleDeg: built.stats.angleDeg,
           spacing: built.spacing,
@@ -1095,6 +1110,7 @@ export default function App() {
           asked: settings.floorSpacing,
           coarsened: built.stats.coarsened,
           pavingLeftOut: built.stats.pavingLeftOut,
+          doorsThroughWall: built.stats.doorsThroughWall,
         },
         doors: built.doors || [],
         roofs: geometry.roofs || 0,
@@ -1127,13 +1143,13 @@ export default function App() {
       endFireStart();
       studio.setFire({ running: false, step: 0, model: null });
       burningRef.current = new Set();
-      temperatureRef.current = new Map();
+      temperatureRef.current = null;
       studio.setRl({ busy: false, path: null, reachedExit: false, result: null });
       viewer.setPath(null);
       viewer.setPath(null, { dynamic: true });
       viewer.setRoutes(null);
 
-      viewer.setGraph(response.nodes, response.edges, response.kinds);
+      viewer.setGraph(response.nodes, response.edges, response.kinds, { spacing: response.spacing, agentHeight: response.agentHeight });
       colours.set(null);
       viewer.setGraphVisible(settings.showGraph);
 
@@ -1488,6 +1504,7 @@ export default function App() {
     try {
       // An example opened from its prepared fragments fetches its IFC now.
       const ifc = file.download ? await file.download() : file;
+      fitsServer(ifc.size, studio.capabilities?.limits?.max_upload_mib, "The cross-check needs the whole file there.");
       const coordination = await viewer.getCoordinationMatrix();
       const result = await onServerGraph((graphId) =>
         api.navigationCheck(ifc, {
@@ -1637,12 +1654,14 @@ export default function App() {
         const F = await import("./core/federation.js");
         const main = studio.semantics;
         const result = await viewer.loadLinkedIfc(linkedFile, { relativeFor: (semantics) => F.alignment(main, semantics) });
-        const check = F.federationCheck({ name: mainName, semantics: main, box: viewer.mainBox() }, { name: result.name, semantics: result.semantics, box: result.box }, { how: result.how });
+        const check = F.federationCheck({ name: mainName, semantics: main, box: viewer.mainBox() }, { name: result.name, semantics: result.semantics, box: result.box }, { how: result.how, relative: result.relative });
         const ids = result.categoryIds || {};
         const entry = {
           id: result.id,
           name: result.name,
           how: result.how,
+          placedBy: result.how,
+          relative: result.relative,
           check,
           semantics: result.semantics,
           sprinklers: result.semantics?.sprinklers?.length ?? 0,
@@ -1662,8 +1681,9 @@ export default function App() {
     },
     [modelInfo, mainName, studio.semantics, reportError, markUsed],
   );
-  // Moved by hand so the plans' centres and lowest points meet, when the
-  // files were exported from different bases (the check's offset).
+  // Moved by hand onto the first model, plan centre to plan centre and storey
+  // to storey, when the files were exported from different bases (the check's
+  // offset). It stays at "check": a move is a guess until it is compared.
   const alignLinkedModel = useCallback(
     async (id) => {
       const viewer = viewerRef.current;
@@ -1672,14 +1692,10 @@ export default function App() {
       const F = await import("./core/federation.js");
       const shift = entry.check.offset;
       const box = viewer.shiftLinked(id, shift);
-      const check = F.federationCheck({ name: mainName, semantics: studio.semantics, box: viewer.mainBox() }, { name: entry.name, semantics: entry.semantics, box }, { how: entry.how });
-      check.checks.push({
-        id: "moved",
-        status: "warning",
-        text: `Moved by hand ${shift.map((v) => v.toFixed(2)).join(", ")} m so the plans meet: compare it with the drawings before trusting the sprinklers' places`,
-      });
+      const by = (entry.shift || [0, 0, 0]).map((v, k) => v + shift[k]);
+      const check = F.federationCheck({ name: mainName, semantics: studio.semantics, box: viewer.mainBox() }, { name: entry.name, semantics: entry.semantics, box }, { how: entry.placedBy, relative: entry.relative, moved: by });
       const owner = modelInfo;
-      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed", moved: (m.moved ?? 0) + 1 } : m)) }));
+      setLinked((current) => (current.owner !== owner ? current : { ...current, list: current.list.map((m) => (m.id === id ? { ...m, check, how: "hand, after the files' frames missed", shift: by, moved: (m.moved ?? 0) + 1 } : m)) }));
     },
     [linkedList, mainName, studio.semantics, modelInfo],
   );
@@ -1745,22 +1761,25 @@ export default function App() {
         if (settings.sprinklerSource !== "placed" && listed.length) {
           const positions = (await viewerRef.current?.positionsOf?.(listed.map((r) => r.id)).catch(() => null)) || new Map();
           const heads = S.sprinklersFromIfc(listed, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
-          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${listed.length} sprinklers in the IFC have a position` };
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: [`${heads.length} of ${listed.length} sprinklers in the IFC have a position`, heads.bulbNote].filter(Boolean).join("; ") };
         }
         // Else a second model's (an MEP model), in this model's frame.
         if (!fromIfc && settings.sprinklerSource !== "placed") {
           const heads = [];
           let count = 0;
           const from = [];
+          const bulbs = [];
           for (const m of linkedList) {
             const own = m.semantics?.sprinklers || [];
             if (!own.length) continue;
             count += own.length;
             from.push(m.name);
             const positions = (await viewerRef.current?.positionsOf?.(own.map((r) => r.id), { linked: m.id }).catch(() => null)) || new Map();
-            for (const h of S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" })) heads.push({ ...h, id: `${m.name}:${h.id}` });
+            const read = S.sprinklersFromIfc(own, positions, { response: settings.sprinklerResponse, hazard: hazard || "light" });
+            for (const h of read) heads.push({ ...h, id: `${m.name}:${h.id}` });
+            if (read.bulbNote) bulbs.push(read.bulbNote);
           }
-          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: `${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position` };
+          if (heads.length) fromIfc = { source: "ifc", heads, rooms: [], note: [`${heads.length} of ${count} sprinklers in ${from.join(" and ")} have a position`, ...bulbs].join("; ") };
         }
         // What hangs below the ceilings (this model's beams, a second model's
         // ducts and trays), one record per element, for the obstruction rules.
@@ -1952,6 +1971,7 @@ export default function App() {
       // are cut round them), closed doors join the solids.
       const ids = viewerRef.current?.categoryIds || {};
       const windowIds = new Set(ids.windows || []);
+      const plateIds = new Set(ids.plates || []);
       const windowsOpen = settings.flamescapesWindows === "open";
       // The doors this run closes (core/doorStates.js); a rooms model's
       // openings (doorways with no leaf) stay open.
@@ -1977,16 +1997,25 @@ export default function App() {
       // fire under one, which the grid then reaches the top of (flamescapesRun.js).
       const spaceNames = new Map((studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]));
       const isVoid = (m) => VOID_NAME.test(spaceNames.get(m.itemId) || "");
+      // The rooms, without the spaces the graph left out (outdoors, shafts, attics).
+      const leftOut = new Set((activeGraph.outdoorSpaces || []).map((s) => s.id));
+      const roomMeshes = (geometry.spaces || []).filter((m) => !isVoid(m) && !leftOut.has(m.itemId));
+      const upAxis = activeGraph.upAxis || "y";
+      // The rooms that take their bottom as their floor: all of them in a model with no slabs, else those with none under them.
+      const bareRooms = geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis })
+        ? geometry.spaces.filter((m) => !isVoid(m))
+        : roomsWithoutSlab(roomMeshes, [...(geometry.floors || []), ...(geometry.roofMeshes || []), ...(geometry.stairs || [])], { names: spaceNames, stairs: geometry.stairs, upAxis });
+      const withId = (meshes) => meshes.map((m) => ({ ...clone([m])[0], itemId: m.itemId }));
+      const windowMeshes = (geometry.obstacles || []).filter((m) => windowIds.has(m.itemId));
       const geo = {
         walls: cloneEnclosure(geometry.walls),
-        // A model whose floors are its spaces' bottoms (no slabs) gets them as
-        // floor slabs, or the fire would have no floor to stand its contents on;
+        // A model whose floors are its spaces' bottoms (no slabs), or a room
+        // with no slab of its own, gets them as floor slabs, or the fire would
+        // have no floor to stand its contents on;
         // a void's would seal its atrium (the NIBS Clinic's smoke stopped there).
         floors: [
           ...cloneEnclosure(geometry.floors),
-          ...(geometry.spaces?.length && slabsMissing(geometry.floors, geometry.spaces, { upAxis: activeGraph.upAxis || "y" })
-            ? floorsFromSpaces(geometry.spaces.filter((m) => !isVoid(m)), { upAxis: activeGraph.upAxis || "y" })
-            : []),
+          ...floorsFromSpaces(bareRooms, { upAxis }),
         ],
         voids: clone((geometry.spaces || []).filter(isVoid)),
         roofs: cloneEnclosure(geometry.roofMeshes),
@@ -1997,9 +2026,18 @@ export default function App() {
           // Beams, ducts and cable trays under the ceilings, when asked.
           ...(settings.flamescapesOverhead && overheadMeshes?.length ? clone(overheadMeshes) : []),
         ],
-        ...(closedLeaves.length ? { doors: clone(closedLeaves) } : {}),
-        // Open doors at their width as FDS gives it (voxelize.js snapHoles), on in validated baseline.
-        ...(settings.flamescapesSnapDoors ? { openings: (geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId)).map((m) => ({ ...clone([m])[0], itemId: m.itemId })) } : {}),
+        ...(closedLeaves.length ? { doors: withId(closedLeaves) } : {}),
+        // What the panel calls shut, and glass plates, made airtight on the grid (fireSetup.js sealLeaves).
+        leaves: [
+          ...withId([...closedLeaves, ...(windowsOpen ? [] : windowMeshes)]),
+          ...withId((geometry.obstacles || []).filter((m) => plateIds.has(m.itemId))).map((m) => ({ ...m, pane: true })),
+        ],
+        // Where the room contents stand: in the rooms and what else is indoors (fireSetup.js indoors).
+        rooms: clone(roomMeshes),
+        openWindows: windowsOpen ? withId(windowMeshes) : [],
+        // Open doors at their width as FDS gives it (voxelize.js snapHoles), on in validated baseline. Given either
+        // way, as indoors ends at a door, open or shut: payload.snapDoors says whether they are cut.
+        openings: withId((geometry.doors || []).filter((m) => m.kind === "opening" || !shut.has(m.itemId))),
       };
       const transfers = Object.values(geo).flatMap((list) => list.flatMap((m) => [m.positions.buffer, m.indices.buffer]));
       const { contentsFuel, ignitionFuel, item } = fuelsFor(settings.flamescapesClass);
@@ -2029,6 +2067,7 @@ export default function App() {
           doorCount,
           windows: windowsOpen ? "open" : "closed",
           windowCount: windowIds.size,
+          roomFloors: new Set(bareRooms.map((m) => m.itemId)).size,
           terminals: (geometry.terminals || []).length,
           ventilation: settings.flamescapesVentilation,
         },
@@ -2078,6 +2117,7 @@ export default function App() {
         settings.flamescapesWindows,
         settings.flamescapesVentilation,
         settings.flamescapesTerminalFlow,
+        ...terminalsKey(payload.ventilation),
         settings.flamescapesMeasures,
         ...(settings.flamescapesSnapDoors ? [["snapDoors"]] : []),
         ...(settings.flamescapesOverhead && overheadMeshes?.length ? [["overhead", overheadMeshes.length, overheadMeshes.reduce((n, m) => n + m.indices.length, 0)]] : []),
@@ -2093,6 +2133,7 @@ export default function App() {
                 layeredWalls.summary.wallsMatched,
                 layeredWalls.summary.wallsTotal,
                 layeredWalls.inert.map((m) => [m.name, +m.rho.toFixed(3), +m.c.toFixed(3), m.k, m.eps, m.layers?.length ?? 0]),
+                wallSlotsKey(layeredWalls),
               ],
             ]
           : []),
@@ -2108,7 +2149,8 @@ export default function App() {
             ]
           : []),
       ]);
-      return { payload, transfers, key };
+      // `made`: what the run is of, whatever the page is set to later (core/fireShown.js).
+      return { payload, transfers, key, made: { settings, fire: firePoint } };
     },
     [graph, points.fire, settings, fireModel, studio.semantics, smokeControl, smokeExhaustPlan],
   );
@@ -2119,7 +2161,7 @@ export default function App() {
   const runCombustion = useCallback(
     ({ preview = false, graphOverride = null, firePointOverride = null, laid }) => {
       const activeGraph = graphOverride || graph;
-      const { payload, transfers, key: inputsKey } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride, laid });
+      const { payload, transfers, key: inputsKey, made } = combustionInputs({ preview, graphOverride: activeGraph, firePointOverride, laid });
       // FDS (imported): the example's FDS run, prepared by tools/fds-replay.mjs, replayed instead of the solver.
       const fdsName = !preview && settings.flamescapesSource === "fds" && file?.name ? file.name.replace(/\.ifc(\.gz)?$/i, "") : null;
       const fdsEntry = fdsName ? examples.find((e) => e.fds && (e.file === file.name || e.id === fdsName)) || null : null;
@@ -2138,6 +2180,7 @@ export default function App() {
       }) ?? null;
       const run = {
         key, graph: activeGraph, frames: [], done: false, failed: false, result: null, info: null, sprinklerPoints, sprinklerDrops,
+        made,
         systemRooms: payload.systems?.rooms ?? null,
         systemUnits: payload.systems ? (laid.systems?.units ?? null) : null,
       };
@@ -2170,9 +2213,11 @@ export default function App() {
           spots: last.spots,
           detectors: last.detectors?.length ?? 0,
           detectedAt: firstDetection(stored.frames),
+          ...suppressionOf(payload, stored.frames),
           sprinklerSummary: stored.result?.sprinklers ?? null,
           systemsSummary: stored.result?.systems?.rooms ?? null,
           itemSummary: stored.result?.designFire ?? null,
+          smokeSummary: stored.result?.smoke ?? null,
           health: stored.result?.health ?? null,
           horizon: payload.horizon,
           embersOn: payload.embers,
@@ -2221,26 +2266,8 @@ export default function App() {
           spots: progress.spots,
           embersOn: payload.embers,
           horizon: payload.horizon,
-          // Sprinklers: how many heads, and when each opened (core/suppression.js).
-          sprinklers: payload.sprinklers
-            ? {
-                heads: payload.sprinklers.heads.length,
-                source: payload.sprinklers.source,
-                mode: payload.sprinklers.mode,
-                openOn: payload.sprinklers.openOn,
-                open: progress.sprinklers?.open.length ?? 0,
-                first: c.combustion?.sprinklers?.first ?? progress.sprinklers?.opened[0]?.time ?? null,
-                water: progress.sprinklers?.water ?? 0,
-              }
-            : null,
-          // The rooms with a system, how many have been detected and have discharged.
-          systems: payload.systems
-            ? {
-                rooms: payload.systems.rooms.length,
-                detected: (c.combustion?.systems?.detected ?? 0) + (progress.systems?.detected.length ?? 0),
-                discharged: progress.systems?.discharged.length ?? 0,
-              }
-            : null,
+          // The heads, when the first opened and the water; the systems' rooms, detected and discharged (core/suppressionView.js).
+          ...suppressionSoFar(payload, c.combustion, progress),
           // The ceiling detectors round the fire (flamescapesRun.js ceilingDetectors) and when the first responds.
           detectors: progress.detectors?.length ?? 0,
           detectedAt: c.combustion?.detectedAt ?? (progress.detectors?.some((s) => s <= DETECTOR_VISIBILITY) ? progress.time : null),
@@ -2252,14 +2279,14 @@ export default function App() {
         run.result = result;
         // When each head opened by both readings, and the water (core/suppression.js).
         // And when each room's system was detected, discharged and acted (core/suppressionSystems.js).
-        // And what became of a design-fire first item.
+        // And what became of a design-fire first item, and how much of the smoke made the run kept (core/smokeBudget.js).
         // And a run the health guard stopped: why and when (flamescapes.js HEALTH).
         const stopped = result?.health && !result.health.ok ? result.health : null;
-        if ((result?.sprinklers || result?.systems || result?.designFire || stopped) && (!combustionRef.current || combustionRef.current === run)) {
+        if ((result?.sprinklers || result?.systems || result?.designFire || result?.smoke || stopped) && (!combustionRef.current || combustionRef.current === run)) {
           studio.setFire((c) => ({
             ...c,
             combustion: c.combustion
-              ? { ...c.combustion, sprinklerSummary: result.sprinklers ?? null, systemsSummary: result.systems?.rooms ?? null, itemSummary: result.designFire ?? null, health: stopped }
+              ? { ...c.combustion, sprinklerSummary: result.sprinklers ?? null, systemsSummary: result.systems?.rooms ?? null, itemSummary: result.designFire ?? null, smokeSummary: result.smoke ?? null, health: stopped }
               : c.combustion,
           }));
         }
@@ -2439,7 +2466,7 @@ export default function App() {
         import("./core/topologicExport.js"),
         viewer?.getCoordinationMatrix?.() ?? null,
       ]);
-      const run = combustionRef.current;
+      const run = playingRunRef.current;
       const flamescapesRun = isFlamescapes(fire.model) && run && run.done && !run.failed && run.graph === graph ? run : null;
       const shape = {
         points: graph.nodes,
@@ -2449,7 +2476,9 @@ export default function App() {
         upAxis: graph.upAxis,
         agentHeight: graph.agentHeight,
       };
-      const origin = points.fire ? viewerToIfc(Float32Array.from(points.fire), frameChange(coordination, graph.upAxis || "y", graph.agentHeight || 0)) : null;
+      // The fire as it was run, not the marker and the settings as they read now.
+      const { fire: burned, settings: ran } = startedWith(fire, flamescapesRun, { fire: points.fire, settings });
+      const origin = burned ? viewerToIfc(Float32Array.from(burned), frameChange(coordination, graph.upAxis || "y", graph.agentHeight || 0)) : null;
       const { blob, nodes } = topologicGraphBlob({
         graph: shape,
         coordination,
@@ -2465,8 +2494,8 @@ export default function App() {
           fire_origin_ifc: origin ? Array.from(origin, (v) => Math.round(v * 1000) / 1000) : null,
           ...(flamescapesRun
             ? {
-                fire_class: settings.flamescapesClass,
-                horizon_s: runHorizon(settings),
+                fire_class: ran.flamescapesClass,
+                horizon_s: flamescapesRun.result?.horizon ?? runHorizon(ran),
                 embers: fire.model === "flamescapes-embers" ? 1 : 0,
                 doors: flamescapesRun.info?.openings?.doors ?? null,
                 windows: flamescapesRun.info?.openings?.windows ?? null,
@@ -2489,13 +2518,13 @@ export default function App() {
     } catch (error) {
       reportError(error, "Exporting for TopologicPy");
     }
-  }, [graph, fire.model, fire.step, path, points.fire, file, settings, reportError, toast]);
+  }, [graph, fire, path, points.fire, file, settings, reportError, toast]);
 
   // The finished Flamescapes run as one table for analysis and machine
   // learning (core/runTable.js): a row per node per frame, gzipped where the
   // browser can.
   const exportTable = useCallback(async () => {
-    const run = combustionRef.current;
+    const run = playingRunRef.current;
     if (!graph || !run?.done || run.failed || run.graph !== graph) return;
     try {
       const [{ runTableBlob }, { frameChange, viewerToIfc }, coordination] = await Promise.all([
@@ -2602,13 +2631,12 @@ export default function App() {
         }
         const placedRooms = rooms.map((r) => ({ ...r, position: centroidOf(spaceMeshes.get(r.itemId)) })).filter((r) => r.position);
         // The catalogue (about 35 KB) loads only when the list is asked for.
-        const { rankIgnitionPoints } = await import("./core/ignition.js");
-        const ranked = rankIgnitionPoints(records, placedRooms, { occupancy, context, limit: 8 });
+        const { placeCandidates, rankIgnitionPoints } = await import("./core/ignition.js");
+        // More than the eight shown: those with no walkable floor of their own give way to the next.
+        const ranked = rankIgnitionPoints(records, placedRooms, { occupancy, context, limit: 24 });
         const positions = await viewer.positionsOf(ranked.filter((c) => !c.byRoom).map((c) => c.itemId));
-        const candidates = ranked
-          .map((c) => ({ ...c, position: c.byRoom ? c.position : positions.get(c.itemId) }))
-          .filter((c) => c.position);
-        setIgnition({ busy: false, candidates, occupancy, context, graphKey });
+        const placed = placeCandidates(graph, ranked.map((c) => (c.byRoom ? c : { ...c, position: positions.get(c.itemId) })), geometryRef.current?.spaces || [], { limit: 8 });
+        setIgnition({ busy: false, candidates: placed.candidates, left: placed.left, occupancy, context, graphKey });
       } catch (error) {
         setIgnition((c) => ({ ...c, busy: false, candidates: [] }));
         reportError(error, "Finding likely ignition points");
@@ -2618,29 +2646,16 @@ export default function App() {
   );
   const useIgnition = useCallback(
     (candidate) => {
-      const [x, y, z] = candidate.position;
-      const up = graph.upAxis === "z" ? 2 : graph.upAxis === "x" ? 0 : 1;
-      let best = -1, bestD = Infinity;
-      const P = graph.nodes;
-      for (let v = 0; v < P.length / 3; v += 1) {
-        const d = [P[v * 3] - x, P[v * 3 + 1] - y, P[v * 3 + 2] - z];
-        d[up] *= 4;
-        const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if (dd < bestD) {
-          bestD = dd;
-          best = v;
-        }
-      }
-      if (best < 0) return;
-      handlePick("fire", [P[best * 3], P[best * 3 + 1], P[best * 3 + 2]]);
+      // At the candidate's own walkable place (core/ignition.js placeCandidates).
+      handlePick("fire", candidate.position);
       // The first item takes the scenario's fire class (cooking: K, appliances: C).
       const cls = candidate.scenario.fireClass;
       if (FIRE_CLASSES[cls]) setSettings({ flamescapesClass: cls });
       markUsed("ignition");
       markFound("ignition", { label: candidate.scenario.label });
-      toast(`Fire origin set at ${candidate.byRoom ? "the room" : "the element"} for: ${candidate.scenario.label}.`, { variant: "info", ttl: 4000 });
+      toast(`Fire origin set ${candidate.byRoom ? `in ${candidate.name || "the room"}` : "at the element"} for: ${candidate.scenario.label}.`, { variant: "info", ttl: 4000 });
     },
-    [graph, handlePick, setSettings, toast, markFound, markUsed],
+    [handlePick, setSettings, toast, markFound, markUsed],
   );
 
   // The model's exit doors; `final` are the ones out of the building, which
@@ -2668,6 +2683,8 @@ export default function App() {
     fireStoppedRef.current = false;
 
     let zoneFrames = null;
+    // A two-zone fire's readings for the summary and the people: when each node, and the first, becomes untenable.
+    let zoneFire = null;
     if (fireModel === "zone") {
       studio.setFire((current) => ({ ...current, starting: true }));
       try {
@@ -2686,6 +2703,12 @@ export default function App() {
           "zone",
         );
         zoneFrames = zoneNodeFrames(table.nodeRoom, table.table, table.rooms, table.frames);
+        zoneFire = {
+          ...nodeUntenableTimes(table.nodeRoom, table.untenable),
+          horizon: table.frames * table.frameSeconds,
+          frameSeconds: table.frameSeconds,
+          key: JSON.stringify([activePoints.fire, ZONE_FIRE_SETTINGS.map((key) => settings[key])]),
+        };
       } catch (error) {
         if (start === fireStartRef.current) studio.setFire((current) => ({ ...current, starting: false }));
         if (!isCancelled(error)) reportError(error, "The two-zone fire model");
@@ -2715,7 +2738,6 @@ export default function App() {
       combustion.promise.catch((error) => {
         if (!isCancelled(error)) reportError(error, "The PlumeGraph fire model");
       });
-      playingRunRef.current = combustion;
       markUsed("flamescapes");
       if (settings.flamescapesDoors === "closed") markUsed("flamescapesClosed");
       let k = 0;
@@ -2730,22 +2752,28 @@ export default function App() {
       };
     }
 
+    // The run whose frames are on screen: none with another fire model, so nothing reads the last run's as this fire's.
+    playingRunRef.current = combustion;
     burningRef.current = new Set();
-    temperatureRef.current = new Map();
+    temperatureRef.current = null;
     studio.setFire((current) => ({
       running: true,
       step: 0,
       model: fireModel,
       preview,
-      combustion: combustion ? current.combustion : null,
+      // The card of the run started, played again after another fire model too; not the last run's while this one is set up.
+      combustion: combustion?.info ? (current.combustion ?? combustion.card ?? null) : null,
       doors: combustion ? doorsLabel(settings.flamescapesDoors, { seed: settings.flamescapesDoorSeed, share: settings.flamescapesDoorShare }) : null,
-      started: combustion ? { settings, fire: activePoints.fire } : null,
+      zone: zoneFire,
+      // What this fire was started with, whatever the page is set to later.
+      started: { settings, fire: activePoints.fire },
     }));
 
     const wantsReroute = settings.reroute && Boolean(activePoints.start && activePoints.exit);
     let firstRoute = null;
     let firstChange = null;
     let backOnFirst = null;
+    const follow = followRoute();
     const otherExits = settings.rerouteExits === "any" && activeExits?.final.length ? activeExits.final : null;
     const pickedExit = activePoints.exit ? snap(activeGraph, activePoints.exit) : -1;
 
@@ -2765,6 +2793,8 @@ export default function App() {
         interval: settings.rerouteInterval,
         alpha: settings.hazardAlpha,
         lethality: settings.lethalityThreshold || null,
+        // The plan's own limits, so this route and the plan agree on what is safe.
+        untenable: untenableRule(fireModel, settings, (step) => combustion?.frames[step]?.vis ?? null),
       },
       {
         onMessage: (message) => {
@@ -2776,15 +2806,11 @@ export default function App() {
             viewer?.setBurningNodes(burning);
             colours.set("fire");
           } else if (message.type === "temperature_step") {
-            const temperatures = temperatureRef.current;
-            temperatures.clear();
-            for (const [key, value] of Object.entries(message.temperatures || {})) {
-              temperatures.set(Number(key), value);
-            }
+            temperatureRef.current = message.values;
             studio.setFire((current) => ({ ...current, step: message.step }));
             const frame = combustion?.frames[message.step];
             if (frame) paintCombustion(viewer, combustion, message.step);
-            else viewer?.setTemperatures(temperatures, fireModel === "zone" || combustion ? { peak: ZONE_COLOUR_PEAK } : undefined);
+            else viewer?.setTemperatures(message.values, { cents: true, ...(fireModel === "zone" || combustion ? { peak: ZONE_COLOUR_PEAK } : {}) });
             if (combustion) viewer?.setParticles(frame?.particles || null);
             colours.set("fire");
           } else if (message.type === "path_update") {
@@ -2796,7 +2822,7 @@ export default function App() {
               if (firstChange === null) firstChange = message.step;
               backOnFirst = null;
             } else if (firstChange !== null && key === firstRoute && backOnFirst === null) backOnFirst = message.step;
-            studio.setDynamicPath({ ...message, otherExit, firstChange, clearBy: backOnFirst });
+            studio.setDynamicPath({ ...message, otherExit, firstChange, clearBy: backOnFirst, ...follow(message.found, message.step) });
             const shown =
               settings.straightenRoutes && message.node_ids?.length > 2
                 ? straightenRoute(activeGraph, message.node_ids, { useWalls: settings.useWalls, avoid: message.avoid }).points
@@ -2821,6 +2847,11 @@ export default function App() {
     );
     studio.setFireHandle(handle);
   }, [graph, points, exits, levels, reportError, settings, studio, fireModel, zoneInputs, forecastJob, dropPlan, colours, suppressionFor, runCombustion, markFound, markUsed, paintCombustion]);
+
+  // The run keeps its card: another fire model takes it off the screen, and the run may be played again.
+  useEffect(() => {
+    if (combustionRef.current && fire.combustion) combustionRef.current.card = fire.combustion;
+  }, [fire.combustion]);
 
   // A fire that ends by itself keeps its final colours. Stopping it clears
   // them, back to what the graph showed before: the deadline map if it is
@@ -2961,11 +2992,15 @@ export default function App() {
 
   // Walking distance, exits per storey, separation, door widths and
   // high-rise, against the stricter of SBC 801-CR-2018 and IBC 2021 for offices
-  // (core/codeCheck.js). Kept with the graph it was made on.
-  const [codeState, setCodeState] = useState({ result: null, graph: null, shown: false });
-  const code = codeState.graph === graph ? codeState : { result: null, graph: null, shown: false };
-  const runCodeCheck = useCallback(() => {
-    if (!graph) return;
+  // (core/codeCheck.js). Asked for on the graph on screen, and gone with it.
+  // Once asked for, it is worked out again whenever what it reads changes (the
+  // sprinklers' switch, walls, levels, the exits, the IFC's doors): at most a
+  // tenth of a second on the largest models, so a verdict is never left on
+  // screen for other settings. `by`: the button ("user") or Run analysis.
+  const [codeState, setCodeState] = useState({ graph: null, shown: false, by: null });
+  const codeAsked = Boolean(graph) && codeState.graph === graph;
+  const codeMade = useMemo(() => {
+    if (!codeAsked) return { result: null, error: null };
     try {
       // Exits are the doors out of the building and, on the storeys above,
       // the stairs (IBC 202: a flat's front door is exit access, not an exit).
@@ -2980,16 +3015,29 @@ export default function App() {
         streetElevation: exits?.streetElevation ?? null,
         doubtfulExits: exits?.doubtful || [],
       });
-      setCodeState({ result, graph, shown: false });
-      markUsed("codeCheck");
-      markUsed(settings.codeSprinklered ? "codeCheckSprinklered" : "codeCheckPlain");
-      if (notes.used.has(settings.codeSprinklered ? "codeCheckPlain" : "codeCheckSprinklered")) markFound("sprinklers");
-      const separations = result.storeys.flatMap((s) => s.checks.filter((c) => c.id === "separation" && c.status !== "n/a"));
-      if (separations.length) markFound("exit-separation", { passed: separations.filter((c) => c.status === "pass").length, checked: separations.length });
+      return { result, error: null };
     } catch (error) {
-      reportError(error, "Code check");
+      return { result: null, error };
     }
-  }, [graph, exits, levels, studio.semantics, settings.codeSprinklered, settings.useWalls, reportError, markFound, markUsed, notes.used]);
+  }, [codeAsked, graph, exits, levels, studio.semantics, settings.codeSprinklered, settings.useWalls]);
+  const code = useMemo(() => ({ result: codeMade.result, shown: codeAsked && codeState.shown }), [codeMade, codeAsked, codeState.shown]);
+  const runCodeCheck = useCallback(() => {
+    if (graph) setCodeState((c) => ({ graph, shown: c.graph === graph && c.shown, by: "user" }));
+  }, [graph]);
+  useEffect(() => {
+    if (codeMade.error) reportError(codeMade.error, "Code check");
+  }, [codeMade, reportError]);
+  // What asking for it shows: the field notes on sprinklers and on the exits' separation.
+  const codeByUser = codeState.by === "user";
+  const { used: usedNotes } = notes;
+  useEffect(() => {
+    if (!codeMade.result || !codeByUser) return;
+    markUsed("codeCheck");
+    markUsed(settings.codeSprinklered ? "codeCheckSprinklered" : "codeCheckPlain");
+    if (usedNotes.has(settings.codeSprinklered ? "codeCheckPlain" : "codeCheckSprinklered")) markFound("sprinklers");
+    const separations = codeMade.result.storeys.flatMap((s) => s.checks.filter((c) => c.id === "separation" && c.status !== "n/a"));
+    if (separations.length) markFound("exit-separation", { passed: separations.filter((c) => c.status === "pass").length, checked: separations.length });
+  }, [codeMade, codeByUser, settings.codeSprinklered, usedNotes, markFound, markUsed]);
 
   // The performance-based check (core/performanceCheck.js): the forecast's
   // escape-deadline map against detection, alarm and pre-movement, with the
@@ -2997,7 +3045,7 @@ export default function App() {
   // beside. Kept with the plan it was made on, so a new plan asks for it
   // again. Each check also joins the report (core/perfReport.js), which
   // gathers fires until the graph changes or it is cleared.
-  const [perfState, setPerfState] = useState({ result: null, plan: null });
+  const [perfState, setPerfState] = useState({ result: null, plan: null, made: null });
   const perf = perfState.plan && perfState.plan === forecastPlan.result ? perfState.result : null;
   const [perfReportState, setPerfReport] = useState({ graph: null, entries: [] });
   const perfReport = useMemo(() => (perfReportState.graph === graph ? perfReportState.entries : []), [perfReportState, graph]);
@@ -3009,6 +3057,41 @@ export default function App() {
     () => (settings.forecastExits === "model" && exits?.final.length ? exits.final : points.exit && graph ? [snap(graph, points.exit)] : []),
     [settings.forecastExits, exits, points.exit, graph],
   );
+  // Doors that may lead out or may not (core/exitEvidence.js), for a plan to every exit out of the building.
+  const maybeExitNodes = useMemo(
+    () => (settings.forecastExits === "model" && exits?.final.length ? (exits.doubtful || []).map((d) => d.node) : []),
+    [settings.forecastExits, exits],
+  );
+  // The exits a plan leads to, for the report's inputs.
+  const planExitsUsed = useMemo(() => {
+    const of = exits?.final.length ?? 0;
+    return { picked: settings.forecastExits !== "model" || !of, of, source: of ? exitSourceText(exits.finalSource || exits.source) : "", unsure: maybeExitNodes.length ? doubtfulText(exits.doubtful) : null };
+  }, [settings.forecastExits, exits, maybeExitNodes]);
+  // What the check reads from the settings: kept with its result, and compared with what they read now (core/madeWith.js).
+  const perfInputs = useMemo(
+    () => ({
+      occupants: settings.perfOccupancy,
+      detection: [settings.perfDetectionFromRun, settings.perfDetection],
+      alarm: settings.perfAlarm,
+      "pre-movement": [settings.perfPre1, settings.perfPre99, settings.perfMeasured],
+      "the share who never respond": settings.perfNoResponse,
+      "queues at doors": [settings.perfQueues, settings.perfOccupantArea],
+      criterion: settings.perfCriterion,
+      "the case with an exit blocked": settings.perfBlockedExit,
+      walls: settings.useWalls,
+      exits: planExitNodes(),
+      storeys: levels,
+    }),
+    [
+      settings.perfOccupancy, settings.perfDetectionFromRun, settings.perfDetection, settings.perfAlarm, settings.perfPre1, settings.perfPre99, settings.perfMeasured,
+      settings.perfNoResponse, settings.perfQueues, settings.perfOccupantArea, settings.perfCriterion, settings.perfBlockedExit, settings.useWalls, planExitNodes, levels,
+    ],
+  );
+  const planChanged = changedSince(forecastPlan.inputs, planSettings(settings)).length > 0;
+  const perfChanged = perf ? changedSince(perfState.made, perfInputs) : [];
+  const perfStale = perf ? changedText([...perfChanged, ...(planChanged ? ["the plan's settings"] : [])], planChanged ? "Plan again, then check again." : "Check again.") : "";
+  // For the summary and the describer: only a check made with what is set now.
+  const perfNow = perfStale ? null : perf;
   // The exits people leaving and the slime mould use: every exit out of the
   // building (the picked one only where the model marks none), or, for people
   // leaving when asked (crowdExits "picked"), the exit picked. Not the plan's
@@ -3036,14 +3119,15 @@ export default function App() {
   // it (settings.crowdWithFire): a Flamescapes frame's own time, else steps
   // times seconds a step; between steps it runs on at the playback's pace.
   const fireClockRef = useRef({ t: 0, dt: 0, at: 0, delay: 1, running: false, active: false, endedAt: 0 });
+  const secondsPerStep = fire.zone?.frameSeconds ?? startedWith(fire, null, { settings }).settings.forecastSecondsPerStep;
   useEffect(() => {
     const c = fireClockRef.current;
-    const frames = isFlamescapes(fire.model) ? combustionRef.current?.frames : null;
-    const dt = frames ? frames[0]?.time ?? 0 : settings.forecastSecondsPerStep;
+    const frames = isFlamescapes(fire.model) ? playingRunRef.current?.frames : null;
+    const dt = frames ? frames[0]?.time ?? 0 : secondsPerStep;
     const t = frames ? frames[fire.step]?.time ?? (frames.length ? frames.at(-1).time : 0) : fire.step * dt;
     const now = performance.now();
     Object.assign(c, { t, dt, at: now, delay: Math.max(1, settings.fireDelayMs), active: fire.running || fire.step > 0, endedAt: c.running && !fire.running ? now : c.endedAt, running: fire.running });
-  }, [fire.step, fire.running, fire.model, settings.forecastSecondsPerStep, settings.fireDelayMs]);
+  }, [fire.step, fire.running, fire.model, secondsPerStep, settings.fireDelayMs]);
   const crowdNow = useCallback(() => {
     const c = crowdClockRef.current;
     const f = fireClockRef.current;
@@ -3076,7 +3160,6 @@ export default function App() {
     async ({ preview = false } = {}) => {
       if (!modelInfo || runBusy || studio.graphBusy) return;
       setRunBusy(true);
-      setRunPreview(Boolean(preview));
       try {
         let activeGraph = graph;
         if (!activeGraph) {
@@ -3109,24 +3192,9 @@ export default function App() {
           : floorLevels(geometryRef.current?.floors || [], activeGraph.upAxis || settings.upAxis, {
               stairs: geometryRef.current?.stairs,
             });
-        // Automatic travel-distance code check with unified Sprinklers flag (Q1)
-        try {
-          const out = new Set(activeExits?.final || []);
-          const outItems = new Set((activeGraph.doors || []).filter((d) => out.has(d.node)).map((d) => d.itemId));
-          const codeResult = codeCheck(activeGraph, {
-            exits: activeExits?.final || [],
-            levels: activeLevels,
-            exitDoors: (studio.semantics?.doors || []).filter((d) => outItems.has(d.id)),
-            sprinklered: Boolean(settings.sprinklers),
-            useWalls: settings.useWalls,
-            streetElevation: activeExits?.streetElevation ?? null,
-            doubtfulExits: activeExits?.doubtful || [],
-          });
-          setCodeState({ result: codeResult, graph: activeGraph, shown: false });
-          markUsed("codeCheck");
-        } catch (error) {
-          console.warn("Automatic code check skipped", error);
-        }
+        // The code check too, for this graph from now on (codeMade above).
+        setCodeState({ graph: activeGraph, shown: false, by: "run" });
+        markUsed("codeCheck");
 
         // Enable crowd automatically on this graph without the graph-change effect resetting it,
         // linked to the fire: people keep its clock and avoid where it makes the air untenable
@@ -3161,7 +3229,6 @@ export default function App() {
       ignition.candidates,
       settings.useWalls,
       settings.straightenRoutes,
-      settings.sprinklers,
       settings.upAxis,
       levels,
       markFound,
@@ -3176,17 +3243,26 @@ export default function App() {
   // Egress with the fire: where and when it makes each place untenable, by
   // the planners' rule (core/forecast.js): a finished Flamescapes run's
   // frames, or the graph fire model's own forecast. Null without the fire.
-  const crowdRun = combustionRef.current;
+  const crowdRun = playingRunRef.current;
   // Not a run the health guard stopped: past its stop, nodes would read as safe.
   const crowdFlames = settings.crowdWithFire && isFlamescapes(fire.model) && crowdRun?.done && !crowdRun.failed && crowdRun.graph?.nodes === graphNodes && crowdRun.result && crowdRun.result.health?.ok !== false ? crowdRun : null;
-  const crowdGraphFire = settings.crowdWithFire && !isFlamescapes(fire.model) && fire.model !== "zone" && fire.step > 0 && points.fire && graph ? fire.model : null;
+  // A graph fire as it was started: its own place and settings, not the marker and the fields as they are now.
+  const graphFire = useMemo(() => {
+    const { fire: point, settings: s } = startedWith(fire, null, { fire: points.fire, settings });
+    return point ? { point, steps: s.fireMaxSteps, dt: s.forecastSecondsPerStep, threshold: s.untenableAbove, walls: s.useWalls } : null;
+  }, [fire, points.fire, settings]);
+  const crowdGraphFire = settings.crowdWithFire && !isFlamescapes(fire.model) && fire.model !== "zone" && fire.step > 0 && graphFire && graph ? fire.model : null;
+  const crowdZone = settings.crowdWithFire && fire.model === "zone" && fire.zone?.untenable.length * 3 === graphNodes?.length ? fire.zone : null;
   const crowdFireKey = crowdFlames
     ? ["flames", crowdFlames.key, settings.flamescapesUntenableC, settings.flamescapesSmoke, settings.flamescapesVisibility, settings.doseLimit, settings.doseForm]
     : crowdGraphFire
-      ? ["graph", crowdGraphFire, points.fire, settings.fireMaxSteps, settings.forecastSecondsPerStep, settings.untenableAbove]
-      : null;
-  const crowdKey =
-    settings.crowd && graph
+      ? ["graph", crowdGraphFire, graphFire]
+      : crowdZone
+        ? ["zone", crowdZone.key]
+        : null;
+  // What the walk is worked out from, also while it is not shown, so that the summary keeps a count that still holds.
+  const crowdInputs =
+    graph && (settings.crowd || crowdState.result)
       ? JSON.stringify([
           crowdExitNodes(),
           settings.perfOccupantArea,
@@ -3203,10 +3279,14 @@ export default function App() {
           settings.crowdSmokeSpeed,
           // The IFC's door widths may arrive after the graph: the walk is worked out again with them.
           (studio.semantics?.doors || []).length,
+          exits?.streetElevation ?? null,
         ])
       : null;
+  const crowdKey = settings.crowd ? crowdInputs : null;
   const crowdAvoiding = Boolean(crowdFireKey);
-  const crowdResult = crowdState.key === crowdKey && crowdState.nodes === graphNodes ? crowdState.result : null;
+  // Counted for these inputs, shown or not; the drawing and its panel only while shown.
+  const crowdCounted = crowdInputs && crowdState.key === crowdInputs && crowdState.nodes === graphNodes ? crowdState.result : null;
+  const crowdResult = settings.crowd ? crowdCounted : null;
   // The runner: down a stair on a loop, or the forecast's way out on its
   // timeline (when a plan was made on this graph; until then, the stair).
   const crowdPlanRoute = forecastPlan.result && forecastPlan.nodes === graph?.nodes ? forecastPlan.result.earliest : null;
@@ -3233,6 +3313,7 @@ export default function App() {
     // Corridors and stairs pass at most the SFPE flow for their width (core/crowd.js; off by default).
     passageFlow: settings.crowdPassageFlow,
     runs: settings.crowdRuns,
+    streetElevation: exits?.streetElevation ?? null,
     // Nobody starts on floor settled as outdoors (core/openFloor.js). Floor in no room that nothing settles
     // counts as indoors: left out, a model with rooms on one storey only emptied of everyone on the others.
     outdoors: () => exitEntrances(graph, { exits: buildingExitNodes(), levels, useWalls: settings.useWalls, streetElevation: exits?.streetElevation ?? null }).outdoor,
@@ -3247,14 +3328,14 @@ export default function App() {
       if (crowdGraphFire) {
         return buildForecast(graph, {
           model: crowdGraphFire,
-          seed: snap(graph, points.fire),
-          steps: settings.fireMaxSteps,
-          dt: settings.forecastSecondsPerStep,
-          threshold: settings.untenableAbove,
-          blocked: settings.useWalls ? graph.blocked : null,
+          seed: snap(graph, graphFire.point),
+          steps: graphFire.steps,
+          dt: graphFire.dt,
+          threshold: graphFire.threshold,
+          blocked: graphFire.walls ? graph.blocked : null,
         });
       }
-      return null;
+      return crowdZone;
     },
     // A Flamescapes run's visibility at head height, frame by frame, for the walking speed in
     // smoke (settings.crowdSmokeSpeed, off by default; a graph fire has no smoke of its own).
@@ -3276,7 +3357,7 @@ export default function App() {
       setCrowdState(done.state);
       return undefined;
     }
-    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, leaveAtExit, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf, outdoors: outdoorsOf } = crowdInputsRef.current;
+    const { exits: exitNodes, occupantArea, useWalls, departAfter, shelter, leaveAtExit, closes, smoke: smokeOf, choice, motion, runs, passageFlow, doorWidths: widthsOf, outdoors: outdoorsOf, streetElevation } = crowdInputsRef.current;
     let live = true;
     const finish = (state) => {
       if (!live) return;
@@ -3308,6 +3389,8 @@ export default function App() {
             passageFlow: Boolean(passageFlow),
             blocked: useWalls ? graph.blocked : null,
             start: [departAfter, departAfter + 10],
+            horizon: departAfter + WALK_LIMIT,
+            streetElevation,
             shelterArea: shelter > 0 ? shelter : Infinity,
             leaveAtExit: Boolean(leaveAtExit),
             closes: fire?.untenable ?? null,
@@ -3361,7 +3444,7 @@ export default function App() {
       return undefined;
     }
     const clock = crowdClockRef.current;
-    Object.assign(clock, { base: 0, since: performance.now(), playing: true, end: crowdResult.lastOut + 10 });
+    Object.assign(clock, { base: 0, since: performance.now(), playing: true, end: walkShown(crowdResult) + 10 });
     viewer.setCrowd?.(crowdResult, { style: settings.crowdStyle, clock: crowdNow });
     return () => viewer.setCrowd?.(null);
   }, [crowdResult, settings.crowdStyle, crowdNow]);
@@ -3418,7 +3501,7 @@ export default function App() {
   // run once it has finished, else the graph fire.
   const slimeFire = useCallback(() => {
     if (!graph) return null;
-    const run = combustionRef.current;
+    const run = playingRunRef.current;
     if (isFlamescapes(fire.model)) {
       if (!run?.done || run.failed || run.graph?.nodes !== graph.nodes || !run.result || run.result.health?.ok === false) return null;
       const frames = { ...stackFrames(run.frames, graph.nodes.length / 3), frameSeconds: run.result.frameSeconds };
@@ -3426,17 +3509,17 @@ export default function App() {
       // The run's own smoke: its visibility at head height, frame by frame.
       return { closes, smokeFrames: { K: frames.K, frameSeconds: frames.frameSeconds, vis: frames.vis } };
     }
-    if (fire.model === "zone" || !(fire.step > 0) || !points.fire) return null;
+    if (fire.model === "zone" || !(fire.step > 0) || !graphFire) return null;
     const closes = buildForecast(graph, {
       model: fire.model,
-      seed: snap(graph, points.fire),
-      steps: settings.fireMaxSteps,
-      dt: settings.forecastSecondsPerStep,
-      threshold: settings.untenableAbove,
-      blocked: settings.useWalls ? graph.blocked : null,
+      seed: snap(graph, graphFire.point),
+      steps: graphFire.steps,
+      dt: graphFire.dt,
+      threshold: graphFire.threshold,
+      blocked: graphFire.walls ? graph.blocked : null,
     }).untenable;
     return { closes, smokeFrames: null };
-  }, [graph, fire.model, fire.step, points.fire, settings]);
+  }, [graph, fire.model, fire.step, graphFire, settings]);
   const growSlime = useCallback(() => {
     if (!graph) return;
     const exits = buildingExitNodes();
@@ -3448,7 +3531,7 @@ export default function App() {
     const fireNow = withFire ? slimeFire() : null;
     const closes = fireNow?.closes ?? null;
     if (withFire && !closes) {
-      const run = combustionRef.current;
+      const run = playingRunRef.current;
       let why = "Run a fire first.";
       if (isFlamescapes(fire.model)) {
         if (run && !run.done) why = "The fire run is still computing: wait for it to finish.";
@@ -3475,6 +3558,8 @@ export default function App() {
         visibilityLimit: settings.flamescapesVisibility,
         blocked: settings.useWalls && graph.blocked ? graph.blocked.slice() : null,
         fire: settings.slimeFire === "hard" ? "hard" : "soft",
+        // For the places its way out crosses after they have closed.
+        walkSpeed: settings.walkSpeed,
         // For the bottlenecks and the dead ends.
         occupantArea: settings.perfOccupantArea,
         doorWidth: slimeDoorWidths(graph, studio.semantics),
@@ -3491,7 +3576,7 @@ export default function App() {
         if (!isCancelled(error)) setSlimeState((s) => (s.nodes === nodes ? { ...s, busy: false, error: error?.message || String(error) } : s));
       },
     );
-  }, [graph, buildingExitNodes, points.start, settings.slimeFire, settings.useWalls, settings.perfOccupantArea, settings.codeSprinklered, settings.flamescapesVisibility, studio.semantics, slimeFire, fire.model, fire.step, points.fire, toast]);
+  }, [graph, buildingExitNodes, points.start, settings.slimeFire, settings.useWalls, settings.perfOccupantArea, settings.codeSprinklered, settings.flamescapesVisibility, settings.walkSpeed, studio.semantics, slimeFire, fire.model, fire.step, points.fire, toast]);
   const clearSlime = useCallback(() => setSlimeState(SLIME_NONE), []);
   // The weights on the graph, slime yellow, and the route along the tubes.
   useEffect(() => {
@@ -3548,15 +3633,29 @@ export default function App() {
   const [egressState, setEgressState] = useState({ nodes: null, result: null, fine: null, busy: null, error: null });
   const egressRef = useRef(null);
   const egress = egressState.nodes === graphNodes && graphNodes ? egressState : { nodes: null, result: null, fine: null, busy: null, error: null };
+  // What they are worked out with, kept with each (core/madeWith.js): seconds of work, so not made again by themselves.
+  const egressInputs = {
+    sprinklers: settings.codeSprinklered,
+    walls: settings.useWalls,
+    "floor area per occupant": settings.perfOccupantArea,
+    exits: buildingExitNodes(),
+    storeys: levels,
+    "the IFC's doors": (studio.semantics?.doors || []).length,
+  };
+  const auditInputs = { profile: settings.accessProfile, ...egressInputs };
+  const egressStale = mapStale(egress, egressInputs);
+  const auditStale = egress.fine ? changedText(changedSince(egress.fine.made, auditInputs), "Audit again.") : "";
   // The slime's desire lines against the egress map's shortest walks, once
   // both have been made on the graph on screen (core/egressCompare.js; the
   // reasons in wiki/research/egress-vs-slime-2026-11-12.md): a few graph
   // passes on the main thread, only then. For a slime grown with no fire, as
   // the note measured it; a fire is another reason for them to part.
   const slimeCompare = useMemo(
-    () => (slime.result && egress.result && !slime.result.fire ? compareEgressSlime(graph, egress.result, slime.result) : null),
-    [graph, slime.result, egress.result],
+    () => (slime.result && egress.result && !slime.result.fire ? compareEgressSlime(graph, egress.result, slime.result, { useWalls: settings.useWalls }) : null),
+    [graph, slime.result, egress.result, settings.useWalls],
   );
+  const egressInputsRef = useRef(null);
+  egressInputsRef.current = { map: egressInputs, fine: auditInputs };
   const runEgress = useCallback(
     (kind) => {
       if (!graph) return;
@@ -3574,6 +3673,7 @@ export default function App() {
         return;
       }
       const nodes = graph.nodes;
+      const made = egressInputsRef.current;
       setEgressState((s) => ({ ...(s.nodes === nodes ? s : { result: null, fine: null }), nodes, busy: kind, error: null }));
       const names = (studio.semantics?.spaces || []).map((sp) => [sp.id, sp.longName || sp.name]);
       const doorNames = {};
@@ -3583,7 +3683,8 @@ export default function App() {
       }
       const limit = settings.codeSprinklered ? EGRESS_B.travel.sprinklered : EGRESS_B.travel.unsprinklered;
       const doorMeta = accessDoorWidthMeta(graph, studio.semantics);
-      const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice() }));
+      // `trueRoof`: only a true roof limits the headroom, not a ceiling or a roof-named slab.
+      const clone = (meshes) => (meshes || []).map((m) => ({ itemId: m.itemId, positions: m.positions.slice(), indices: m.indices.slice(), ...(m.trueRoof === false ? { trueRoof: false } : {}) }));
       const payload = {
         kind,
         graph: {
@@ -3597,6 +3698,11 @@ export default function App() {
           blocked: graph.blocked ? graph.blocked.slice() : null,
           // Where each doorway is and which way it faces: an exit closed in the sweep is shut across its opening.
           doors: graph.doors || null,
+          // For the audit: the stairs' widths, the lifts' outlines, and what the code check reads.
+          widths: graph.widths ? graph.widths.slice() : null,
+          assumed: graph.assumed ? graph.assumed.slice() : null,
+          cores: graph.cores || [],
+          lost: graph.lost || [],
           upAxis: graph.upAxis,
           spacing: graph.spacing,
           agentHeight: graph.agentHeight,
@@ -3606,6 +3712,7 @@ export default function App() {
           levels,
           useWalls: settings.useWalls,
           streetElevation: exits?.streetElevation ?? null,
+          doubtfulExits: exits?.doubtful || [],
           limit,
           sprinklered: Boolean(settings.codeSprinklered),
           occupantArea: settings.perfOccupantArea,
@@ -3641,12 +3748,13 @@ export default function App() {
             s.nodes !== nodes
               ? s
               : kind === "map"
-                ? { ...s, busy: null, result: { ...result, ms: performance.now() - t0 } }
+                ? { ...s, busy: null, made: made.map, result: { ...result, ms: performance.now() - t0 } }
                 : {
                     ...s,
                     busy: null,
+                    made: made.map,
                     result: { ...result.map, ms: result.map.ms },
-                    fine: { ...result, storeys: result.storeys.map((x) => ({ ...x, label: storeyLabel(x.level) })), profile: settings.accessProfile, ms: performance.now() - t0 },
+                    fine: { ...result, made: made.fine, storeys: result.storeys.map((x) => ({ ...x, label: storeyLabel(x.level) })), profile: settings.accessProfile, ms: performance.now() - t0 },
                   },
           ),
         (error) => {
@@ -3654,7 +3762,7 @@ export default function App() {
         },
       );
     },
-    [graph, buildingExitNodes, exits?.streetElevation, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
+    [graph, buildingExitNodes, exits?.streetElevation, exits?.doubtful, levels, levelShift, settings.useWalls, settings.codeSprinklered, settings.perfOccupantArea, settings.accessProfile, studio.semantics, toast],
   );
   const clearEgress = useCallback(() => setEgressState({ nodes: null, result: null, fine: null, busy: null, error: null }), []);
   // What the map draws, each layer when asked.
@@ -3678,13 +3786,14 @@ export default function App() {
       viewer.setMarkers?.("egressCritical", null);
     };
   }, [egress.result, settings.egressRoutes, settings.egressContours, settings.egressDeadEnds, settings.egressCritical]);
-  // The fine grid's walk, and the wheelchair audit, laid on the floors.
+  // The fine grid's walk, and the wheelchair audit while its card stands, laid on the floors.
+  const auditOld = Boolean(auditStale);
   useEffect(() => {
     const viewer = viewerRef.current;
     const f = egress.fine;
     if (!viewer || !f?.images?.length) return undefined;
     if (settings.egressFine) viewer.setFloorImages?.("egressFine", f.images.map((im) => ({ ...im, rgba: im.distance })));
-    if (settings.accessOverlay) {
+    if (settings.accessOverlay && !auditOld) {
       viewer.setFloorImages?.("accessAudit", f.images.map((im) => ({ ...im, rgba: im.access })), { lift: 0.06 });
       const issues = f.storeys.flatMap((s) => s.audit.issues).filter((i) => i.at && i.severity !== "low");
       viewer.setMarkers?.("accessIssues", issues.map((i) => i.at), { color: 0xb91c1c, sizes: issues.map((i) => (i.severity === "high" ? 1 : 0.7)) });
@@ -3694,16 +3803,17 @@ export default function App() {
       viewer.setFloorImages?.("accessAudit", null);
       viewer.setMarkers?.("accessIssues", null);
     };
-  }, [egress.fine, settings.egressFine, settings.accessOverlay]);
+  }, [egress.fine, settings.egressFine, settings.accessOverlay, auditOld]);
 
   // ------------------------------------------------------- heat map figure (split SVG / PNG)
 
   const buildHeatFigure = useCallback(() => {
-    const run0 = combustionRef.current;
-    const onGraph = Boolean(run0?.frames?.length && run0.graph?.nodes && run0.graph.nodes === graph?.nodes);
-    // Time in seconds where the run knows its frame length; the step otherwise.
-    const frameSeconds = onGraph ? run0.result?.frameSeconds ?? runHorizon(settings) / Math.max(1, run0.frames.length) : null;
-    const when = fire.step > 0 ? (frameSeconds ? `${Math.round(fire.step * frameSeconds)} s after ignition` : `step ${fire.step}`) : null;
+    // The PlumeGraph run only when it is the fire on screen, and on this graph: another fire model
+    // leaves the last run where it was, and its colours and clock are not this fire's.
+    const run = runShown(fire, playingRunRef.current, graph?.nodes);
+    // Time in seconds where the fire has a clock; the step otherwise.
+    const seconds = shownTime(fire, run);
+    const when = fire.step > 0 ? (seconds !== null ? `${Math.round(seconds)} s after ignition` : `step ${fire.step}`) : null;
     const solver = isFlamescapes(fire.model) ? "PlumeGraph" : fire.model === "zone" ? "two-zone model" : fire.model === "temperature" ? "graph temperature model" : fire.model;
     const caption = [file?.name, solver, when, new Date().toISOString().slice(0, 10)].filter(Boolean).join(" | ");
     const measureLabel =
@@ -3713,23 +3823,24 @@ export default function App() {
           ? "Gas temperature 1.8 m above each node's floor (°C)"
           : "Gas temperature at the graph's nodes (°C)";
     const title = [fire.model === "temperature" ? "Fire spread index" : fire.model === "zone" ? "Room gas temperature (two-zone model)" : "Gas temperature at head height", when].filter(Boolean).join(", ");
-    const fireNode = graph && points.fire ? snap(graph, points.fire) : null;
+    // Where this fire was started, not where the marker is now.
+    const burned = startedWith(fire, run, { fire: points.fire }).fire;
+    const fireNode = graph && burned ? snap(graph, burned) : null;
     // From the run, not from what the viewer last drew: a smoke, gas or index view, a stopped
     // playback or a rebuilt graph left the screen without a heat map though the run had one.
-    const run = combustionRef.current;
     let heat = null;
-    // Only a run on the graph on screen: after a model switch or a rebuilt graph an old run's nodes no longer match.
-    if (run?.frames?.length && run.graph?.nodes && run.graph.nodes === graph?.nodes) {
-      const frame = run.frames[Math.min(Math.max(fire.step || 0, 0), run.frames.length - 1)];
+    if (run) {
+      const frame = frameShown(fire, run);
       const temperatures = new Map();
       if (frame?.T) for (let i = 0; i < frame.T.length; i += 1) if (frame.T[i] > 21) temperatures.set(i, frame.T[i]);
       if (temperatures.size) heat = { temperatures, ambient: 20, peak: showRef.current?.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK };
-    } else if (temperatureRef.current?.size) {
-      heat = { temperatures: new Map(temperatureRef.current), ambient: 20, ...(fire.model === "zone" ? { peak: ZONE_COLOUR_PEAK } : {}) };
+    } else if (temperatureRef.current && anyWarm(temperatureRef.current)) {
+      heat = { temperatures: warmPlaces(temperatureRef.current, { cents: true }), ambient: 20, ...(fire.model === "zone" ? { peak: ZONE_COLOUR_PEAK } : {}) };
     }
-    const figure = viewerRef.current?.heatFigure(caption, { measureLabel, heat, title, fireNode });
+    // The panels are the app's storeys, so no floor is left out of the figure.
+    const figure = viewerRef.current?.heatFigure(caption, { measureLabel, heat, title, fireNode, ...(graph ? { storeyOf: storeysOf(graph, levels), levels: levels.slice().sort((a, b) => a - b), lift: graph.agentHeight || 0 } : {}) });
     if (!figure) {
-      const ran = Boolean((run?.frames?.length && run.graph?.nodes === graph?.nodes) || fire.step > 0);
+      const ran = Boolean(run || fire.step > 0);
       toast(
         ran
           ? "This run has no heat above ambient yet at this step, so there is no heat map to export. Move the playhead later and try again."
@@ -3739,7 +3850,7 @@ export default function App() {
       return null;
     }
     return figure;
-  }, [file?.name, fire.model, fire.step, graph, points.fire, settings, toast]);
+  }, [file?.name, fire, graph, levels, points.fire, toast]);
 
   const exportHeatSvg = useCallback(() => {
     const figure = buildHeatFigure();
@@ -3868,10 +3979,11 @@ export default function App() {
           if (!groups.has(r.linked)) groups.set(r.linked, []);
           groups.get(r.linked).push({ itemId: r.itemId, name: r.name, ifcClass: r.type, predefinedType: r.predefined });
         }
-        let found = 0;
+        let found = 0, others = 0;
         for (const [linked, list] of groups) {
           const records = E.extinguisherRecords(list);
           found += records.length;
+          others += records.excluded.length;
           const positions = (await viewer.positionsOf(records.map((r) => r.itemId), linked ? { linked } : {}).catch(() => null)) || new Map();
           for (const r of records) {
             const p = positions.get(r.itemId);
@@ -3879,16 +3991,22 @@ export default function App() {
           }
         }
         if (sites.length) note = `${sites.length} of ${found} in the IFC have a place`;
+        if (others) note = [note, `${others} more named after an extinguisher left out: a sign, a bracket, a hose reel or the like`].filter(Boolean).join("; ");
       }
       let source = sites.length ? "ifc" : "none";
       let laid = null;
       if (!sites.length && settings.extinguisherSource !== "ifc") {
-        laid = E.layoutExtinguishers(graph, { levels, hazard, exits: planExitNodes(), occupancy: occupancyGroup ?? undefined });
+        // The unit picked under "The unit used", where it has the class A rating the hazard asks for.
+        const picked = E.unitOf(settings.extinguisherUnit);
+        const rated = E.ratingFor(picked.rating, "A");
+        const least = E.EXTINGUISHER_HAZARDS[hazard].minRating.value;
+        laid = E.layoutExtinguishers(graph, { levels, hazard, exits: planExitNodes(), occupancy: occupancyGroup ?? undefined, rating: rated >= least ? rated : null });
+        if (rated < least) note = [note, `these places need units rated ${least}-A or more; the one chosen for the attempt, ${picked.label}, ${rated > 0 ? `is ${rated}-A` : "has no class A rating"}`].filter(Boolean).join("; ");
         sites = laid.sites.map((s) => ({ node: s.node, rating: s.rating }));
         source = "placed";
       }
       const check = sites.length || source === "none"
-        ? E.placementCheck(graph, sites.map((s) => ({ node: s.node, rating: s.rating ?? undefined })), { levels, hazard, occupancy: occupancyGroup ?? undefined })
+        ? E.placementCheck(graph, sites.map((s) => ({ node: s.node, rating: s.rating ?? undefined, agent: s.agent })), { levels, hazard, occupancy: occupancyGroup ?? undefined })
         : null;
       setExtinguisherState({ graph, plan: { source, sites, check, note, notes: laid?.notes || [], api: E }, busy: false });
       markUsed("extinguishers");
@@ -3896,7 +4014,7 @@ export default function App() {
       setExtinguisherState({ graph, plan: null, busy: false });
       reportError(error, "Placing extinguishers");
     }
-  }, [graph, levels, linkedAt, settings.extinguisherHazard, settings.extinguisherSource, occupancyGroup, planExitNodes, reportError, markUsed]);
+  }, [graph, levels, linkedAt, settings.extinguisherHazard, settings.extinguisherSource, settings.extinguisherUnit, occupancyGroup, planExitNodes, reportError, markUsed]);
   useEffect(() => {
     if (settings.extinguishers && graph) layOutExtinguishers();
   }, [settings.extinguishers, layOutExtinguishers, graph]);
@@ -3910,12 +4028,41 @@ export default function App() {
   // and the design pre-movement, to the nearest suitable unit and back to
   // attack it; judged on the fire's heat release when they start, from the
   // Flamescapes run, else a t-squared design fire (the two-zone settings).
-  const [attemptState, setAttemptState] = useState({ graph: null, result: null });
-  const extinguisherAttempt = attemptState.graph === graph ? attemptState.result : null;
+  const [attemptState, setAttemptState] = useState({ graph: null, result: null, made: null });
+  // After the alarm: detection as the performance check takes it, from the
+  // plan's run when asked and found, else the time typed; then the alarm and
+  // the median pre-movement. On seeing the fire: 30 s.
+  const attemptCue = useMemo(() => {
+    const plan = graph && forecastPlan.nodes === graph.nodes ? forecastPlan.result : null;
+    const detected = reportPages.planDetection(plan, { fromRun: settings.perfDetectionFromRun, typed: settings.perfDetection });
+    const median = Math.sqrt(Math.max(1, settings.perfPre1) * Math.max(1, settings.perfPre99));
+    const alarm = settings.extinguisherStart === "alarm";
+    return { plan, detected, median, alarm, tGo: alarm ? detected.seconds + settings.perfAlarm + median : 30 };
+  }, [graph, forecastPlan.nodes, forecastPlan.result, settings.perfDetectionFromRun, settings.perfDetection, settings.perfPre1, settings.perfPre99, settings.perfAlarm, settings.extinguisherStart]);
+  // What an attempt is judged on: kept with it, and compared with what it would be judged on now (core/madeWith.js).
+  const attemptRun = combustionRef.current && combustionRef.current.graph === graph && isFlamescapes(fireModel) && combustionRef.current.frames.length ? combustionRef.current : null;
+  const attemptInputs = {
+    "the fire's place": points.fire,
+    "what burns first": isFlamescapes(fireModel) ? settings.flamescapesClass : "A",
+    "the fire run": attemptRun ? [attemptRun.key, attemptRun.done] : [settings.zoneGrowth, settings.zonePeakKw],
+    "the unit": settings.extinguisherUnit,
+    "the user's training": settings.extinguisherTrained,
+    "when they set off": attemptCue.tGo,
+    "walking speed": settings.walkSpeed,
+    "the extinguishers": extinguisherPlan?.sites?.map((s) => [s.node, s.rating ?? null, s.agent ?? null]) ?? null,
+    exits: planExitNodes(),
+    walls: settings.useWalls,
+  };
+  const attemptMade = attemptState.graph === graph && attemptState.result ? attemptState : null;
+  const attemptStale = attemptMade ? changedText(changedSince(attemptMade.made, attemptInputs), "Try again.") : "";
+  const extinguisherAttempt = attemptMade ? { ...attemptMade.result, stale: attemptStale } : null;
+  const attemptInputsRef = useRef(null);
+  attemptInputsRef.current = attemptInputs;
   const runExtinguisherAttempt = useCallback(() => {
     if (!settings.extinguishers || !graph || !points.fire || !extinguisherPlan?.sites?.length) return;
     const E = extinguisherPlan.api;
     if (!E) return;
+    const made = attemptInputsRef.current;
     const fireNode = snap(graph, points.fire);
     const run = combustionRef.current;
     const frames = run && run.graph === graph && isFlamescapes(fireModel) ? run.frames : null;
@@ -3936,13 +4083,7 @@ export default function App() {
       source = design.text;
       hrrAt = design.hrrAt;
     }
-    // After the alarm: detection as the performance check takes it, from the
-    // plan's run when asked and found, else the time typed.
-    const plan = forecastPlan.nodes === graph.nodes ? forecastPlan.result : null;
-    const detected = reportPages.planDetection(plan, { fromRun: settings.perfDetectionFromRun, typed: settings.perfDetection });
-    const median = Math.sqrt(Math.max(1, settings.perfPre1) * Math.max(1, settings.perfPre99));
-    const alarm = settings.extinguisherStart === "alarm";
-    const tGo = alarm ? detected.seconds + settings.perfAlarm + median : 30;
+    const { plan, detected, median, alarm, tGo } = attemptCue;
     const start = alarm
       ? {
           detection: detected.seconds,
@@ -3972,12 +4113,12 @@ export default function App() {
         useWalls: settings.useWalls,
       });
       const late = out.times?.tS > horizon;
-      setAttemptState({ graph, result: { ...out, source, tGo, start, late, horizon } });
+      setAttemptState({ graph, made, result: { ...out, source, tGo, start, late, horizon, fireClass, unit: settings.extinguisherUnit } });
       markUsed("extinguisherAttempt");
     } catch (error) {
-      setAttemptState({ graph, result: { outcome: "cannot tell", reasons: [{ id: "error", status: "cannot tell", text: error.message }], source, tGo, start } });
+      setAttemptState({ graph, made, result: { outcome: "cannot tell", reasons: [{ id: "error", status: "cannot tell", text: error.message }], source, tGo, start } });
     }
-  }, [settings.extinguishers, settings.extinguisherStart, settings.extinguisherUnit, settings.extinguisherTrained, settings.zoneGrowth, settings.zonePeakKw, settings.perfPre1, settings.perfPre99, settings.perfDetection, settings.perfDetectionFromRun, settings.perfAlarm, settings.walkSpeed, settings.flamescapesClass, settings.useWalls, graph, points.fire, extinguisherPlan, fireModel, forecastPlan.nodes, forecastPlan.result, planExitNodes, markUsed]);
+  }, [settings.extinguishers, settings.extinguisherUnit, settings.extinguisherTrained, settings.zoneGrowth, settings.zonePeakKw, settings.perfAlarm, settings.walkSpeed, settings.flamescapesClass, settings.useWalls, graph, points.fire, extinguisherPlan, fireModel, attemptCue, planExitNodes, markUsed]);
 
   // A report entry's name: the fire's storey and how it was placed, and the model.
   const fireLabel = useCallback(
@@ -4029,11 +4170,15 @@ export default function App() {
         blockedAsked: settings.perfBlockedExit,
         // A plan to the picked exit alone says nothing of the building's others.
         pickedOnly: buildingExitNodes().some((e) => !planExits.includes(e)),
+        // The doors that may lead out or may not: a place that fails only without them cannot be told.
+        unsure: maybeExitNodes.length ? { nodes: maybeExitNodes, why: doubtfulText(exits.doubtful) } : null,
         // Places a clipped fire run did not cover never pass (core/fireCoverage.js).
-        outside: plan.coverage?.clipped ? (plan.coverage.outside ?? null) : null,
+        outside: plan.coverage?.outside ?? null,
+        // Nor any place on a run that lost much of its smoke (core/smokeBudget.js).
+        doubt: smokeDoubt(plan.smoke),
       };
     },
-    [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs, buildingExitNodes],
+    [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs, buildingExitNodes, exits, maybeExitNodes],
   );
   /** A plan's cases into the report, replacing an entry for the same plan. */
   const addToReport = useCallback(
@@ -4047,18 +4192,25 @@ export default function App() {
   const runPerformanceCheck = useCallback(async () => {
     const plan = forecastPlan.result;
     if (!graph || !deadlines || !plan) return;
+    const other = otherCase(forecastPlan.inputs, settings);
+    if (other) {
+      toast(other, { title: "No check made", variant: "warning" });
+      return;
+    }
     try {
-      const [{ performanceCheck }, presets, report] = await loadPerf();
+      const [{ performanceCheck, DOOR_FLOW }, presets, report] = await loadPerf();
       const { detectionFrom, ...opts } = perfCase(presets, plan, planExitNodes());
       const cases = report.planCases(performanceCheck, graph, plan, opts);
-      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit, coverage: coverageText(plan.coverage) };
-      setPerfState({ result, plan });
-      addToReport({ plan, ...fireLabel(points.fire ? snap(graph, points.fire) : -1, "as planned"), detectionFrom, cases, coverage: coverageText(plan.coverage) });
+      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit, unsure: opts.unsure?.why ?? null, coverage: coverageText(plan.coverage), doubt: opts.doubt };
+      setPerfState({ result, plan, made: perfInputs });
+      // The page the report gives of this check's inputs: with it, not read at the download.
+      const inputs = report.checkInputs(settings, presets, { ...forecastPlan.inputs, doorFlow: DOOR_FLOW, doorWidth: EGRESS_B.doorWidth.value, exits: planExitsUsed });
+      addToReport({ plan, ...fireLabel(points.fire ? snap(graph, points.fire) : -1, "as planned"), detectionFrom, cases, coverage: coverageText(plan.coverage), inputs });
       markUsed("performanceCheck");
     } catch (error) {
       reportError(error, "Performance check");
     }
-  }, [graph, deadlines, forecastPlan.result, perfCase, planExitNodes, points.fire, fireLabel, addToReport, settings.perfBlockedExit, reportError, markUsed]);
+  }, [graph, deadlines, forecastPlan.result, forecastPlan.inputs, perfCase, perfInputs, planExitNodes, planExitsUsed, points.fire, fireLabel, addToReport, settings, toast, reportError, markUsed]);
 
   // More fires for the report, with a graph or two-zone fire (a Flamescapes
   // run takes minutes a fire: move the fire and plan again instead): on each
@@ -4075,7 +4227,8 @@ export default function App() {
     }
     let batchGen = null;
     try {
-      const [{ performanceCheck, walkToExit }, presets, report] = await loadPerf();
+      const [{ performanceCheck, walkToExit, DOOR_FLOW }, presets, report] = await loadPerf();
+      const inputs = report.checkInputs(settings, presets, { ...settings, doorFlow: DOOR_FLOW, doorWidth: EGRESS_B.doorWidth.value, exits: planExitsUsed });
       const storeyOf = storeysOf(graph, levels);
       const kinds = graph.kinds || new Uint8Array(graph.nodes.length / 3);
       // Metres, at 1 m/s.
@@ -4117,6 +4270,7 @@ export default function App() {
             useWalls: settings.useWalls,
             withMap: true,
             blockNearExit: settings.perfBlockedExit,
+            maybeExits: maybeExitNodes,
             zone: zone?.zone,
           },
           zone?.transfers || [],
@@ -4124,7 +4278,7 @@ export default function App() {
         );
         if (perfBatchStopRef.current || perfBatchGenRef.current !== batchGen) break;
         const { detectionFrom, ...opts } = perfCase(presets, plan, exitNodes);
-        addToReport({ plan, ...fireLabel(origin.node, origin.how), detectionFrom, cases: report.planCases(performanceCheck, graph, plan, opts) });
+        addToReport({ plan, ...fireLabel(origin.node, origin.how), detectionFrom, cases: report.planCases(performanceCheck, graph, plan, opts), inputs });
         setPerfBatch({ done: i + 1, total: chosen.length });
       }
       if (!perfBatchStopRef.current && perfBatchGenRef.current === batchGen) markUsed("performanceFires");
@@ -4133,7 +4287,7 @@ export default function App() {
     } finally {
       if (perfBatchGenRef.current === batchGen) setPerfBatch(null);
     }
-  }, [graph, fireModel, planExitNodes, perfBatch, settings, levels, points.start, zoneInputs, forecastJob, perfCase, fireLabel, addToReport, toast, reportError, markUsed]);
+  }, [graph, fireModel, planExitNodes, planExitsUsed, maybeExitNodes, perfBatch, settings, levels, points.start, zoneInputs, forecastJob, perfCase, fireLabel, addToReport, toast, reportError, markUsed]);
   const stopPerfFires = useCallback(() => {
     perfBatchGenRef.current += 1;
     perfBatchStopRef.current = true;
@@ -4145,40 +4299,14 @@ export default function App() {
 
   // The report as a standalone HTML page: every fire and case, the inputs
   // with their sources, and what the check does not show.
-  const downloadPerfReport = useCallback(async () => {
+  const downloadPerfReport = useCallback(() => {
     if (!perfReport.length) return;
     try {
-      const [{ DOOR_FLOW }, presets, report] = await loadPerf();
-      const preset = presets.presetOf(settings.perfOccupancy);
-      const criterion = presets.criterionOf(settings.perfCriterion);
-      const sensitivity = presets.criterionOf("sensitivity");
-      const measured = presets.measuredOf(settings.perfMeasured);
-      const detection = settings.perfDetectionFromRun
-        ? "From a PlumeGraph run: virtual smoke detectors under the ceiling, 7.0 m from the fire or as far as its room allows, at an optical density of 0.097 per metre (runs kept from before read it at head height); with other fire models the time set"
-        : `${settings.perfDetection} s after ignition, as set`;
+      const report = reportPages;
       const meta = {
         title: "Performance-based egress report",
         model: file?.name ? `Model: ${file.name}` : "Model",
         date: new Date().toLocaleString(),
-        inputs: [
-          ["Occupants", preset.label, preset.source],
-          ["Occupant load", `${settings.perfOccupantArea} m² of walkable floor per occupant`, preset.load],
-          ["Detection", detection, "NZ C/VM2 2nd edition (2025) Table 3.2.2.2"],
-          ["Alarm", `${settings.perfAlarm} s after detection`, "C/VM2 3.3.1.1 and ABCB FSVM 1.1.3 (30 s); SFEG 2025 4.2 (120 s for a staged alarm)"],
-          ["Pre-movement, design", `${settings.perfPre1} s and ${settings.perfPre99} s at the 1st and 99th percentiles, a log-normal through both`, preset.source],
-          ["Pre-movement, measured (beside)", measured ? `${measured.label}: a Weibull of scale ${measured.scale} s and shape ${measured.shape}` : "none", measured?.source || ""],
-          ["Never respond", `${settings.perfNoResponse} %`, presets.NO_RESPONSE_SOURCE],
-          [
-            "Queues at doors",
-            settings.perfQueues
-              ? `On: ${DOOR_FLOW.toFixed(2)} persons a second per metre of effective width (the clear width less 0.15 m a side); doors with no width in the IFC at ${EGRESS_B.doorWidth.value} m; everyone walks to the nearest exit with no fire`
-              : "Off",
-            "C/VM2 3.5.3, after the SFPE hydraulic model",
-          ],
-          ["Criterion", criterion.label, criterion.source],
-          ["Sensitivity cases", sensitivity.label, sensitivity.source],
-          ["Tenability", `ISO 13571 fractional effective dose up to ${settings.doseLimit}${settings.doseForm === "purser" ? " (with a PlumeGraph fire, the asphyxiant dose in the form FDS uses, after Purser)" : ""}; walking at ${settings.walkSpeed} m/s`, "The forecast's settings (Simulate step)"],
-        ],
         limits: [
           "The fire models are not validated for engineering use: the results rank places and times under the model, not a compliance demonstration.",
           "The deadline map gives each place the best route with foresight of the fire; the queues send everyone to the nearest exit with no fire; walking is not slowed by smoke and every occupant walks at one speed.",
@@ -4199,24 +4327,33 @@ export default function App() {
     } catch (error) {
       reportError(error, "Downloading the report");
     }
-  }, [perfReport, settings, file, reportError]);
+  }, [perfReport, file, reportError]);
+  // Distance to spare against the limit: red at or over it, yellow well within it.
+  const drawTravel = useCallback(
+    (result) => {
+      const spare = Array.from(result.travel, (d) => (Number.isFinite(d) ? result.limit - d : -Infinity));
+      viewerRef.current?.setDeadlines(spare, { max: result.limit });
+      colours.set("travel");
+    },
+    [colours],
+  );
+  // Drawn again when the check is worked out again.
+  useEffect(() => {
+    if (code.result && colours.get() === "travel") drawTravel(code.result);
+  }, [code.result, colours, drawTravel]);
   const showTravel = useCallback(
     (on) => {
       const viewer = viewerRef.current;
       const result = code.result;
       if (!viewer || !result) return;
-      if (on) {
-        // Distance to spare against the limit: red at or over it, yellow well within it.
-        const spare = Array.from(result.travel, (d) => (Number.isFinite(d) ? result.limit - d : -Infinity));
-        viewer.setDeadlines(spare, { max: result.limit });
-        colours.set("travel");
-      } else {
+      if (on) drawTravel(result);
+      else {
         viewer.setDeadlines(null);
         colours.set(null);
       }
       setCodeState((c) => ({ ...c, shown: on }));
     },
-    [code.result, colours],
+    [code.result, colours, drawTravel],
   );
 
   // ------------------------------------------------- describe this model
@@ -4258,6 +4395,8 @@ export default function App() {
       return null;
     }
   }, [describeOpen, graph, code.result, exits, levels, settings.codeSprinklered, settings.useWalls]);
+  // The record of the run on screen: a plan may have made a newer one, whose card is fire.combustion.
+  const fireInfo = playingRunRef.current && combustionRef.current && playingRunRef.current !== combustionRef.current ? (playingRunRef.current.card ?? null) : fire.combustion;
   const describeFactsText = useMemo(
     () =>
       describeFacts({
@@ -4273,7 +4412,7 @@ export default function App() {
         nearerExit,
         walkSpeed: settings.walkSpeed,
         fire,
-        combustion: fire.combustion,
+        combustion: fireInfo,
         plan: forecastPlan?.result ? forecastPlan : null,
         rl: rl.result,
         crowd: crowdResult
@@ -4289,7 +4428,7 @@ export default function App() {
             }
           : null,
         slime: slime.result,
-        perf,
+        perf: perfNow,
         sprinklers: settings.sprinklers ? sprinklerPlan : null,
         systems: settings.suppressionSystems ? systemsPlan : null,
         extinguishers: settings.extinguishers ? extinguisherPlan : null,
@@ -4307,6 +4446,7 @@ export default function App() {
       nearerExit,
       settings.walkSpeed,
       fire,
+      fireInfo,
       forecastPlan,
       rl.result,
       crowdResult,
@@ -4318,7 +4458,7 @@ export default function App() {
       settings.crowdPassageFlow,
       crowdState.runs,
       slime.result,
-      perf,
+      perfNow,
       settings.sprinklers,
       sprinklerPlan,
       settings.suppressionSystems,
@@ -4380,11 +4520,14 @@ export default function App() {
     if (guided || !modelInfo || fdsReady || settings.flamescapesSource !== "fds") return;
     setSettings({ flamescapesSource: "solver" });
   }, [guided, modelInfo, fdsReady, settings.flamescapesSource, setSettings]);
-  // The settings the run changes, as they were before it (key: value), given
-  // back when it is stopped, closed or left for the guided runs: a run used
-  // to leave its fire, doors and people set for the user's next model. Kept
-  // in the browser too, so a reload mid-run gives them back (useStudio.js).
+  // The settings the run changes, as they were before it and as it set them
+  // ({key: {was, set}}), given back when it is stopped, closed or left for the
+  // guided runs, but for those the user has changed since: a run used to
+  // leave its fire, doors and people set for the user's next model. Kept in
+  // the browser too, so a reload mid-run gives them back (useStudio.js).
   const guidedBeforeRef = useRef(null);
+  const settingsNowRef = useRef(settings);
+  settingsNowRef.current = settings;
   const startGuided = useCallback((run) => {
     guidedBeforeRef.current = {};
     keepGuidedBefore(null);
@@ -4394,7 +4537,7 @@ export default function App() {
   const guidedSet = (patch) => {
     const before = guidedBeforeRef.current;
     if (before) {
-      for (const key of Object.keys(patch)) if (!(key in before)) before[key] = settings[key];
+      for (const [key, set] of Object.entries(patch)) before[key] = { was: key in before ? before[key].was : settings[key], set };
       keepGuidedBefore(withoutSessionOnly(before));
     }
     setSettings(patch);
@@ -4408,7 +4551,8 @@ export default function App() {
     const before = guidedBeforeRef.current;
     guidedBeforeRef.current = null;
     keepGuidedBefore(null);
-    if (before && Object.keys(before).length) setSettings(before);
+    const back = settingsBack(before, settingsNowRef.current);
+    if (Object.keys(back).length) setSettings(back);
   }, [closeLatest, setSettings]);
   // Playing: not yet done or stopped. While it plays its card's Stop is the
   // one Stop (the playback's and the panel's are not shown), and it ends a
@@ -4419,6 +4563,22 @@ export default function App() {
     if (guidedPlaying && (fire.running || fire.starting)) stopFire();
     endGuided();
   }, [guidedPlaying, fire.running, fire.starting, stopFire, endGuided]);
+  // The user opens a file or an example of their own: a guided run on screen ends first, its settings
+  // given back, or it would go on by itself on their model. The run's own example goes to openExample.
+  const openOwnFile = useCallback(
+    (chosen) => {
+      if (guided) stopGuided();
+      return handleFile(chosen);
+    },
+    [guided, stopGuided, handleFile],
+  );
+  const openOwnExample = useCallback(
+    (entry) => {
+      if (guided) stopGuided();
+      return openExample(entry);
+    },
+    [guided, stopGuided, openExample],
+  );
   // A stage whose result is on screen goes on after the hold; on a phone, at Next.
   const nextGuided = useCallback(() => {
     setGuided((g) => {
@@ -4646,22 +4806,26 @@ export default function App() {
     const storeys = (egress.fine?.storeys || []).filter((s) => s.audit?.rooms.onFoot > 0);
     return guidedHeadline(guidedDone, {
       route: path ? { found: path.found !== false, length: path.straight_length ?? path.length } : null,
-      crowd: crowdResult ? { people: crowdResult.people, lastOut: crowdResult.lastOut } : null,
-      reroute: dynamicPath ? { found: dynamicPath.found, step: dynamicPath.step, firstChange: dynamicPath.firstChange, clearBy: dynamicPath.clearBy } : null,
+      crowd: crowdResult ? { people: crowdResult.people, wanted: crowdResult.wanted, lastOut: crowdResult.lastOut, inside: crowdResult.inside } : null,
+      reroute: dynamicPath ? { found: dynamicPath.found, step: dynamicPath.step, firstChange: dynamicPath.firstChange, clearBy: dynamicPath.clearBy, lostAt: dynamicPath.lostAt, safeBy: dynamicPath.safeBy } : null,
       combustion: fire.combustion
         ? {
             peak: fire.combustion.peak ?? 0,
             detectedAt: fire.combustion.detectedAt,
+            // None in an FDS replay, which carries no detectors at all.
+            detectors: fire.combustion.imported ? null : fire.combustion.detectors,
+            // Undefined where the run holds no reading of its sprinklers; null where none opened.
             firstSprinkler: fire.combustion.sprinklers?.first,
             // The run card's one line (core/calibrationStatus.js).
             verdict: fire.combustion.cell > 0 ? validationVerdict(fire.combustion.cell, { peakKW: fire.combustion.peak ?? null, horizon: fire.combustion.horizon ?? null }) : null,
           }
         : null,
-      plan: plan ? { out: safe ? safe.arrival - depart : null, leave: plan.leaveBy?.good, leaveAtLeast: Boolean(plan.leaveBy?.horizon) } : null,
+      plan: plan ? { out: safe ? safe.arrival - depart : null, leave: plan.leaveBy?.good, leaveAtLeast: Boolean(plan.leaveBy?.horizon), noWay: plan.earliest ? null : noRouteText(plan).heading } : null,
       egress: egress.result
         ? {
             farthest: egress.result.summary.farthest,
-            deadEnds: egress.result.deadEnds?.corridors.length,
+            // None is claimed where no floor lies in a room to judge.
+            deadEnds: egress.result.deadEnds?.judged ? egress.result.deadEnds.corridors.length : undefined,
             byChair: storeys.reduce((n, s) => n + s.audit.rooms.byChair, 0),
             onFoot: storeys.reduce((n, s) => n + s.audit.rooms.onFoot, 0),
             cannotTell: storeys.reduce((n, s) => n + (s.audit.rooms.cannotTell || 0), 0),
@@ -4721,6 +4885,15 @@ export default function App() {
 
   // ------------------------------------------------- run again, in the view
 
+  // What has changed since the fire on screen was started, for any fire model (core/madeWith.js).
+  const fireChanged = useMemo(() => {
+    const started = fire.started;
+    if (!started || !graph) return [];
+    const plume = isFlamescapes(fire.model);
+    const keys = plume ? RUN_SETTINGS : fire.model === "zone" ? ZONE_FIRE_SETTINGS : GRAPH_FIRE_SETTINGS;
+    const inputs = (s, point) => fireInputs(s, { keys, point, length: plume ? runHorizon(s) : null });
+    return changedSince(inputs(started.settings, started.fire), inputs(settings, points.fire));
+  }, [fire.started, fire.model, graph, points.fire, settings]);
   // The Flamescapes fire started again with the settings as they are, as the
   // panel's Start fire starts it: offered in the view once a run has ended or
   // been stopped, not while one computes (a plan's or the repeat runs too), a
@@ -4739,12 +4912,8 @@ export default function App() {
       !guided &&
       !pickMode;
     if (!offered) return null;
-    const changed =
-      points.fire !== started.fire ||
-      runHorizon(settings) !== runHorizon(started.settings) ||
-      RUN_SETTINGS.some((key) => settings[key] !== started.settings[key]);
-    return { changed };
-  }, [fire.started, fire.model, fire.running, fire.starting, fire.combustion?.repeats?.status, graph, points.fire, fireModel, forecastPlan.busy, guided, pickMode, settings]);
+    return { changed: fireChanged.length > 0 };
+  }, [fire.started, fire.model, fire.running, fire.starting, fire.combustion?.repeats?.status, graph, points.fire, fireModel, forecastPlan.busy, guided, pickMode, fireChanged]);
 
   // ------------------------------------------------- hints
 
@@ -4885,6 +5054,9 @@ export default function App() {
           clipped: Boolean(run.info?.clipped),
           inGrid: Number.isFinite(done.inGrid) ? done.inGrid / Math.max(1, n) : null,
           domain: run.info?.domain ?? null,
+          unread: done.unread ?? null,
+          // How much of the smoke it made the run kept, for the plan card and the performance check.
+          smokeKept: done.smoke ?? null,
         };
       }
       const result = await forecastJob(
@@ -4906,6 +5078,7 @@ export default function App() {
           withMap: settings.showDeadlineMap,
           // A second map with the exit nearest the fire blocked, for the performance check.
           blockNearExit: settings.perfBlockedExit,
+          maybeExits: maybeExitNodes,
           zone: zone?.zone,
           frames,
         },
@@ -4915,13 +5088,14 @@ export default function App() {
       if (gen !== planGenRef.current) return;
       planRunningRef.current = false;
       // Which places the run did not cover, for the performance check.
-      if (result.coverage?.clipped) result.coverage.outside = outsideRun(graph.nodes, frames?.domain);
+      if (result.coverage) result.coverage.outside = unreadPlaces(graph.nodes.length / 3, frames?.unread) ?? (result.coverage.clipped ? outsideRun(graph.nodes, frames?.domain) : null);
+      result.smoke = frames?.smokeKept ?? null;
       // Tagged with the graph it was made on: it is drawn only on that graph.
       studio.setForecastPlan({ busy: false, result, nodes: graph.nodes, inputs });
       markUsed("plan");
       if (result.deadlines) {
-        let places = 0;
-        for (const d of result.deadlines) if (d === -Infinity) places += 1;
+        // The places the fire leaves no safe time, not those whose walk only outlasts the forecast.
+        const places = result.tooLate;
         if (places > 0) markFound("no-safe-time", { places });
       }
       // The plan's routes take the place of the others on screen, and their
@@ -4944,10 +5118,8 @@ export default function App() {
       viewer?.setRoutes(routes);
       showPlanRoutes(routes.length > 0);
       if (!result.earliest) {
-        toast("No route reaches the exit before the fire closes it, within the forecast.", {
-          title: "No safe route",
-          variant: "warning",
-        });
+        const { heading, text } = noRouteText(result);
+        toast(text, { title: heading, variant: "warning" });
       }
     } catch (error) {
       // Overtaken: a newer request or a change owns the state.
@@ -4958,7 +5130,7 @@ export default function App() {
       studio.setForecastPlan(NO_PLAN);
       if (!isCancelled(error)) reportError(error, "Planning with the forecast failed");
     }
-  }, [graph, points, settings, studio, exits, forecastJob, pointsOf, toast, reportError, showPlanRoutes, fireModel, zoneInputs, suppressionFor, runCombustion, markFound, markUsed]);
+  }, [graph, points, settings, studio, exits, maybeExitNodes, forecastJob, pointsOf, toast, reportError, showPlanRoutes, fireModel, zoneInputs, suppressionFor, runCombustion, markFound, markUsed]);
 
   // A Flamescapes run belongs to the graph it was made on: a new graph ends
   // it and lets its frames go.
@@ -5112,6 +5284,8 @@ export default function App() {
         } catch {
           throw new Error("That file is not valid JSON.");
         }
+        // As it is sent: without the spaces and line breaks of the file.
+        fitsServer(JSON.stringify(parsed), studio.capabilities?.limits?.max_topology_mib, "Export a smaller part of the model.");
         const payload = await legacyApi.uploadTopology(parsed);
         if (!payload?.vertices || !payload?.faces) {
           throw new Error("The backend returned an unexpected topology shape.");
@@ -5127,7 +5301,7 @@ export default function App() {
         setTopologyBusy(false);
       }
     },
-    [reportError, toast],
+    [reportError, studio.capabilities, toast],
   );
 
   const processIfcOnServer = useCallback(
@@ -5135,6 +5309,7 @@ export default function App() {
       setTopologyBusy(true);
       setTopologySelection(null);
       try {
+        fitsServer(ifcFile.size, studio.capabilities?.limits?.max_upload_mib, "Open IFC has no such limit: it runs in the browser.");
         const payload = await legacyApi.uploadIfc(ifcFile, {
           includePath,
           tiltMin: topologyOptions.tiltMin,
@@ -5164,7 +5339,7 @@ export default function App() {
         setTopologyBusy(false);
       }
     },
-    [reportError, toast, topologyOptions],
+    [reportError, studio.capabilities, toast, topologyOptions],
   );
 
   const reprocessTopology = useCallback(() => {
@@ -5246,6 +5421,9 @@ export default function App() {
 
   // ----------------------------------------------------------------- legend
 
+  // A fire layer draws a cold door as cold floor, since the doors' amber is a
+  // colour of the heat scale; the smoke view's scale is grey, and it keeps them.
+  const doorsMarked = graphColours !== "fire" || (isFlamescapes(fire.model) && settings.flamescapesShow === "smoke");
   const legend = useMemo(() => {
     const items = [];
     // The deadline map recolours every link, so the graph's own colours are
@@ -5255,7 +5433,7 @@ export default function App() {
       if (graph.stats.stair_nodes) {
         items.push({ label: "Stairs", color: "var(--viz-stair)" });
       }
-      if (graph.stats.door_nodes) {
+      if (graph.stats.door_nodes && doorsMarked) {
         items.push({ label: "Doors", color: "var(--viz-door)" });
       }
       if (graph.stats.lift_nodes) {
@@ -5269,7 +5447,7 @@ export default function App() {
     if (points.start) items.push({ label: "Start", color: "var(--viz-start)", dot: true });
     if (points.exit) items.push({ label: "Exit", color: "var(--viz-exit)", dot: true });
     if (graph && exits?.final.length) {
-      items.push({ label: exits.finalSource ? "Exits out of the building (rings)" : "Exit doors (rings)", color: "var(--viz-exit)" });
+      items.push({ label: exits.finalSource ? "Exits out of the building (rings)" : "Exit doors (rings)", color: graphColours ? "var(--text-primary)" : "var(--viz-exit)" });
     }
     if (points.fire) items.push({ label: "Fire origin (spike)", color: "var(--viz-fire)", dot: true });
     // As drawn: with their switches and a Flamescapes model (core/suppressionView.js).
@@ -5311,6 +5489,7 @@ export default function App() {
     forecastPlan.result,
     planRoutesShown,
     graphColours,
+    doorsMarked,
     fire.model,
     settings.sprinklers,
     sprinklerPlan?.heads?.length,
@@ -5337,7 +5516,7 @@ export default function App() {
         <div className="header__group">
           {mode === "ifc" ? (
             <>
-              <FileButton accept=".ifc" onFile={handleFile} variant="primary" onIntent={warmImport}>
+              <FileButton accept=".ifc" onFile={openOwnFile} variant="primary" onIntent={warmImport}>
                 Open IFC
               </FileButton>
               {file && (
@@ -5485,7 +5664,7 @@ export default function App() {
             onReady={viewerGate.ready}
             onInitError={viewerGate.fail}
             onPick={handlePick}
-            onFile={handleFile}
+            onFile={openOwnFile}
             theme={theme}
             pickMode={pickMode}
             hasModel={Boolean(modelInfo)}
@@ -5496,7 +5675,8 @@ export default function App() {
             onSection={(index) => {
               setSection(index);
               const viewer = viewerRef.current;
-              viewer?.setSectionHeight(index === null ? null : levels[index] + SECTION_ABOVE_FLOOR);
+              const cut = index === null ? { height: null } : storeyCut(levels, index);
+              viewer?.setSectionHeight(cut.height, cut);
               // A cut is read in solid: ghosted, the cut walls show no section.
               if (index !== null && settings.modelAppearance !== "solid") setSettings({ modelAppearance: "solid" });
             }}
@@ -5514,7 +5694,7 @@ export default function App() {
                   }
                 : null
             }
-            fireSteps={fire.preview ? PREVIEW_PRESET.maxSteps : settings.fireMaxSteps}
+            fireSteps={fire.preview ? PREVIEW_PRESET.maxSteps : startedWith(fire, null, { settings }).settings.fireMaxSteps}
             // The legends follow the layer colouring the graph, which a fire
             // keeps after it ends (review M6).
             heatLegend={
@@ -5557,7 +5737,7 @@ export default function App() {
             onStopFire={stopFire}
             legend={legend}
             examples={examples}
-            onExample={openExample}
+            onExample={openOwnExample}
             onIntent={warmImport}
             guidedRuns={GUIDED_RUNS}
             onGuided={startGuided}
@@ -5691,15 +5871,15 @@ export default function App() {
                 <LoadPanel
                   studio={studio}
                   examples={examples}
-                  onFile={handleFile}
+                  onFile={openOwnFile}
                   onIntent={warmImport}
-                  onExample={openExample}
+                  onExample={openOwnExample}
                   onContinue={() => setTab("run")}
                   onClearCache={studio.purgeCache}
                   identification={identification}
                   onIdentify={identifyElements}
                   onIdentifyByShape={identifyByShape}
-                  onOpenRooms={handleFile}
+                  onOpenRooms={openOwnFile}
                   onExportRooms={exportLod1}
                   linked={{ list: linkedList, busy: linkedBusy }}
                   onAddLinked={addLinkedModel}
@@ -5752,7 +5932,7 @@ export default function App() {
                   onLayOutSystems={() => layOutSystems({ again: true })}
                   slime={slime}
                   slimeCompare={slimeCompare}
-                  slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(combustionRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
+                  slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(playingRunRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
                   onGrowSlime={growSlime}
                   onClearSlime={clearSlime}
                   pace={lastPace}
@@ -5777,7 +5957,8 @@ export default function App() {
                   exits={exits}
                   nearerExit={nearerExit}
                   fireFrames={playingRunRef.current?.frames || null}
-                  runPreview={runPreview}
+                  fireInfo={fireInfo}
+                  fireStale={fire.running ? "" : changedText(fireChanged, "Run again to use them.", "The fire shown was run with other settings.")}
                   onGoTo={setTab}
                   onStopFire={stopFire}
                   onNearestExit={nearestExit}
@@ -5788,6 +5969,7 @@ export default function App() {
                   onCodeCheck={runCodeCheck}
                   onShowTravel={showTravel}
                   perf={perf}
+                  perfStale={perfStale}
                   perfReady={Boolean(deadlines)}
                   onPerformanceCheck={runPerformanceCheck}
                   perfReport={perfReport}
@@ -5799,6 +5981,8 @@ export default function App() {
                   onClearPerfReport={clearPerfReport}
                   crowd={{
                     result: crowdResult,
+                    counted: crowdCounted,
+                    withFire: crowdAvoiding,
                     runs: crowdResult ? crowdState.runs : null,
                     runner: crowdResult ? crowdState.runner : null,
                     gpu: crowdResult ? viewerRef.current?.gpuName?.() : null,
@@ -5815,12 +5999,14 @@ export default function App() {
                   onPlayCrowd={playCrowd}
                   onRestartCrowd={restartCrowd}
                   egress={egress}
+                  egressStale={egressStale}
+                  auditStale={auditStale}
                   onMapEgress={() => runEgress("map")}
                   onMeasureFinely={() => runEgress("fine")}
                   onClearEgress={clearEgress}
                   slime={slime}
                   slimeCompare={slimeCompare}
-                  slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(combustionRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
+                  slimeFireReady={Boolean(graph) && (isFlamescapes(fire.model) ? Boolean(playingRunRef.current?.done) : fire.model !== "zone" && fire.step > 0)}
                   onGrowSlime={growSlime}
                   onClearSlime={clearSlime}
                   onExportHeatSvg={exportHeatSvg}

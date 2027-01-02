@@ -49,6 +49,7 @@
 
 import { DEFAULTS, NS, burnerHeat, createSolver, healthReadings, healthVerdict, porousRateTable, substepsFor, surfaceFloorOf, topology, ventLeakList, warmRaysOf, zoneState } from "./flamescapes.js";
 import { detectorChambers } from "./tenability.js";
+import { smokeBudget } from "./smokeBudget.js";
 
 /**
  * Item 19's uniforms for a step dt (plan 16.31, point 9): on or off, and the
@@ -61,7 +62,7 @@ function porousRateParams(P, dt) {
   return { porousRate: 1, porousE1: e[1], porousE2: e[2], porousPhi1: phi[1], porousPhi2: phi[2] };
 }
 import {
-  KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, withBurnerFlame, withDetectors, runScene as cpuRunScene,
+  KELVIN, ceilingDetectors, failedHealth, headCells, itemResult, itemSuppression, smokeCloud, sootInGas, sprinklerFrame, sprinklerResult, sprinklerRun, systemsFrame, systemsResult, systemsRun, unreadNodes, withBurnerFlame, withDetectors, runScene as cpuRunScene,
 } from "./flamescapesRun.js";
 import {
   AT, AT_FIELDS, B, CF, CF_FIELDS, CI, CI_FIELDS, CLAMP_SCALE, CTR, CTR_DET_SIZE, CTR_SIZE, HEAT_UNIT, KERNELS, MAX_FUELS, PARAMS, PARAM_BYTES, PARAM_SCALARS,
@@ -330,7 +331,9 @@ class GpuSim {
     red.leakDiv = red.zonePart + (this.zonesOn ? 3 * ZONE_BLOCKS * d.sealedN : 0);
     // Then, with surfaceRayStart, each block's share of what the rays carried beyond the grid (kernels.js radEmit).
     red.radOut = red.leakDiv + d.leakVentN;
-    red.size = red.radOut + (this.surfaceRaysOn ? this.nPart : 0);
+    // Then the run's soot made and gone out, a sum per cell each (kernels.js chemCell and densityBoundaries).
+    red.soot = red.radOut + (this.surfaceRaysOn ? this.nPart : 0);
+    red.size = red.soot + 2 * N;
     this.red = red;
     // With surfaceRayStart, the clamped deposits' count and J in `atom`, after the walls' deposits (kernels.js depositJ).
     this.radClampAt = AT_FIELDS * N + this.gsSlots + 2 * d.wallN;
@@ -471,6 +474,8 @@ class GpuSim {
       porousExchange: P.porousExchange > 0 ? 1 : 0,
       // Burn-out's last heat (flamescapes.js burnoutHeat, plan 16.33 item 18).
       burnoutHeat: P.burnoutHeat > 0 ? 1 : 0,
+      wetBelow: sim.wetBelow ? 1 : 0,
+      redSoot: red.soot,
       ...porousRateParams(P, P.dt),
     });
     this.writeParams();
@@ -1066,6 +1071,35 @@ class GpuSim {
     };
   }
 
+  /** The run's smoke (smokeBudget.js), from its fields and sums read back once, at its end. */
+  async readSmoke() {
+    const { device, buf, dims: d, sim } = this;
+    const N = d.N;
+    const parts = [[buf.Y, 0, NS * N], [buf.cf, CF.rho * N, N], [buf.ci, CI.kind * N, N], [buf.red, this.red.soot, 2 * N], ...(this.depositOn ? [[buf.snap, this.snapAt.dep, N]] : [])];
+    const staging = device.createBuffer({ label: "smoke budget", size: parts.reduce((a, [, , n]) => a + n, 0) * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = device.createCommandEncoder();
+    let o = 0;
+    for (const [from, at, n] of parts) {
+      enc.copyBufferToBuffer(from, at * 4, staging, o * 4, n * 4);
+      o += n;
+    }
+    device.queue.submit([enc.finish()]);
+    await staging.mapAsync(GPUMapMode.READ);
+    const bytes = staging.getMappedRange().slice(0);
+    staging.unmap();
+    staging.destroy();
+    const f = new Float32Array(bytes), at = (NS + 2) * N;
+    const sum = (from) => f.subarray(from, from + N).reduce((a, x) => a + x, 0);
+    // The item's own burner makes its soot with its heat (its record keeps the heat).
+    const b = sim.burner, item = b ? (b.released / b.stoich.heat) * b.stoich.soot : 0;
+    return smokeBudget({
+      made: sum(at) + item,
+      gas: sootInGas({ kind: new Uint32Array(bytes, (NS + 1) * N * 4, N), rho: f.subarray(NS * N, (NS + 1) * N), Y: f.subarray(0, NS * N) }, sim.V),
+      walls: this.depositOn ? sum(at + 2 * N) : 0,
+      left: sum(at + N),
+    });
+  }
+
   /** Resolves when the queued steps have run (for timing). */
   finish() {
     return this.device.queue.onSubmittedWorkDone();
@@ -1271,7 +1305,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   if (ctx.lost) return fallback("The GPU device was lost.");
   const sim = createSolver(scene, { contentsFuel: scene.fuels.contentsFuel, ignitionFuel: scene.fuels.ignitionFuel, embers, dt, seed: 1, ...solverOptions });
   if (!supported(sim)) return fallback("The GPU solver does not cover this scene.");
-  const cells = headCells(sim, nodes, { agentHeight, headHeight });
+  const cells = headCells(sim, nodes, { agentHeight, headHeight, sight: scene.sight });
   const n = cells.length;
   // The ceiling detectors are read with the nodes, after them, then the
   // flooded and foamed rooms' detectors, then a design-fire item's cells
@@ -1334,7 +1368,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   let itemBefore = 0;
   // Proposals A and B, as the CPU's runScene: each frame's steps cut by the
   // frame before's fastest gas, and each frame checked.
-  let speed = 0, mostSubsteps = 1, health = null, frames = K;
+  let speed = 0, mostSubsteps = 1, health = null, frames = K, made = null;
   try {
     for (let k = 0; k < K; k += 1) {
       const end = (k + 1) * frameSeconds;
@@ -1425,6 +1459,7 @@ async function runSceneGpu(ctx, scene, opts = {}) {
         smoke: frame.smoke,
       });
     }
+    if (!health) made = await gpu.readSmoke();
   } finally {
     gpu.destroy();
   }
@@ -1435,6 +1470,8 @@ async function runSceneGpu(ctx, scene, opts = {}) {
   const cut = (a, per) => (frames < K ? a.slice(0, frames * per) : a);
   const out = { n, K: frames, frameSeconds, horizon: frames * frameSeconds, hrr: cut(hrr, 1), stats, inGrid: cells.reduce((a, c) => a + (c >= 0 ? 1 : 0), 0), detectorDistance: detectors.distance, sprinklers };
   out.health = health || { ok: true, maxSpeed: +speed.toFixed(2), substeps: mostSubsteps };
+  if (scene.sight) out.unread = unreadNodes(cells);
+  if (made) out.smoke = made;
   // The GPU keeps no per-room tallies of what the agent or the foam stopped.
   if (sys) out.systems = systemsResult(sys, { cpu: false });
   const item = itemResult(sim);

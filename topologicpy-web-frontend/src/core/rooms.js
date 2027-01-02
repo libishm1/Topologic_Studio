@@ -39,6 +39,7 @@
  */
 import { axisIndex, horizontalAxes } from "./lattice.js";
 import { csr } from "./route.js";
+import { floorHeightAt, unevenFloor } from "./spaceFloors.js";
 
 /** A node is at a room's floor level within this many metres (spec section 1). */
 export const FLOOR_TOLERANCE = 0.5;
@@ -81,10 +82,25 @@ export function roomsFromSpaces(spaces, upAxis = "y") {
         if (p[o] > hi) hi = p[o];
       }
     }
-    const tris = [];
-    const edges = new Map();
+    let tris = [];
+    let edges = new Map();
     let area = 0;
+    let level = lo;
+    let heights = null;
     const vkey = (x, y) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`;
+    const take = (ax, ay, bx, by, cx, cy) => {
+      const twice = Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay));
+      if (twice < 1e-9) return;
+      area += twice / 2;
+      tris.push(ax, ay, bx, by, cx, cy);
+      for (const [x0, y0, x1, y1] of [[ax, ay, bx, by], [bx, by, cx, cy], [cx, cy, ax, ay]]) {
+        const ka = vkey(x0, y0), kb = vkey(x1, y1);
+        const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        const entry = edges.get(key);
+        if (entry) entry.count += 1;
+        else edges.set(key, { count: 1, length: Math.hypot(x1 - x0, y1 - y0) });
+      }
+    };
     for (const { positions: p, indices: ix } of meshes) {
       for (let t = 0; t + 2 < ix.length; t += 3) {
         const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
@@ -95,18 +111,18 @@ export function roomsFromSpaces(spaces, upAxis = "y") {
         const nrm = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
         const mag = Math.hypot(nrm[0], nrm[1], nrm[2]);
         if (mag < 1e-9 || Math.abs(nrm[up] / mag) < MIN_UP) continue;
-        const ax = p[a + h0], ay = p[a + h1], bx = p[b + h0], by = p[b + h1], cx = p[c + h0], cy = p[c + h1];
-        const twice = Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay));
-        if (twice < 1e-9) continue;
-        area += twice / 2;
-        tris.push(ax, ay, bx, by, cx, cy);
-        for (const [x0, y0, x1, y1] of [[ax, ay, bx, by], [bx, by, cx, cy], [cx, cy, ax, ay]]) {
-          const ka = vkey(x0, y0), kb = vkey(x1, y1);
-          const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-          const entry = edges.get(key);
-          if (entry) entry.count += 1;
-          else edges.set(key, { count: 1, length: Math.hypot(x1 - x0, y1 - y0) });
-        }
+        take(p[a + h0], p[a + h1], p[b + h0], p[b + h1], p[c + h0], p[c + h1]);
+      }
+    }
+    // A stage, a sunken door niche or a ramp: the whole floor, at the level most of it lies (spaceFloors.js).
+    const uneven = unevenFloor(meshes, up, area);
+    if (uneven) {
+      [tris, edges, area, level] = [[], new Map(), 0, uneven.floor];
+      heights = [];
+      for (let k = 0; k < uneven.tris.length; k += 6) {
+        const before = tris.length;
+        take(...uneven.tris.slice(k, k + 6));
+        if (tris.length > before) heights.push(...uneven.heights.slice(k / 2, k / 2 + 3));
       }
     }
     if (!(area > 1e-6) || !(hi > lo)) continue;
@@ -124,11 +140,13 @@ export function roomsFromSpaces(spaces, upAxis = "y") {
     rooms.push({
       itemId: typeof k === "string" && k.startsWith("mesh:") ? null : k,
       floorArea: area,
-      floorLevel: lo,
-      height: hi - lo,
+      floorLevel: level,
+      height: hi - level,
       perimeter,
       perimeterFromMesh,
       tris: Float64Array.from(tris),
+      // Only on a floor that is not level: its triangles' corner heights.
+      ...(heights ? { heights: Float64Array.from(heights) } : {}),
       box: [x0, y0, x1, y1],
     });
   }
@@ -137,8 +155,9 @@ export function roomsFromSpaces(spaces, upAxis = "y") {
 
 /**
  * A plan grid over the rooms' floor triangles: roomAt(x, y, floor, tolerance)
- * is the smallest room whose footprint holds (x, y) and whose floor level is
- * within `tolerance` (default FLOOR_TOLERANCE) of `floor`, or -1.
+ * is the smallest room whose footprint holds (x, y) and whose floor level (at
+ * that place, on a stage or a ramp) is within `tolerance` (default
+ * FLOOR_TOLERANCE) of `floor`, or -1.
  */
 export function footprintIndex(rooms, cell = 2) {
   const cells = new Map();
@@ -178,8 +197,11 @@ export function footprintIndex(rooms, cell = 2) {
         const r = list[q];
         const room = rooms[r];
         if (best >= 0 && room.floorArea >= rooms[best].floorArea) continue;
-        if (Math.abs(floor - room.floorLevel) > tolerance) continue;
-        if (inside(room.tris, list[q + 1], x, y)) best = r;
+        const t = list[q + 1];
+        if (!room.heights && Math.abs(floor - room.floorLevel) > tolerance) continue;
+        if (!inside(room.tris, t, x, y)) continue;
+        if (room.heights && !(Math.abs(floor - (floorHeightAt(room.tris.subarray(t, t + 6), room.heights.subarray(t / 2, t / 2 + 3), x, y) ?? Infinity)) <= tolerance)) continue;
+        best = r;
       }
       return best;
     },

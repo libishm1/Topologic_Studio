@@ -329,7 +329,7 @@ test("rooms drawn inside rooms: a gross-area space is not laid out; parking bays
 
 // ------------------------------------------------------------------ fallback: no rooms
 
-test("with no rooms, a square lattice per storey covers every walkable node; heights wait for the fire grid", () => {
+test("with no rooms, a grid of heads per storey reaches every walkable node; heights wait for the fire grid", () => {
   for (const angle of [0, 0.3]) {
     const c = Math.cos(angle), s = Math.sin(angle);
     const nodes = [], kinds = [];
@@ -356,9 +356,9 @@ test("with no rooms, a square lattice per storey covers every walkable node; hei
       assert.equal(h.provenance.ceiling, "unknown");
       assert.equal(h.provenance.hazard, "user");
       assert.ok(h.position[1] === 0 || h.position[1] === 3, "the storey's floor");
-      assert.ok(near(h.coverage, 20.9, 1e-9));
+      assert.ok(h.coverage > 10 && h.coverage <= 20.9 + 1e-6);
     }
-    // Every walkable node lies in a head's square on its storey; stairs get none.
+    // Every walkable node lies within half the largest spacing of a head on its storey; stairs get none.
     const n = nodes.length / 3;
     for (let v = 0; v < n; v += 1) {
       const [x, y, z] = [nodes[v * 3], nodes[v * 3 + 1], nodes[v * 3 + 2]];
@@ -367,7 +367,7 @@ test("with no rooms, a square lattice per storey covers every walkable node; hei
         if (h.position[1] !== floor) return false;
         const du = (x - h.position[0]) * c + (z - h.position[2]) * s;
         const dv = -(x - h.position[0]) * s + (z - h.position[2]) * c;
-        return Math.abs(du) <= spacing / 2 + 1e-6 && Math.abs(dv) <= spacing / 2 + 1e-6;
+        return Math.abs(du) <= 2.3 + 1e-6 && Math.abs(dv) <= 2.3 + 1e-6;
       });
       if (kinds[v] === 1) continue;
       assert.ok(covered, `node ${v} uncovered`);

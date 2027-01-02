@@ -97,7 +97,9 @@ export function escapeDeadlines(graph, { exits, untenable = null, speed = 1.2, b
 
 /**
  * The latest departure from `start` with a safe route to an exit whose dose is
- * at most `limit`, bracketed to within `tolerance` seconds.
+ * at most `limit`, bracketed to within `tolerance` seconds. With `standFrom`
+ * (the app gives 0, ignition) the dose taken standing at the start until
+ * leaving counts too; null counts the walk's alone.
  *
  * @returns {{good: number, bad: number, searches: number, truncated: boolean, horizon: boolean} | null}
  *          leaving at `good` works and at `bad` does not (Deadline.
@@ -108,17 +110,16 @@ export function escapeDeadlines(graph, { exits, untenable = null, speed = 1.2, b
  *          works if points stay open until the fire reaches them), so the
  *          real deadline is at least `good`, perhaps later.
  */
-export function doseDeadline(graph, start, { exits, forecast, limit = 1, speed = 1.2, blocked = null, tolerance = 0.05 }) {
+export function doseDeadline(graph, start, { exits, forecast, limit = 1, speed = 1.2, blocked = null, tolerance = 0.05, standFrom = null, maxLabels = undefined }) {
   let searches = 0;
   let truncated = false;
   const works = (t) => {
     searches += 1;
-    const result = doseFront(graph, start, { exits, forecast, depart: t, speed, blocked });
-    truncated ||= result.truncated;
-    const { front } = result;
-    return front.length > 0 && front[front.length - 1].dose <= limit;
+    const { front, truncated: cut } = doseFront(graph, start, { exits, forecast, depart: t, speed, blocked, enough: limit, standFrom, maxLabels });
+    truncated ||= cut && !front.length;
+    return front.length > 0;
   };
-  if (!works(0)) return null;
+  if (!works(0)) return truncated ? { good: null, bad: null, searches, truncated, horizon: false } : null;
   // Leaving after the deadline without a dose limit is never safe; leaving at
   // exactly it can pass in doubles, so the end is checked, and moved past any
   // such rounding. A start that never closes is bounded by the forecast.
@@ -138,27 +139,29 @@ export function doseDeadline(graph, start, { exits, forecast, limit = 1, speed =
   // they close only when the fire reaches them, the end of the forecast is
   // the limit, not the fire (review M11).
   const open = { ...forecast, closes: forecast.untenable };
-  const past = doseFront(graph, start, { exits, forecast: open, depart: bad, speed, blocked }).front;
-  const horizon = past.length > 0 && past[past.length - 1].dose <= limit;
+  const past = doseFront(graph, start, { exits, forecast: open, depart: bad, speed, blocked, enough: limit, standFrom, maxLabels });
+  const horizon = past.front.length > 0;
+  truncated ||= past.truncated && !horizon;
   return { good, bad, searches, truncated, horizon };
 }
 
+/** A link's walking time in whole steps of the map's grid, rounded up. */
+export function gridSteps(seconds, delta) {
+  // Up, never down (Deadline.ceil_steps_cover). The epsilon keeps a link
+  // whose time is an exact multiple of the step from gaining one through
+  // rounding in the division; the check puts back any link it rounded
+  // down (Deadline.epsilon_rounds_down).
+  const steps = Math.max(1, Math.ceil(seconds / delta - 1e-9));
+  return steps * delta < seconds ? steps + 1 : steps;
+}
+
 /**
- * Every node's dose-limited deadline on a time grid (conservative; see the
- * header). The grid step defaults to a quarter of the median link time, or a
- * half or a whole one where that would be too much work, and is widened
- * further if needed so that the work, layers x (open link ends + nodes), is
- * at most `maxWork` whatever the horizon. A wider step only rounds walking
- * times up more, which is still conservative.
- *
- * @returns {{deadline: Float64Array, step: number, layers: number, work: number}}
- *          deadline per node in seconds, -Infinity when no grid departure
- *          works; work: the link updates the map took.
+ * The map's grid step for a forecast of `horizon` seconds, and the link ends
+ * and nodes it goes through in each layer.
  */
-export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2, blocked = null, step = null, maxWork = 1.5e8, standFrom = null }) {
-  const { indptr, neighbours, edgeIds, n, m } = csr(graph);
+export function mapStep(graph, { horizon, speed = 1.2, blocked = null, maxWork = 1.5e8 }) {
+  const { neighbours, edgeIds, n } = csr(graph);
   const len = edgeLengths(graph);
-  const closes = forecast.closes;
   const times = [];
   let slots = 0;
   for (let k = 0; k < neighbours.length; k += 1) {
@@ -172,28 +175,44 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
   // diagonal (sqrt 2 times as long) up by 6%, where a whole link time would
   // round it up by 41%. Shorter links (door bridges) take one step, which is
   // still rounding up. A whole link time only on very large graphs.
-  const typical = times.length ? times[times.length >> 1] : forecast.horizon;
+  const typical = times.length ? times[times.length >> 1] : horizon;
   const perLayer = slots + n;
-  const work = (d) => (Math.floor(forecast.horizon / d) + 1) * perLayer;
-  let delta = step;
-  if (!delta) {
-    // The half step used to be allowed 8 times the budget and the whole one
-    // any amount: 2,000 fire steps on the dental clinic took 38 times it
-    // (81 s). The step is now widened until the layers fit (review K2).
-    const q = work(typical / 4) <= maxWork ? 4 : work(typical / 2) <= maxWork ? 2 : 1;
-    const layers = Math.max(2, Math.floor(maxWork / perLayer));
-    delta = Math.max(typical / q, forecast.horizon / (layers - 1));
-  }
+  const work = (d) => (Math.floor(horizon / d) + 1) * perLayer;
+  // The half step used to be allowed 8 times the budget and the whole one
+  // any amount: 2,000 fire steps on the dental clinic took 38 times it
+  // (81 s). The step is now widened until the layers fit (review K2).
+  const q = work(typical / 4) <= maxWork ? 4 : work(typical / 2) <= maxWork ? 2 : 1;
+  const layers = Math.max(2, Math.floor(maxWork / perLayer));
+  return { step: Math.max(typical / q, horizon / (layers - 1)), perLayer };
+}
+
+/**
+ * Every node's dose-limited deadline on a time grid (conservative; see the
+ * header). The grid step defaults to a quarter of the median link time, or a
+ * half or a whole one where that would be too much work, and is widened
+ * further if needed so that the work, layers x (open link ends + nodes), is
+ * at most `maxWork` whatever the horizon. A wider step only rounds walking
+ * times up more, which is still conservative.
+ *
+ * `after` (beyondForecast.js) lets walks end past the forecast, over the fire
+ * held as it is there: `held`, each node's least dose to an exit from then on,
+ * and `wanted`, 1 at the nodes whose deadlines are asked for.
+ *
+ * @returns {{deadline: Float64Array, step: number, layers: number, work: number}}
+ *          deadline per node in seconds, -Infinity when no grid departure
+ *          works; work: the link updates the map took.
+ */
+export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2, blocked = null, step = null, maxWork = 1.5e8, standFrom = null, after = null }) {
+  const { indptr, neighbours, edgeIds, n, m } = csr(graph);
+  const len = edgeLengths(graph);
+  const closes = forecast.closes;
+  const grid = mapStep(graph, { horizon: forecast.horizon, speed, blocked, maxWork });
+  const delta = step || grid.step, perLayer = grid.perLayer;
   const J = Math.floor(forecast.horizon / delta);
   const tau = new Int32Array(m);
   let longest = 1;
   for (let e = 0; e < m; e += 1) {
-    // Up, never down (Deadline.ceil_steps_cover). The epsilon keeps a link
-    // whose time is an exact multiple of the step from gaining one through
-    // rounding in the division; the check puts back any link it rounded
-    // down (Deadline.epsilon_rounds_down).
-    tau[e] = Math.max(1, Math.ceil(len[e] / speed / delta - 1e-9));
-    if (tau[e] * delta < len[e] / speed) tau[e] += 1;
+    tau[e] = gridSteps(len[e] / speed, delta);
     if (!blocked?.[e] && tau[e] > longest) longest = tau[e];
   }
   const isExit = new Uint8Array(n);
@@ -231,12 +250,17 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
   // neighbours of nodes that have had a value need the link loop; the others
   // (nodes the exits do not reach yet, or at all) keep Infinity.
   const live = Uint8Array.from(isExit), reached = new Uint8Array(n);
+  if (after) {
+    // Every layer past the end has the same doses, and whoever has a way out there makes its neighbours live.
+    for (let r = 0; r < R; r += 1) ring.set(after.held, r * n);
+    for (let v = 0; v < n; v += 1) if (after.held[v] < Infinity) for (let s = first[v]; s < first[v + 1]; s += 1) live[to[s]] = 1;
+  }
   // By the closing times alone no one leaves v after hard[v] and gets out, so
   // later layers have no value there; the loop ends once every place that can
   // have an answer has it. A hair later, for rounding in either sum.
   const hard = escapeDeadlines(graph, { exits, untenable: closes, speed, blocked });
   let unanswered = 0;
-  for (let v = 0; v < n; v += 1) if (hard[v] > 0) unanswered += 1;
+  for (let v = 0; v < n; v += 1) if (hard[v] > 0 && (!after || after.wanted[v])) unanswered += 1;
   for (let j = J; j >= 0 && unanswered > 0; j -= 1) {
     const t = j * delta;
     const row = (j % R) * n;
@@ -246,7 +270,7 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
     const frameEnd = (frame + 1) * frameSeconds;
     const base = frame * n;
     // Links of more steps than this end past the grid (j + d > J).
-    const reach = Math.min(longest, J - j);
+    const reach = after ? longest : Math.min(longest, J - j);
     for (let d = 1; d <= reach; d += 1) {
       const jj = j + d;
       const t2 = jj * delta;
@@ -294,7 +318,7 @@ export function doseDeadlineMap(graph, { exits, forecast, limit = 1, speed = 1.2
         const stood = standFrom !== null && t > standFrom ? linkDose(forecast, v, v, standFrom, t) : 0;
         if ((value + stood) * (1 + 1e-9) <= limit) {
           deadline[v] = t;
-          unanswered -= 1;
+          if (!after || after.wanted[v]) unanswered -= 1;
         }
       }
     }

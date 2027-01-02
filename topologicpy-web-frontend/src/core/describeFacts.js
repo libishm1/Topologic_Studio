@@ -7,8 +7,10 @@
  * this turns it into text.
  */
 import { validationLine } from "./calibrationStatus.js";
+import { noRouteText } from "./planWords.js";
 import { lostFloorText } from "./lostFloor.js";
 import { storeysAt } from "./storeyHeights.js";
+import { smokeLine } from "./smokeBudget.js";
 
 const round = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
 const list = (items, max) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));
@@ -190,7 +192,7 @@ function factLines(s, { roomNames, storeyLines }) {
       if (!s.codeChecked) return "";
       const of = (id) => x.checks.find((k) => k.id === id)?.status;
       const separation = of("separation");
-      return `; code check: walk ${of("travel")}, number of exits ${of("exits")}${separation && separation !== "n/a" ? `, separation ${separation}` : ""}`;
+      return `; code check: walk ${of("travel")}, number of exits ${of("exits")}${separation && separation !== "n/a" ? `, separation ${separation}` : ""}${of("coarse") ? `, a way out through a wall beside a door (the grid is too coarse there) ${of("coarse")}` : ""}`;
     };
     for (const x of eg.storeys.slice(0, storeyLines)) {
       const reached = x.unreached < x.places;
@@ -208,7 +210,7 @@ function factLines(s, { roomNames, storeyLines }) {
       // What fails or cannot be told up there is said, or the storeys listed read as the whole.
       const of = (id, status) => rest.filter((x) => x.checks?.find((k) => k.id === id)?.status === status).length;
       const said = s.codeChecked
-        ? [["travel", "the walk"], ["exits", "the number of exits"], ["separation", "the separation of exits"]]
+        ? [["travel", "the walk"], ["exits", "the number of exits"], ["separation", "the separation of exits"], ["coarse", "a way out through a wall beside a door, the grid being too coarse there"]]
             .flatMap(([id, words]) => [["fail", "fail"], ["cannot tell", "cannot be told on"]].map(([status, verb]) => [of(id, status), `${verb} ${words}`]))
             .filter(([count]) => count)
             .map(([count, words]) => `${count} ${count === 1 ? words.replace(/^fail /, "fails ") : words}`)
@@ -260,6 +262,8 @@ function factLines(s, { roomNames, storeyLines }) {
               : "The solver is not calibrated."
         } Its heat release depends on the grid.`,
     );
+    const lost = smokeLine(c.smokeSummary);
+    if (lost) lines.push(lost);
     const o = c.openings;
     if (o) {
       lines.push(
@@ -278,11 +282,11 @@ function factLines(s, { roomNames, storeyLines }) {
     lines.push(
       `People leaving (the egress animation, an illustration, not an evacuation model): ${cr.people} people at one per ${s.crowd.occupantArea ?? "?"} m² of walkable floor, ` +
         (s.crowd.withFire ? "with the fire, keeping out of places it made untenable" : "without the fire") +
-        `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` +
+        (exits.length ? `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` : "; nobody got out") +
         (cr.cutOff > 0 ? `; ${cr.cutOff} cut off by the fire stayed where they were` : cr.inside > 0 ? `; ${cr.inside} still inside when the walk stopped` : "") +
         (cr.cutOff > 0 && cr.inside > cr.cutOff ? `; ${cr.inside - cr.cutOff} more still inside when the walk stopped` : "") +
         (cr.trapped > 0 ? `; not among them, about ${cr.trapped} more on places that reach no exit on the graph, who could not leave` : "") +
-        (cr.capped ? "; the number of people was capped, so more would be there" : "") +
+        (cr.capped ? `; the number of people was capped${cr.wanted > cr.people ? ` (that floor holds ${cr.wanted})` : ""}, so more would be there and the last would be out later than this` : "") +
         (cr.outThroughFire > 0 ? `; ${cr.outThroughFire} got out only through places the fire had already made untenable, so not safely` : "") +
         (cr.afterFire > 0 ? `; the fire run ended at ${duration(cr.fireEnds)} with ${cr.afterFire} still on the way out, the fire held as it stood from then on` : "") +
         ".",
@@ -347,8 +351,11 @@ function factLines(s, { roomNames, storeyLines }) {
     const depart = inputs.departAfter || 0;
     const within = plan.front.find((p) => p.dose <= inputs.doseLimit);
     if (within) lines.push(`Forecast plan: a safe route leaves the building in ${duration(within.arrival - depart)}, within the dose limit.`);
-    else if (plan.earliest) lines.push(`Forecast plan: the earliest way out takes ${duration(plan.earliest.arrival - depart)}, above the dose limit.`);
-    else lines.push("Forecast plan: no safe route within the forecast.");
+    else if (plan.earliest) lines.push(`Forecast plan: the earliest way out takes ${duration(plan.earliest.arrival - depart)}, ${plan.unsure ? "and whether one stays within the dose limit cannot be told: the search was cut short" : "above the dose limit"}.`);
+    else {
+      const why = noRouteText(plan);
+      lines.push(`Forecast plan: ${why.heading[0].toLowerCase()}${why.heading.slice(1)}. ${why.text}`);
+    }
   }
 
   // The performance-based check (core/performanceCheck.js), when the user ran it.
@@ -362,6 +369,7 @@ function factLines(s, { roomNames, storeyLines }) {
         `occupants must be able to set off up to ${Math.round(pf.start)} s after ignition${pf.factor > 1 ? " beside an exit, later farther away" : ""}; ` +
         `detection at ${Math.round(pf.detection)} s ${DETECTED_BY[pf.detectionFrom] || "as set"}, the alarm at ${Math.round(pf.cue)} s` +
         (storeys.length ? `; storeys: ${storeys.map(([st, n]) => `${n} ${st}`).join(", ")}` : "") +
+        (pf.status === "cannot tell" && pf.doubt ? `; ${pf.doubt}` : "") +
         (busiest?.wait > 0 ? `; the busiest door passes ${Math.round(busiest.persons)} people and holds them up to ${Math.round(busiest.wait)} s` : "") +
         ".",
     );

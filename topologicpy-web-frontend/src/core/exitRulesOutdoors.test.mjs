@@ -311,7 +311,7 @@ test("a stair behind a door too narrow for a wheelchair is not its refuge", () =
       const base = kinds.length;
       for (let z = 0; z < 21; z += 1) {
         for (let x = 0; x < 23; x += 1) {
-          const v = add(x + 0.7, y, z + 0.5, y > 0 && x === 1 && z === 1 ? KIND_LIFT : KIND_FLOOR);
+          const v = add(x + 0.7, y, z + 0.5, x === 1 && z === 1 ? KIND_LIFT : KIND_FLOOR);
           if (x) edges.push(v - 1, v);
           if (z) edges.push(v - 23, v);
         }
@@ -342,6 +342,7 @@ test("a stair behind a door too narrow for a wheelchair is not its refuge", () =
     ]);
     const widths = new Float32Array(n);
     widths[door] = doorWidth;
+    widths[street] = widths[out] = 1; // the wheelchair comes in and goes out by these
     const fine = runFine(
       graph,
       { exits: [street, out], levels: [0, 3], cell: 0.1, doorWidth: widths, doorFrameWidth: new Float32Array(n), doorEstimated: new Uint8Array(n), profile: "icc" },

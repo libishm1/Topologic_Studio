@@ -176,6 +176,8 @@ export function Viewport({
   const containerRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const [initError, setInitError] = useState(null);
+  // The graphics card's reset (ViewerManager.onGraphics): null, "lost" while the view is made again, or "gone".
+  const [graphics, setGraphics] = useState(null);
   const [booting, setBooting] = useState(true);
   // Where the keyboard goes after the two view buttons that go away when
   // pressed: back on the welcome screen, to its guided runs; after Run again,
@@ -241,6 +243,7 @@ export function Viewport({
         if (import.meta.env.DEV || new URLSearchParams(window.location.search).has("debug")) {
           window.__viewer = manager;
         }
+        manager.onGraphics = (state) => setGraphics(state === "back" ? null : state);
         await manager.init(container, { theme, onPick });
         if (cancelled) {
           manager.dispose();
@@ -468,6 +471,20 @@ export function Viewport({
           fire={fire}
           fireSteps={fireSteps}
         />
+      )}
+
+      {graphics && !initError && (
+        <div className="placeholder" role="status">
+          <div className="placeholder__card">
+            <h2>{graphics === "lost" ? "The graphics card restarted" : "The 3D view did not come back"}</h2>
+            <p>
+              {graphics === "lost"
+                ? "The 3D view is being drawn again. Your results are kept."
+                : "Your results are still in the panels: export what you need, then reload the page and open the file again."}
+            </p>
+            {graphics === "gone" && <Button onClick={() => window.location.reload()}>Reload the page</Button>}
+          </div>
+        </div>
       )}
 
       {initError && (

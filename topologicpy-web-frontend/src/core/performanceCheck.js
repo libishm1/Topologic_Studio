@@ -20,16 +20,14 @@
  * (Performance.lean).
  *
  * The map counts a departure safe only if the walk ends within the
- * forecast, so L(v) is at most the forecast's length less the walk. Where
- * even a walk with no fire, set off at the required start, would end after
- * the forecast (start + walk > horizon), the check cannot tell, and says
- * how long a forecast it needs; that is when the deadline sits at the
- * forecast's end less the walk. A deadline before the required start and
- * well before that end is the fire's doing, and fails (so does a detour the
- * fire forces whose end the forecast does not reach: the pessimistic side). A place with no
- * safe departure at all fails; one that cannot reach an exit on the graph
- * at all is a question about the model, as in the prescriptive check, and
- * is reported apart.
+ * forecast, so L(v) is at most the forecast's length less the walk, fire or
+ * no fire. `beyond` (beyondForecast.js) is the deadline if the fire
+ * stayed as it is at the forecast's end, which no longer forecast can better.
+ * A required start later than that is the fire's doing, and fails; one
+ * between L(v) and it cannot be told, and the check says how long a forecast
+ * it needs. A place with no safe departure even then fails; one that cannot
+ * reach an exit on the graph at all is a question about the model, as in the
+ * prescriptive check, and is reported apart.
  *
  * Beside the design values:
  * - noResponse: the share who never respond (ABCB FSVM 1.4). They stay out
@@ -56,6 +54,7 @@
 import { Heap, csr, edgeLengths } from "./route.js";
 import { nodeAreaWeight, storeysOf } from "./codeCheck.js";
 import { LOST_FLOOR_M2 } from "./lostFloor.js";
+import { walksThroughWalls } from "./wallLinks.js";
 
 const KIND_DOOR = 2;
 /** The 99th percentile of the standard normal distribution. */
@@ -377,6 +376,8 @@ function largePockets(graph, mask, blocked) {
  *   levels, storeyNames  as the code check
  *   exits                the exits the forecast routed to
  *   horizon, step        the forecast's length and the map's grid step (s)
+ *   beyond               {latest, walk}: beyondForecast.js on the same map (without it only a
+ *                        deadline within two steps of the forecast's end less the walk counts as its end)
  *   speed                the walking speed the forecast used (m/s)
  *   detection, alarm     seconds from ignition to detection, and from detection to the alarm
  *   pre1, pre99          pre-movement time, 1st and 99th percentiles (s)
@@ -391,6 +392,8 @@ function largePockets(graph, mask, blocked) {
  *                        reached one of those and reach none now have no way out, and fail
  *   outside              Uint8Array, 1 where the fire run did not cover the place (fireCoverage.js):
  *                        such a place never passes, it cannot be told
+ *   doubt                why no place can pass on this fire run, in words (smokeBudget.js smokeDoubt: it lost
+ *                        smoke): a pass is then "cannot tell", a fail stays a fail
  *
  * A place that reaches no exit even in the base case is a question about the
  * model (a door or stair it lacks): 10 m² or more of it leaves its storey at
@@ -411,6 +414,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
     exits = [],
     horizon = Infinity,
     step = 0,
+    beyond = null,
     speed = 1.2,
     detection = 0,
     alarm = 0,
@@ -424,6 +428,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
     useWalls = true,
     exitsBefore = null,
     outside = null,
+    doubt = null,
   } = opts;
   const n = graph.nodes.length / 3;
   const kinds = graph.kinds || new Uint8Array(n);
@@ -491,19 +496,21 @@ export function performanceCheck(graph, deadlines, opts = {}) {
       p.wait = Math.max(p.wait, W);
       const need = required(walk[v] + W) + W;
       if (d !== -Infinity) p.share += respond * dist.cdf((q ? latestStart(q, v, d, walk[v], cue) : d) - cue);
-      // Bound by the forecast's end, not the fire: the deadline is the end less
-      // the walk (within two grid steps), and the required start would end the
-      // walk after it.
-      const atEnd = d !== -Infinity && d + walk[v] >= covered - 2 * step - 1e-6 * Math.max(1, horizon);
+      // Bound by the forecast's end, not the fire: a longer forecast may still
+      // let the required start through.
+      const atEnd = beyond ? beyond.latest[v] >= need : d !== -Infinity && d + walk[v] >= covered - 2 * step - 1e-6 * Math.max(1, horizon) && need + walk[v] > covered;
       if (d >= need && outside?.[v]) p.unseen += 1;
       else if (d >= need) p.pass += 1;
-      else if (atEnd && need + walk[v] > covered) {
+      else if (atEnd) {
         p.open += 1;
-        p.need = Math.max(p.need, need + walk[v] + step);
+        p.need = Math.max(p.need, need + (beyond ? beyond.walk[v] + step : walk[v]) + step);
+        continue; // its margin is not known: the forecast ends before it is
       } else p.fail += 1;
       p.worst = Math.min(p.worst, d - base - W);
       if (base + walk[v] + W > 0) p.ratio = Math.min(p.ratio, (d + walk[v]) / (base + walk[v] + W));
     }
+    // With such places and no fail, the worst margin is not known either.
+    for (const p of per) if (p.open && !p.fail) p.worst = p.ratio = Infinity;
     return { base, start: required(0), per };
   };
   const queued = queuesFor(design);
@@ -518,7 +525,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
   const bar = factor === 1 ? `can set off ${Math.round(start)} s after ignition and still get out` : `has ASET at least ${factor} times RSET${over && ` and at least ${over}`}`;
   const short = factor === 1 ? `cannot wait ${Math.round(start)} s` : `fall short of ${factor} times RSET${over && ` or of ${over}`}`;
   const judgedOf = (p) => p.places - p.unreached;
-  const statusOf = (p) => (p.fail || p.shut ? "fail" : p.open || p.unseen || p.loose ? "cannot tell" : judgedOf(p) ? "pass" : "cannot tell");
+  const statusOf = (p) => (p.fail || p.shut ? "fail" : p.open || p.unseen || p.loose || doubt ? "cannot tell" : judgedOf(p) ? "pass" : "cannot tell");
   const shareOf = (p) => (judgedOf(p) ? p.share / judgedOf(p) : 0);
   const pctText = (p) => {
     const share = shareOf(p);
@@ -532,7 +539,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
       const status = statusOf(p);
       const longer = p.open ? `; ${p.open} more places stay safe as far as the forecast goes (${Math.round(horizon)} s): plan one of at least ${Math.ceil(p.need)} s` : "";
       const shutText = p.shut ? `${p.shut} places have no other way out once this exit is blocked` : "";
-      const unseenText = p.unseen ? `; ${p.unseen} of ${judged} places lie outside the area the fire run covered, so they cannot be judged` : "";
+      const unseenText = p.unseen ? `; ${p.unseen} of ${judged} places lie outside the area the fire run covered, or inside something solid in it, so they cannot be judged` : "";
       const text =
         status === "pass" || (status === "cannot tell" && judged && !p.open)
           ? `every place ${p.unseen || p.loose ? "judged " : ""}${bar}; ${worstText(p)}; ${pctText(p)}${unseenText}`
@@ -541,6 +548,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
             : judged
               ? `${p.pass} of ${judged} places pass; ${p.open} stay safe as far as the forecast goes (${Math.round(horizon)} s), which ends before they would be out: plan one of at least ${Math.ceil(p.need)} s${unseenText}`
               : "no place on this storey reaches an exit on the graph";
+      const doubtText = doubt && status === "cannot tell" && judged ? `; ${doubt}` : "";
       const m = beside?.per[index];
       return {
         index,
@@ -563,10 +571,21 @@ export function performanceCheck(graph, deadlines, opts = {}) {
         occupants: queues ? p.occupants : null,
         worstWait: queues ? p.wait : null,
         measured: m ? { status: statusOf(m), pass: m.pass, fail: m.fail, open: m.open, share: shareOf(m), worstMargin: m.worst, worstRatio: m.ratio, worstWait: queues ? m.wait : null } : null,
-        text: p.unreached - p.shut > 0 && judged ? `${text}; ${p.unreached - p.shut} places reach no exit on the graph and are not judged${p.loose ? ": often a door or a stair the model lacks" : ""}` : text,
+        text: `${p.unreached - p.shut > 0 && judged ? `${text}; ${p.unreached - p.shut} places reach no exit on the graph and are not judged${p.loose ? ": often a door or a stair the model lacks" : ""}` : text}${doubtText}`,
       };
     })
     .filter(Boolean);
+  // A walk by a door link that runs through a wall (lattice.js throughWall: the grid is too coarse there) proves no pass.
+  if (useWalls && graph.throughWall) {
+    const by = walksThroughWalls(graph, tree);
+    for (const s of storeys) {
+      let count = 0;
+      for (let v = 0; v < n; v += 1) if (storeyOf[v] === s.index && walk[v] < Infinity && by[v]) count += 1;
+      if (!count) continue;
+      for (const r of [s, s.measured]) if (r?.status === "pass") r.status = "cannot tell";
+      s.text += `; cannot tell for ${count} places whose walk out takes a door link that runs through a wall: build the graph at a finer spacing`;
+    }
+  }
   const worstOf = (list) => (list.includes("fail") ? "fail" : list.includes("cannot tell") ? "cannot tell" : "pass");
   const status = worstOf(storeys.map((s) => s.status));
   const needHorizon = storeys.reduce((m, st) => Math.max(m, st.needHorizon || 0), 0) || null;

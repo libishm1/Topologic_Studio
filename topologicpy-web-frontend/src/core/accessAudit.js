@@ -23,8 +23,9 @@
  *   handrails (1009.3.2); its enclosure and an elevator's standby power are
  *   not read.
  */
-import { cellsNear, gridField, gridReach, opening } from "./floorRaster.js";
+import { cellsNear, gridField, gridReach, opening, SLOPING } from "./floorRaster.js";
 import { edt } from "./floorRaster.js";
+import { passageAt, wideEnough } from "./passageWidth.js";
 
 /**
  * Wheelchair profiles. The ICC A117.1-2017 / 2010 ADA values: accessible
@@ -86,13 +87,14 @@ function doorCells(R, doors) {
     // (no 0.6 m disc fallback) and flag throatFound: false -> "cannot tell".
     let best = null;
     const ownWidth = Math.max(Number(d.frameWidth) || 0, Number(d.overallWidth) || 0, (Number(d.width) || 0) + 0.14);
-    for (let m = 0; m < DIRS; m += 1) {
+    // From the door's centre; failing that from its graph node, which may stand clear of a leaf drawn askew.
+    for (const [x0, y0] of d.nodeAt ? [[d.x, d.y], d.nodeAt] : [[d.x, d.y]]) for (let m = best ? DIRS : 0; m < DIRS; m += 1) {
       const a = (m * Math.PI) / DIRS;
       const ux = Math.cos(a), uy = Math.sin(a);
       const vx = -uy, vy = ux;
       for (const shift of [0, 0.15, -0.15]) {
-        const ox = d.x + shift * vx;
-        const oy = d.y + shift * vy;
+        const ox = x0 + shift * vx;
+        const oy = y0 + shift * vy;
         if (!isWalk(ox, oy)) continue;
         const pos = rayToWall(ox, oy, ux, uy, MAX_HALF_SPAN);
         const neg = rayToWall(ox, oy, -ux, -uy, MAX_HALF_SPAN);
@@ -210,15 +212,55 @@ function doorCells(R, doors) {
 
 const cellOffset = (R, k, x, y) => [R.a0 + ((k % R.w) + 0.5) * R.cell - x, R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell - y];
 
+/** The leaf the model draws for a door, nearest its point, or null. */
+const leafOf = (R, { x, y }) => (R.doors || []).reduce((b, q) => (Math.hypot(q.x - x, q.y - y) < Math.min(0.6, b ? Math.hypot(b.x - x, b.y - y) : Infinity) ? q : b), null);
+
+/** The cells of a door's leaf, 0.25 m to each side of it; round its point where the model draws no leaf. */
+function leafCells(R, { x, y }) {
+  const near = leafOf(R, { x, y });
+  if (!near) return cellsNear(R, x, y, 0.25, R.walk).cells;
+  return cellsNear(R, near.x, near.y, near.half + 0.35, R.walk).cells.filter((k) => {
+    const [dx, dy] = cellOffset(R, k, near.x, near.y);
+    return Math.abs(dx * near.ux + dy * near.uy) <= near.half + 0.1 && Math.abs(-dx * near.uy + dy * near.ux) <= 0.25;
+  });
+}
+
+/**
+ * A mask with some doors shut, though their jambs were not found: the floor
+ * round each, and its drawn leaf's line on from both ends to the next wall.
+ * `closed`: the doors for which both ends met one within 4 m. What is reached
+ * past those is reached by another way.
+ */
+function shutOff(R, mask, doors, which) {
+  const out = mask.slice(), closed = new Set();
+  for (const i of which) {
+    const leaf = leafOf(R, doors[i]);
+    for (const k of cellsNear(R, doors[i].x, doors[i].y, DOOR_REACH, mask).cells) out[k] = 0;
+    let ends = 0;
+    if (leaf) for (const way of [1, -1]) {
+      for (let t = 0; t <= leaf.half + 4; t += R.cell) {
+        const x = leaf.x + way * t * leaf.ux, y = leaf.y + way * t * leaf.uy;
+        if (t > leaf.half + 0.1 && !cellsNear(R, x, y, R.cell).cells.length) {
+          ends += 1;
+          break;
+        }
+        for (const k of cellsNear(R, x, y, 0.2, mask).cells) out[k] = 0;
+      }
+    }
+    if (ends === 2) closed.add(i);
+  }
+  return { mask: out, closed };
+}
+
 /** A drawn 1 in 12 ramp is not always 1 in 12 to the last digit. */
 const SLOPE_TOL = 1.02;
 
 /**
  * Where a wheelchair may be: the passage rule away from doors, the door's own
  * width at them, never on a stair, nor on floor steeper than the profile's
- * ramp unless `steep`.
+ * ramp unless `steep`. `fits`: the cells the passage rule allows (wideEnough).
  */
-function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest = null, { passage = profile.passage, steep = false } = {}) {
+function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest = null, { fits, steep = false } = {}) {
   const N = R.w * R.h;
   const out = new Uint8Array(N);
   const grade = steep ? null : R.grade;
@@ -226,7 +268,7 @@ function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest 
     if (!R.walk[k] || R.stair[k]) continue;
     if (grade && grade[k] > profile.slope * SLOPE_TOL) continue;
     const d = owner[k];
-    out[k] = (d >= 0 && doorOK[d] && R.clear[k] >= DOOR_MIN_CLEAR - 1e-9) || R.clear[k] >= passage / 2 - 1e-9 ? 1 : 0;
+    out[k] = (d >= 0 && doorOK[d] && R.clear[k] >= DOOR_MIN_CLEAR - 1e-9) || fits[k] ? 1 : 0;
   }
   // A door narrower than the profile minimum (or unmeasured) must block the
   // doorway throat without falling back to the rough opening's clearance (P710-01).
@@ -243,7 +285,7 @@ function chairMask(R, profile, owner, doorOK, throatCells = null, throatNearest 
 }
 
 /** Sources at plan points: the passable cells within `radius` of each, with their step to it. */
-const sourcesAt = (R, points, mask, radius = 0.75) => points.map((p, i) => ({ ...cellsNear(R, p.x, p.y, radius, mask), id: i }));
+const sourcesAt = (R, points, mask, radius = 0.75) => points.map((p, i) => ({ ...cellsNear(R, p.x, p.y, radius, mask), id: p.id ?? i }));
 
 /**
  * When a stair entrance starts inside the stair's own raster footprint (where
@@ -309,16 +351,23 @@ export function snapStairToBody(R, x, y, maxDist = 3.0) {
   };
 }
 
-/** Each room's cells reached in a field (finite distance). */
-function roomsReached(R, dist) {
+/**
+ * The rooms reached in a field. `fits`: a wheelchair is in a room where the
+ * passage rule itself holds, not in the doorway where it is waived; a room with
+ * hardly any floor beyond its doorways (`shallow`) counts at the door.
+ */
+function roomsReached(R, dist, fits = null, shallow = null) {
   const out = new Set();
-  for (let k = 0; k < dist.length; k += 1) if (R.room[k] >= 0 && Number.isFinite(dist[k])) out.add(R.room[k]);
+  for (let k = 0; k < dist.length; k += 1) {
+    const r = R.room[k];
+    if (r >= 0 && Number.isFinite(dist[k]) && (!fits || fits[k] || shallow.has(r))) out.add(r);
+  }
   return out;
 }
 
 /** Connected pieces of a mask (8 neighbours, the level rule), labelled from 0; -1 outside it. */
 function components(R, mask, { levelChange = Infinity, slope = 0 } = {}) {
-  const { w, h, height, cell } = R;
+  const { w, h, height, cell, grade } = R;
   const label = new Int32Array(w * h).fill(-1);
   let next = 0;
   const stack = [];
@@ -337,8 +386,8 @@ function components(R, mask, { levelChange = Infinity, slope = 0 } = {}) {
           const nc = nj * w + ni;
           if (!mask[nc] || label[nc] >= 0) continue;
           if (di && dj && (!mask[j * w + ni] || !mask[nj * w + i])) continue;
-          const len = di && dj ? Math.SQRT2 : 1;
-          if (Math.abs(height[nc] - height[c]) > Math.max(levelChange, slope * len * cell) + 1e-9) continue;
+          const ramp = grade && (grade[c] > SLOPING || grade[nc] > SLOPING) ? slope * (di && dj ? Math.SQRT2 : 1) * cell : 0;
+          if (Math.abs(height[nc] - height[c]) > Math.max(levelChange, ramp) + 1e-9) continue;
           label[nc] = next;
           stack.push(nc);
         }
@@ -349,17 +398,27 @@ function components(R, mask, { levelChange = Infinity, slope = 0 } = {}) {
   return { label, count: next };
 }
 
-/** The narrowest place on a field's route from a cell back to its source: [cell, clearance]. */
-function narrowestOnRoute(R, field, start) {
-  let worst = -1, clear = Infinity;
+/** The narrowest place on a field's route from a cell back to its source: [cell, width]. A doorway only where nothing else on it is under `needed`. */
+function narrowestOnRoute(R, field, start, owner, needed) {
+  let byCells = [-1, Infinity], byWalls = [-1, Infinity], atDoors = [-1, Infinity];
   for (let c = start, guard = 0; c >= 0 && guard < R.w * R.h; c = field.parent[c], guard += 1) {
-    if (R.clear[c] < clear) {
-      clear = R.clear[c];
-      worst = c;
+    const across = 2 * R.clear[c];
+    if (owner[c] >= 0) {
+      if (across < atDoors[1]) atDoors = [c, across];
+      continue;
     }
+    if (across < byCells[1]) byCells = [c, across];
+    const wide = across < 1.5 ? passageAt(R, c) : null;
+    // Between two walls that face each other, not in a room's corner.
+    if (wide && wide.facing > 0.9 && wide.width < byWalls[1]) byWalls = [c, wide.width];
   }
-  return [worst, clear];
+  // Whole cells take up to three off a passage: its walls say how wide it is, unless something else (a stair) narrows it.
+  if (byWalls[1] < needed && byWalls[1] <= byCells[1] + 4 * R.cell) return byWalls;
+  return byCells[1] < needed || atDoors[0] < 0 ? byCells : atDoors;
 }
+
+/** The worst of several verdicts. */
+const worstOf = (list) => (list.includes("fail") ? "fail" : list.includes("cannot tell") ? "cannot tell" : "pass");
 
 /** Where a field's route from a cell crosses a change of level above the rule: plan points. */
 function stepsOnRoute(R, field, start, profile) {
@@ -367,7 +426,8 @@ function stepsOnRoute(R, field, start, profile) {
   for (let c = start, guard = 0; c >= 0 && field.parent[c] >= 0 && guard < R.w * R.h; c = field.parent[c], guard += 1) {
     const p = field.parent[c];
     const len = Math.hypot((c % R.w) - (p % R.w), Math.floor(c / R.w) - Math.floor(p / R.w)) * R.cell;
-    if (Math.abs(R.height[c] - R.height[p]) > Math.max(profile.levelChange, profile.slope * len) + 1e-9) out.push(c);
+    const ramp = R.grade && (R.grade[c] > SLOPING || R.grade[p] > SLOPING) ? profile.slope * len : 0;
+    if (Math.abs(R.height[c] - R.height[p]) > Math.max(profile.levelChange, ramp) + 1e-9) out.push(c);
   }
   return out;
 }
@@ -380,10 +440,14 @@ function stepsOnRoute(R, field, start, profile) {
  *   doors [{x, y, width (declared, m, or null), label}]; entrances [{x, y, label}] (accessible ways in:
  *   exit doors on this storey, else lifts); ways [{x, y, label, kind: "exit"|"stair"|"lift"}] (every way
  *   out a person on foot uses: exits and stair entrances; viaDoors: graph nodes of the doors passed to reach
- *   it, matched to doors[].node, an exit's own door among them, for the ways in too); required (accessible
- *   means of egress needed, 1 or 2). A door's `doubt` ({kind, text}, doorWidths.js) is what no width settles.
+ *   it, matched to doors[].node, an exit's own door among them, for the ways in too). A lift among them has
+ *   `state` (whether a wheelchair gets to it from the entrance: "pass", "cannot tell" or "fail"), `why`,
+ *   `shaft` (which lift it is) and `unsure` (no way out of its shaft drawn). lifts: those on the entrance
+ *   floor, no way out there, only asked whether a wheelchair gets to them. required (accessible means of
+ *   egress needed, 1 or 2; or, by room, [the fewest, the most] where the model leaves the number open).
+ *   A door's `doubt` ({kind, text}, doorWidths.js) is what no width settles.
  */
-export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entrances = [], ways = [], required = 2, actRounds = 4 } = {}) {
+export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entrances = [], ways = [], lifts = [], required = 2, actRounds = 4 } = {}) {
   const P = typeof profile === "string" ? PROFILES[profile] : profile;
   const { owner, throatOwner, throatCells, throatNearest, widths } = doorCells(R, doors);
   // Three-state door classification:
@@ -413,9 +477,9 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
     if (revolving || wd.declared !== null) wd.own = status;
     if (status === "fail" && !wd.throatFound) {
       wd.unsealed = true;
-      // WC-1: a declared (not estimated) width below the limit remains a
+      // WC-1: a declared width below the limit, or a whole frame below it, remains a
       // confirmed high-severity failure even when the far jamb cannot be found.
-      if (!wd.estimated || revolving) {
+      if (!wd.fromGeometry || revolving) {
         wd.confirmedNarrow = true;
         return "fail";
       }
@@ -428,40 +492,84 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   widths.forEach((wd, i) => {
     wd.status = doorStatus[i];
   });
-  const hasUncertainDoor = doorStatus.some((s) => s === "cannot tell");
   const doorStrictOK = doorStatus.map((s) => s === "pass");
-  // The doors of each way in, by their place in `doors`.
+  const doorOptOK = doorStatus.map((s) => s !== "fail");
+  // Each way in and out: the worst of the doors passed at it and, for a lift, of the way to it. An
+  // exit door measured on the grid alone cannot fail: outside it there is often no floor to measure.
   const doorAt = new Map(doors.map((d, i) => [d.node, i]));
-  const wayInDoors = entrances.map((p) => (p.viaDoors || []).map((v) => doorAt.get(v)).filter((i) => i !== undefined));
-  const wayInDoor = new Set(wayInDoors.flat());
-  const doorOptOK = doorStatus.map((s, i) => s !== "fail" && !(wayInDoor.has(i) && widths[i].own === "fail"));
-  const waysIn = (passable, doorOK) => sourcesAt(R, entrances, passable).filter((s) => wayInDoors[s.id].every((i) => doorOK[i]));
-  const mask = chairMask(R, P, owner, doorStrictOK, throatCells, throatNearest);
-  const optMask = hasUncertainDoor ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest) : mask;
+  const viaOf = (p) => (p.viaDoors || []).map((v) => doorAt.get(v)).filter((i) => i !== undefined);
+  const inBy = (p, i) => (p.kind !== "lift" && doorStatus[i] === "fail" && widths[i].fromGeometry ? "cannot tell" : doorStatus[i]);
+  const starts = entrances.map((p, id) => ({ ...p, id, status: worstOf([p.state || "pass", ...viaOf(p).map((i) => inBy(p, i))]) }));
+  const outBy = (p) => worstOf([p.state || "pass", ...viaOf(p).map((i) => (p.kind === "exit" ? widths[i].own : doorStatus[i]))]);
+  // What is sure holds on the heights the model draws; a finish guessed on floor with no room only makes it possible.
+  const sure = R.drawnHeight ? { ...R, height: R.drawnHeight } : R;
+  const doorsUnsure = doorStatus.some((s) => s === "cannot tell") || starts.some((p) => p.status === "cannot tell") || ways.some((p) => outBy(p) === "cannot tell");
+  const unsure = doorsUnsure || sure !== R;
+  // With no way in at all (an upper floor, lifts off) no wheelchair stands anywhere.
+  const fits = starts.length ? wideEnough(R, P.passage) : new Uint8Array(R.w * R.h);
+  const mask = chairMask(R, P, owner, doorStrictOK, throatCells, throatNearest, { fits });
+  const optMask = unsure ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest, { fits }) : mask;
   const rule = { levelChange: P.levelChange, slope: P.slope };
-  const chair = gridField(R, waysIn(mask, doorStrictOK), { passable: mask, ...rule });
-  const chairOpt = hasUncertainDoor ? gridField(R, waysIn(optMask, doorOptOK), { passable: optMask, ...rule }) : chair;
+  const chair = gridField(sure, sourcesAt(R, starts.filter((p) => p.status === "pass"), mask), { passable: mask, ...rule });
+  const chairOpt = unsure ? gridField(R, sourcesAt(R, starts.filter((p) => p.status !== "fail"), optMask), { passable: optMask, ...rule }) : chair;
+  // Each room's cells, in the grid's order.
+  const cellsOf = new Map();
+  for (let k = 0; k < R.room.length; k += 1) {
+    if (R.room[k] < 0) continue;
+    const list = cellsOf.get(R.room[k]);
+    if (list) list.push(k);
+    else cellsOf.set(R.room[k], [k]);
+  }
+  // Rooms with hardly any floor (0.5 m²) beyond their doorways: a cupboard is used from its door.
+  const shallow = new Set([...cellsOf].filter(([, cells]) => cells.reduce((n, k) => n + (R.walk[k] && owner[k] < 0 ? 1 : 0), 0) * R.cell * R.cell < 0.5).map(([r]) => r));
   const footSources = [...entrances, ...ways].map((p) => (p.kind === "stair" ? { ...p, ...snapStairToBody(R, p.x, p.y) } : p));
-  const foot = gridField(R, sourcesAt(R, footSources, R.body), { passable: R.body, levelChange: 0.35 });
-  const byChair = roomsReached(R, chair.dist);
-  const byChairOpt = hasUncertainDoor ? roomsReached(R, chairOpt.dist) : byChair;
+  const foot = gridField(R, sourcesAt(R, footSources, R.body), { passable: R.body, levelChange: 0.35, links: R.links });
+  const byChair = roomsReached(R, chair.dist, fits, shallow);
+  const byChairOpt = unsure ? roomsReached(R, chairOpt.dist, fits, shallow) : byChair;
   const onFoot = roomsReached(R, foot.dist);
 
+  // The cell of a room a field reaches first, or -1.
+  const nearestCell = (field, room) => {
+    let best = -1;
+    for (const k of cellsOf.get(room) || []) if (Number.isFinite(field.dist[k]) && (best < 0 || field.dist[k] < field.dist[best])) best = k;
+    return best;
+  };
   // Unsealed narrow doors (far opening jamb not found): rooms whose wheelchair
-  // route passes directly across that door leaf (within 0.25 m) or whose
+  // route passes across that door's leaf (all of its length: within 0.25 m of
+  // one point of it, a route through its other half was missed) or whose
   // boundary holds that door are removed from byChair. If the door has a
   // confirmed (not estimated) width below the limit (WC-1), the room is a
   // high-severity narrow-door failure; if estimated, it becomes "cannot tell".
   // In both cases chair.dist inside the room is cleared so the overlay matches
   // the text (WC-3).
+  // A room with another way in than such a door is not judged by it.
   const unsealedDoors = widths.map((wd, i) => ({ wd, i })).filter(({ wd }) => wd.unsealed);
   const unsealedRoomDoor = new Map();
   const confirmedNarrowRoomDoor = new Map();
+  const leafOwner = unsealedDoors.length ? new Int32Array(R.w * R.h).fill(-1) : null;
+  // The unsealed door a wheelchair's route from a cell passes through, or -1.
+  const leafOnRoute = (k, field = chair) => {
+    for (let c = k; leafOwner && c >= 0; c = field.parent[c]) if (leafOwner[c] >= 0) return leafOwner[c];
+    return -1;
+  };
+  const once = (make) => {
+    let value;
+    return () => (value ??= make());
+  };
+  // What a wheelchair reaches with those doors shut: surely, with all of them; and perhaps, with the narrow ones.
+  const round = (passable, from, which, on = R) => {
+    const { mask: open, closed } = shutOff(R, passable, doors, which.map(({ i }) => i));
+    const field = gridField(on, sourcesAt(R, from, open), { passable: open, ...rule });
+    const reached = roomsReached(R, field.dist, fits, shallow);
+    return { field, room: (i, r) => closed.has(i) && reached.has(r), cell: (i, k) => closed.has(i) && Number.isFinite(field.dist[k]) };
+  };
+  const surely = once(() => round(mask, starts.filter((p) => p.status === "pass"), unsealedDoors, sure));
+  const perhaps = once(() => round(optMask, starts.filter((p) => p.status !== "fail"), unsealedDoors.filter(({ wd }) => wd.confirmedNarrow)));
+  const byOther = new Map(); // room -> the field that reaches it, perhaps, past its narrow door
   if (unsealedDoors.length) {
-    const leafOwner = new Int32Array(R.w * R.h).fill(-1);
     const adjRooms = new Map();
     for (const { i } of unsealedDoors) {
-      for (const k of cellsNear(R, doors[i].x, doors[i].y, 0.25, R.walk).cells) {
+      for (const k of leafCells(R, doors[i])) {
         if (leafOwner[k] < 0) leafOwner[k] = i;
       }
       const rSet = new Set();
@@ -471,17 +579,8 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       adjRooms.set(i, rSet);
     }
     for (const r of [...byChair]) {
-      let bestK = -1;
-      for (let k = 0; k < chair.dist.length; k += 1) {
-        if (R.room[k] === r && Number.isFinite(chair.dist[k]) && (bestK < 0 || chair.dist[k] < chair.dist[bestK])) bestK = k;
-      }
-      let hit = -1;
-      for (let c = bestK; c >= 0; c = chair.parent[c]) {
-        if (leafOwner[c] >= 0) {
-          hit = leafOwner[c];
-          break;
-        }
-      }
+      const bestK = nearestCell(chair, r);
+      let hit = leafOnRoute(bestK);
       if (hit < 0) {
         // Entered by a door that is wide enough: a narrow cupboard door inside the room does not matter.
         let byWideDoor = false;
@@ -495,21 +594,14 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
           }
         }
       }
-      if (hit >= 0) {
+      if (hit >= 0 && !surely().room(hit, r)) {
         byChair.delete(r);
-        if (widths[hit].confirmedNarrow) {
+        for (const k of cellsOf.get(r)) chair.dist[k] = Infinity;
+        if (!widths[hit].confirmedNarrow) unsealedRoomDoor.set(r, hit);
+        else if (perhaps().room(hit, r)) byOther.set(r, perhaps().field);
+        else {
           confirmedNarrowRoomDoor.set(r, hit);
-          for (let k = 0; k < chair.dist.length; k += 1) {
-            if (R.room[k] === r) {
-              chair.dist[k] = Infinity;
-              if (chairOpt !== chair) chairOpt.dist[k] = Infinity;
-            }
-          }
-        } else {
-          unsealedRoomDoor.set(r, hit);
-          for (let k = 0; k < chair.dist.length; k += 1) {
-            if (R.room[k] === r) chair.dist[k] = Infinity;
-          }
+          for (const k of cellsOf.get(r)) chairOpt.dist[k] = Infinity;
         }
       }
     }
@@ -525,20 +617,36 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   // Diagnose: one rule relaxed at a time (starting from optMask so confirmed
   // failures are separated from "cannot tell" estimated doors).
   const allDoors = doors.map(() => true);
-  const relaxedDoorMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest);
-  const relaxedPassageMask = chairMask(R, P, owner, allDoors, throatCells, throatNearest, { passage: 2 * BODY });
-  const steepMask = R.grade ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest, { steep: true }) : optMask;
+  // Each worked out only when a room needs its reason, from every way in, whatever its own door or lift:
+  // what stops the wheelchair past it is another question.
+  const relaxedDoorMask = once(() => chairMask(R, P, owner, allDoors, throatCells, throatNearest, { fits }));
+  const relaxedPassageMask = once(() => chairMask(R, P, owner, allDoors, throatCells, throatNearest, { fits: R.body }));
+  const steepMask = once(() => (R.grade ? chairMask(R, P, owner, doorOptOK, throatCells, throatNearest, { fits, steep: true }) : optMask));
+  const relaxedFrom = (list, passable, more = rule) => gridField(R, sourcesAt(R, list, passable), { passable, ...more });
   const relaxed = {
-    door: gridField(R, waysIn(relaxedDoorMask, allDoors), { passable: relaxedDoorMask, ...rule }),
-    ramp: R.grade ? gridField(R, waysIn(steepMask, doorOptOK), { passable: steepMask, ...rule }) : null,
-    level: gridField(R, waysIn(steepMask, doorOptOK), { passable: steepMask, levelChange: 0.35 }),
-    passage: gridField(R, waysIn(relaxedPassageMask, allDoors), { passable: relaxedPassageMask, ...rule }),
+    lift: once(() => relaxedFrom(starts.filter((p) => viaOf(p).every((i) => inBy(p, i) !== "fail")), optMask)),
+    door: once(() => relaxedFrom(starts, relaxedDoorMask())),
+    ramp: once(() => relaxedFrom(starts, steepMask())),
+    level: once(() => relaxedFrom(starts, steepMask(), { levelChange: 0.35 })),
+    passage: once(() => relaxedFrom(starts, relaxedPassageMask())),
   };
-  const reachedBy = Object.fromEntries(Object.entries(relaxed).map(([k, f]) => [k, f ? roomsReached(R, f.dist) : new Set()]));
-  const nearestCell = (field, room) => {
+  const possible = { lift: starts.some((p) => p.state === "fail"), door: true, ramp: Boolean(R.grade), level: true, passage: true };
+  const reachedBy = Object.fromEntries(Object.entries(relaxed).map(([k, f]) => [k, once(() => (possible[k] && starts.length ? roomsReached(R, f().dist, k === "passage" ? R.body : fits, shallow) : new Set()))]));
+  // The way in a field's route from a cell started at.
+  const startOf = (field, k) => starts[field.source[k]] || null;
+  // The widest way, for a passage's width: the route whose narrowest place is widest, doorways apart.
+  let widest = null;
+  const widestTo = (r) => {
+    widest ||= gridField(R, starts.map((p) => ({ ...cellsNear(R, p.x, p.y, 0.75, relaxedPassageMask()), offsets: null, id: p.id })), {
+      passable: relaxedPassageMask(),
+      ...rule,
+      cost: Float32Array.from(R.clear, (c, k) => (owner[k] >= 0 ? 0 : Math.max(0, 10 - c))),
+    });
     let best = -1;
-    for (let k = 0; k < field.dist.length; k += 1) if (R.room[k] === room && Number.isFinite(field.dist[k]) && (best < 0 || field.dist[k] < field.dist[best])) best = k;
-    return best;
+    for (const k of cellsOf.get(r) || []) {
+      if (Number.isFinite(widest.dist[k]) && (owner[k] < 0 || shallow.has(r)) && (best < 0 || widest.dist[k] < widest.dist[best])) best = k;
+    }
+    return best < 0 ? [-1, 0] : narrowestOnRoute(R, widest, best, owner, P.passage);
   };
   const centre = (k) => [R.a0 + ((k % R.w) + 0.5) * R.cell, R.b0 + (Math.floor(k / R.w) + 0.5) * R.cell];
   const name = (r) => rooms[r]?.name || `Room ${r}`;
@@ -559,7 +667,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
     return wd.frame !== null ? `frame ${wd.frame.toFixed(3)} m (estimated clear ${wd.width.toFixed(3)} m${from}), ${short} mm short` : `estimated clear ${wd.width.toFixed(3)} m${from}, ${short} mm short`;
   };
   // A door no wheelchair gets through, in words.
-  const shut = (i, measured) =>
+  const shutBy = (i, measured) =>
     doors[i].doubt?.kind === "revolving"
       ? { kind: "Revolving door", measured: doors[i].doubt.text, required: "a swinging or sliding door beside it" }
       : { kind: "Door too narrow", measured, required: `${P.door.toFixed(3)} m` };
@@ -576,7 +684,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         name: name(r),
         door: i,
         at: [doors[i].x, doors[i].y],
-        ...shut(i, `${widths[i].width?.toFixed(3)} m`),
+        ...shutBy(i, `${widths[i].width?.toFixed(3)} m`),
       });
       continue;
     }
@@ -599,13 +707,26 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         });
         continue;
       }
-      const k = nearestCell(chairOpt, r);
+      const field = byOther.get(r) || chairOpt;
+      const k = nearestCell(field, r);
+      const start = k >= 0 ? startOf(field, k) : null;
+      if (start?.state === "cannot tell") {
+        cannotTellReasons.add("way to the lift");
+        issues.push({ kind: "Way to the lift not certain (cannot tell)", severity: "medium", room: r, name: name(r), at: [start.x, start.y], measured: start.why || "not certain", required: "a lift a wheelchair can get to" });
+        continue;
+      }
       const on = new Set(unsealedRoomDoor.has(r) ? [unsealedRoomDoor.get(r)] : []);
-      for (let c = k; c >= 0; c = chairOpt.parent[c]) {
+      for (const i of start ? viaOf(start) : []) if (inBy(start, i) === "cannot tell") on.add(i);
+      for (let c = k; c >= 0; c = field.parent[c]) {
         if (owner[c] >= 0 && doorStatus[owner[c]] === "cannot tell") on.add(owner[c]);
         if (throatOwner[c] >= 0 && doorStatus[throatOwner[c]] === "cannot tell") on.add(throatOwner[c]);
       }
-      for (const i of k >= 0 ? wayInDoors[chairOpt.source[k]] : []) if (widths[i].own === "cannot tell") on.add(i);
+      if (!on.size && sure !== R) {
+        const at = stepsOnRoute(sure, field, k, P)[0];
+        cannotTellReasons.add("a floor finish not drawn");
+        issues.push({ kind: "Floor finish not drawn (cannot tell)", severity: "medium", room: r, name: name(r), at: at === undefined ? null : centre(at), measured: "floor on the way has no room drawn on it: the same finish, or a step", required: "a step-free way" });
+        continue;
+      }
       const uncertainList = on.size ? [...on] : doors.map((_, i) => i).filter((i) => doorStatus[i] === "cannot tell").slice(0, 1);
       for (const i of uncertainList) {
         cannotTellReasons.add(doors[i].doubt ? "how much of a door opens is not known" : widths[i].width === null ? "door width missing" : "door width estimated");
@@ -622,16 +743,19 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       }
       continue;
     }
-    if (reachedBy.door.has(r)) {
+    if (reachedBy.lift().has(r)) {
+      const start = startOf(relaxed.lift(), nearestCell(relaxed.lift(), r));
+      issues.push({ kind: "Lift out of reach", severity: "high", room: r, name: name(r), at: [start.x, start.y], measured: start.why || "no way to the lift on the entrance floor", required: "a lift a wheelchair can get to" });
+    } else if (reachedBy.door().has(r)) {
       const narrow = doors.map((d, i) => ({ d, i })).filter(({ i }) => doorStatus[i] === "fail");
       // The narrow doors on the way: those whose doorway the relaxed route passes.
-      const k = nearestCell(relaxed.door, r);
-      const on = new Set();
-      for (let c = k; c >= 0; c = relaxed.door.parent[c]) {
+      const k = nearestCell(relaxed.door(), r);
+      const start = startOf(relaxed.door(), k);
+      const on = new Set(start ? viaOf(start).filter((i) => inBy(start, i) === "fail") : []);
+      for (let c = k; c >= 0; c = relaxed.door().parent[c]) {
         if (owner[c] >= 0 && doorStatus[owner[c]] === "fail") on.add(owner[c]);
         if (throatOwner[c] >= 0 && doorStatus[throatOwner[c]] === "fail") on.add(throatOwner[c]);
       }
-      for (const i of k >= 0 ? wayInDoors[relaxed.door.source[k]] : []) if (widths[i].own === "fail") on.add(i);
       for (const i of on.size ? on : new Set(narrow.map((x) => x.i).slice(0, 1))) {
         const wd = widths[i];
         const desc =
@@ -640,21 +764,20 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
             : wd.width !== null
               ? `${wd.width.toFixed(3)} m${wd.declared !== null ? "" : " (measured)"}`
               : "not measured";
-        issues.push({ severity: "high", room: r, name: name(r), door: i, at: [doors[i].x, doors[i].y], ...shut(i, desc) });
+        issues.push({ severity: "high", room: r, name: name(r), door: i, at: [doors[i].x, doors[i].y], ...shutBy(i, desc) });
       }
-    } else if (reachedBy.ramp.has(r)) {
+    } else if (reachedBy.ramp().has(r)) {
       let at = -1;
-      for (let c = nearestCell(relaxed.ramp, r); c >= 0; c = relaxed.ramp.parent[c]) if (at < 0 || R.grade[c] > R.grade[at]) at = c;
+      for (let c = nearestCell(relaxed.ramp(), r); c >= 0; c = relaxed.ramp().parent[c]) if (at < 0 || R.grade[c] > R.grade[at]) at = c;
       issues.push({ kind: "Ramp too steep", severity: "high", room: r, name: name(r), at: at >= 0 ? centre(at) : null, measured: at >= 0 ? `1 in ${(1 / R.grade[at]).toFixed(1)}` : "steeper", required: `1 in ${Math.round(1 / P.slope)} at most` });
-    } else if (reachedBy.level.has(r)) {
-      const k = nearestCell(relaxed.level, r);
-      const steps = stepsOnRoute(R, relaxed.level, k, P);
+    } else if (reachedBy.level().has(r)) {
+      const k = nearestCell(relaxed.level(), r);
+      const steps = stepsOnRoute(R, relaxed.level(), k, P);
       if (steps.length) stepPoints.push(...steps.slice(0, 1).map((c) => ({ cell: c, room: r })));
       issues.push({ kind: "Step or stairs only", severity: "high", room: r, name: name(r), at: steps.length ? centre(steps[0]) : null, measured: "no level way in", required: "a step-free way" });
-    } else if (reachedBy.passage.has(r)) {
-      const k = nearestCell(relaxed.passage, r);
-      const [pinch, clear] = narrowestOnRoute(R, relaxed.passage, k);
-      issues.push({ kind: "Passage too narrow", severity: "high", room: r, name: name(r), at: pinch >= 0 ? centre(pinch) : null, measured: `${Math.max(0, 2 * clear).toFixed(2)} m`, required: `${P.passage.toFixed(3)} m` });
+    } else if (reachedBy.passage().has(r)) {
+      const [pinch, width] = widestTo(r);
+      issues.push({ kind: "Passage too narrow", severity: "high", room: r, name: name(r), at: pinch >= 0 ? centre(pinch) : null, measured: `${width.toFixed(2)} m`, required: `${P.passage.toFixed(3)} m` });
     } else {
       issues.push({ kind: "No step-free way in on this storey", severity: "high", room: r, name: name(r), measured: "reached by stairs only", required: "a lift or a level way" });
     }
@@ -672,14 +795,15 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   const act = [];
   const applied = { doors: doorOptOK.slice(), ramps: [] };
   const reachWith = (state) => {
-    const m = chairMask(R, P, owner, state.doors, throatCells, throatNearest);
+    const m = chairMask(R, P, owner, state.doors, throatCells, throatNearest, { fits });
     // A ramp at a step: the level rule waived within a metre of it (the ramp itself is the designer's).
     let waive = null;
     if (state.ramps.length) {
       waive = new Uint8Array(R.w * R.h);
       for (const c of state.ramps) for (const k of cellsNear(R, ...centre(c), 1.0, R.walk).cells) waive[k] = 1;
     }
-    return roomsReached(R, gridReach(R, waysIn(m, state.doors), { passable: m, ...rule, waive }));
+    const open = starts.filter((p) => p.status !== "fail" || (p.state !== "fail" && viaOf(p).every((i) => state.doors[i])));
+    return roomsReached(R, gridReach(R, sourcesAt(R, open, m), { passable: m, ...rule, waive }), fits, shallow);
   };
   let base = byChairOpt.size;
   for (let round = 0; round < actRounds && candidates.length; round += 1) {
@@ -705,20 +829,19 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   // Also evaluate optMask (passing through estimated/uncertain doors) so a room
   // whose second exit lies behind an estimated 0.915 m door reports "cannot tell"
   // rather than a false "fail".
-  const { label } = components(R, mask, rule);
-  const labelOpt = hasUncertainDoor ? components(R, optMask, rule).label : label;
+  const { label } = components(sure, mask, rule);
+  const labelOpt = unsure ? components(R, optMask, rule).label : label;
   // A stair behind a door is a refuge only if a wheelchair gets through that door.
-  const doorsAllow = (wy, ok) => (wy.viaDoors || []).every((v) => ok(wy.kind === "exit" ? widths[doorAt.get(v)]?.own : doorStatus[doorAt.get(v)]));
   const reachable = ways.map((wy) => {
     const set = new Set();
-    if (!doorsAllow(wy, (s) => s === "pass")) return set;
+    if (outBy(wy) !== "pass") return set;
     for (const k of cellsNear(R, wy.x, wy.y, 0.75, mask).cells) set.add(label[k]);
     return set;
   });
-  const reachableOpt = hasUncertainDoor
+  const reachableOpt = unsure
     ? ways.map((wy) => {
         const set = new Set();
-        if (!doorsAllow(wy, (s) => s === "pass" || s === "cannot tell")) return set;
+        if (outBy(wy) === "fail") return set;
         for (const k of cellsNear(R, wy.x, wy.y, 0.75, optMask).cells) set.add(labelOpt[k]);
         return set;
       })
@@ -727,7 +850,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
     const exitKeys = new Set();
     let exits = 0;
     const stairByGroup = new Map();
-    let lifts = 0;
+    const shafts = new Set();
     list.forEach((x, idx) => {
       if (x.kind === "exit") {
         if (x.g !== undefined && x.g !== null) {
@@ -745,9 +868,11 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         if (!prev) stairByGroup.set(key, { width: w });
         else if (w !== null && (prev.width === null || w < prev.width)) prev.width = w;
       } else if (x.kind === "lift") {
-        lifts += 1;
+        // One lift once, however many floor heights it stops at on this storey.
+        shafts.add(x.shaft ?? `i:${idx}`);
       }
     });
+    const lifts = shafts.size;
     const uniqueStairs = [...stairByGroup.values()];
     const refuges = uniqueStairs.filter((x) => Number.isFinite(x.width) && x.width >= REFUGE_STAIR_WIDTH).length;
     const narrowStairs = uniqueStairs.filter((x) => Number.isFinite(x.width) && x.width < REFUGE_STAIR_WIDTH).length;
@@ -758,8 +883,8 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
   for (const r of byChair) {
     const comps = new Set();
     const compsOpt = new Set();
-    for (let k = 0; k < label.length; k += 1) {
-      if (R.room[k] === r && Number.isFinite(chair.dist[k])) {
+    for (const k of cellsOf.get(r)) {
+      if (Number.isFinite(chair.dist[k])) {
         if (label[k] >= 0) comps.add(label[k]);
         if (labelOpt[k] >= 0) compsOpt.add(labelOpt[k]);
       }
@@ -769,36 +894,47 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
     meansOf.set(r, { strict: countWays(listStrict), opt: countWays(listOpt) });
   }
   const egress = [...meansOf].map(([r, { strict: s, opt: o }]) => {
+    const [need, most = need] = [].concat(typeof required === "function" ? required(r) : required);
     const status =
-      s.count >= required
+      s.count >= most
         ? "pass"
-        : s.count + s.unmeasuredStairs >= required || o.count + o.unmeasuredStairs >= required
+        : s.count + s.unmeasuredStairs >= need || o.count + o.unmeasuredStairs >= need
           ? "cannot tell"
           : "fail";
     let reason = null;
     if (status === "cannot tell") {
-      const byStair = s.count + s.unmeasuredStairs >= required;
-      const byDoorOnly = !byStair && o.count >= required;
-      reason = byStair
-        ? "stair width not measured"
-        : byDoorOnly
-          ? "door width estimated"
-          : "door width estimated and stair width not measured";
-      issues.push({
-        kind: byStair
-          ? "Stair width not measured"
+      const byFloor = sure !== R && !doorsUnsure; // no door is in doubt: only the finish guessed
+      const doubt = sure === R ? "door width estimated" : doorsUnsure ? "door width estimated or floor finish not drawn" : "floor finish not drawn";
+      const behind = byFloor ? "over a floor finish not drawn (cannot tell)" : "behind estimated door", ifSo = byFloor ? "the floor there is level" : "estimated doors pass";
+      const byNeed = s.count >= need;
+      const byStair = !byNeed && s.count + s.unmeasuredStairs >= need;
+      const byDoorOnly = !byNeed && !byStair && o.count >= need;
+      reason = byNeed
+        ? "how many ways out it needs is not certain"
+        : byStair
+          ? "stair width not measured"
           : byDoorOnly
-            ? "Accessible way out behind estimated door"
-            : "Accessible way out behind estimated door and unmeasured stair",
+            ? doubt
+            : `${doubt} and stair width not measured`;
+      issues.push({
+        kind: byNeed
+          ? "One accessible way out, and two may be needed (cannot tell)"
+          : byStair
+            ? "Stair width not measured"
+            : byDoorOnly
+              ? `Accessible way out ${behind}`
+              : `Accessible way out ${behind} and unmeasured stair`,
         severity: "medium",
         room: r,
         name: name(r),
-        measured: byStair
-          ? "stair width not measured"
-          : byDoorOnly
-            ? `${s.count} confirmed, ${o.count} if estimated doors pass`
-            : `${s.count} confirmed, ${o.count} plus ${o.unmeasuredStairs} unmeasured stair${o.unmeasuredStairs === 1 ? "" : "s"} if estimated doors pass`,
-        required: byStair ? `${REFUGE_STAIR_WIDTH.toFixed(3)} m` : `${required} accessible way${required === 1 ? "" : "s"} out`,
+        measured: byNeed
+          ? "the code check cannot tell whether this part of the storey needs one exit or two"
+          : byStair
+            ? "stair width not measured"
+            : byDoorOnly
+              ? `${s.count} confirmed, ${o.count} if ${ifSo}`
+              : `${s.count} confirmed, ${o.count} plus ${o.unmeasuredStairs} unmeasured stair${o.unmeasuredStairs === 1 ? "" : "s"} if ${ifSo}`,
+        required: byStair ? `${REFUGE_STAIR_WIDTH.toFixed(3)} m` : `${byNeed ? most : need} accessible way${(byNeed ? most : need) === 1 ? "" : "s"} out`,
       });
     }
     return {
@@ -810,6 +946,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       unmeasuredStairs: s.unmeasuredStairs,
       lifts: s.lifts,
       count: s.count,
+      required: most,
       status,
       reason,
       ok: status === "pass",
@@ -825,12 +962,22 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
         rooms,
         entrances,
         ways,
+        lifts,
         required,
         actRounds: 0,
         doors: doors.map((d) => (d.pairWidth > 0 ? { ...d, width: d.pairWidth, frameWidth: d.pairFrame ?? d.pairWidth, pairWidth: null } : d)),
       })
     : null;
   const bothLeaves = open ? { byChair: open.rooms.byChair, cannotTell: open.rooms.cannotTell, waysOk: open.egress.filter((e) => e.ok).length } : null;
+  // Whether a wheelchair gets to each lift of this storey.
+  const liftStates = [...ways.filter((wy) => wy.kind === "lift"), ...lifts].map((wy) => {
+    const own = worstOf([wy.unsure ? "cannot tell" : "pass", ...viaOf(wy).map((i) => doorStatus[i])]);
+    const near = (m, field, ok) => cellsNear(R, wy.x, wy.y, 0.75, m).cells.some((k) => Number.isFinite(field.dist[k]) && ok(leafOnRoute(k, field), k));
+    let state = "fail";
+    if (near(mask, chair, (i, k) => i < 0 || surely().cell(i, k))) state = own;
+    else if (near(optMask, chairOpt, (i, k) => !widths[i]?.confirmedNarrow || perhaps().cell(i, k))) state = worstOf([own, "cannot tell"]);
+    return { shaft: wy.shaft, state };
+  });
   const unreachableCount = [...onFoot].filter((r) => !byChair.has(r) && !cannotTell.has(r)).length;
   return {
     profile: P,
@@ -844,6 +991,7 @@ export function auditStorey(R, { profile = "icc", rooms = [], doors = [], entran
       turnable: turnable.size,
     },
     bothLeaves,
+    lifts: liftStates,
     reached: { chair: byChair, cannotTell, foot: onFoot },
     issues,
     act,

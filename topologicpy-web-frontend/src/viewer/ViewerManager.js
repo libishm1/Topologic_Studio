@@ -24,6 +24,8 @@ import {
   Worlds,
 } from "@thatopen/components";
 
+import { nameSchema, wholeFile } from "../core/stepFile.js";
+import { fillStars } from "../core/stepStars.js";
 import { hashFile, readCached, writeCached, writeCachedSemantics } from "../lib/fragmentCache.js";
 import { PhaseTimer, mark } from "../lib/perf.js";
 import { AIR_TERMINAL_NAME, aggregatedParts, collectCategoryIds, elementRecords, extractMeshes, withPredefinedType } from "./categories.js";
@@ -34,11 +36,15 @@ import { coreItems } from "../core/cores.js";
 import { centroidOf } from "../core/centroid.js";
 import { linkMatrix } from "../core/federation.js";
 import { gridStrength } from "../core/gridStrength.js";
-import { pickNode } from "../core/pickNode.js";
+import { pickFloor, pickNode } from "../core/pickNode.js";
 import { classifyWalkableElement } from "../core/walkableFilter.js";
+import { buildingBox, framedBox, pastFrame } from "./buildingBox.js";
 import { applyClip, clippedObjects } from "./clip.js";
 import { crowdObject } from "./crowd.js";
 import { DrawRest, REST_FPS } from "./drawRest.js";
+import { ModelReloader, tilesCome, watchGraphics } from "./graphicsReset.js";
+import { anyWarm, paintPlaces, temperatureOf, warmPlaces } from "./nodeColours.js";
+import { TileRest } from "./tileRest.js";
 
 /** Categories that are not building elements: the spatial structure, openings, annotations. */
 const NOT_ELEMENTS = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|OPENINGELEMENT|ANNOTATION|GRID|VIRTUALELEMENT|GRIDAXIS)$|TYPE$/i;
@@ -92,10 +98,12 @@ export function graphDrawHeights(nodes, kinds) {
 
 /**
  * Diagonal links of a grid graph: floor-to-floor links (both ends kind 0)
- * longer in plan than 1.2 times the grid step (the 10th percentile of the
- * floor links' plan lengths). On an 8-connected grid these are the X's.
+ * longer in plan than 1.2 times the grid step. On an 8-connected grid these
+ * are the X's. `step` is the graph's own spacing; guessed, without it, as the
+ * 10th percentile of the floor links' plan lengths, which is too short where
+ * many links end at a wall face (0.27 to 0.42 m): every link was then hidden.
  */
-export function diagonalLinks(nodes, edges, kinds) {
+export function diagonalLinks(nodes, edges, kinds, spacing = null) {
   const m = edges.length / 2;
   const plan = new Float64Array(m);
   const floor = [];
@@ -107,7 +115,7 @@ export function diagonalLinks(nodes, edges, kinds) {
   const hidden = new Uint8Array(m);
   if (!floor.length) return hidden;
   floor.sort((p, q) => p - q);
-  const step = floor[Math.floor(floor.length * 0.1)];
+  const step = spacing > 0 ? spacing : floor[Math.floor(floor.length * 0.1)];
   for (let e = 0; e < m; e += 1) {
     const a = edges[e * 2], b = edges[e * 2 + 1];
     if ((kinds?.[a] ?? 0) === 0 && (kinds?.[b] ?? 0) === 0 && plan[e] > 1.2 * step) hidden[e] = 1;
@@ -153,6 +161,7 @@ const SPRAY_SPREAD = 0.9;
 
 /** Droplets falling from `position` (a head) through `drop` metres, placed by their shader from the time alone. */
 const SPRAY_VERTEX = `
+#include <clipping_planes_pars_vertex>
 uniform float time;
 uniform float speed;
 uniform float spread;
@@ -165,14 +174,17 @@ void main() {
   float r = seed.y * spread * d;
   vec3 p = position + vec3(cos(seed.x) * r, -d, sin(seed.x) * r);
   vFade = 1.0 - 0.7 * f;
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
-  gl_PointSize = clamp(120.0 / -mv.z, 2.5, 8.0);
-  gl_Position = projectionMatrix * mv;
+  vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+  gl_PointSize = clamp(120.0 / -mvPosition.z, 2.5, 8.0);
+  gl_Position = projectionMatrix * mvPosition;
+  #include <clipping_planes_vertex>
 }`;
 const SPRAY_FRAGMENT = `
 uniform vec3 colour;
 varying float vFade;
+#include <clipping_planes_pars_fragment>
 void main() {
+  #include <clipping_planes_fragment>
   vec2 c = gl_PointCoord - 0.5;
   if (dot(c, c) > 0.25) discard;
   gl_FragColor = vec4(colour, 0.9 * vFade);
@@ -202,13 +214,24 @@ function glowColor(target, T) {
   return target.copy(GLOW_STOPS[i]).lerp(GLOW_STOPS[i + 1], x - i);
 }
 
-/** Overlays the section cut also clips; routes and markers stay whole. */
 // An IFC2x3 flow segment or fitting that is a duct or a cable tray, by name.
 const OVERHEAD_FLOW_NAME = /duct|cable ?tray|cable ?carrier|trunking|kanal|luftkanal/i;
 
-const CLIPPED = new Set([OVERLAY.outlines, OVERLAY.graph, OVERLAY.navGraph, OVERLAY.exits, OVERLAY.crowd, OVERLAY.stairRunner]);
+/** Overlays the storey cut clips as it does the model; routes and the start, exit and fire markers stay whole. */
+const CLIPPED = new Set([OVERLAY.outlines, OVERLAY.graph, OVERLAY.navGraph, OVERLAY.exits, OVERLAY.crowd, OVERLAY.stairRunner, "egressFine", "accessAudit"]);
+/** Of these, drawn at the graph's nodes, which stand the agent height over their floor: cut that much higher, or a floor under the cut lost its grid. */
+const LIFTED = new Set([OVERLAY.graph, OVERLAY.exits]);
+/** What fills a storey up to its ceiling, or marks it: cut at the next floor, or the storey cut open would lose its own smoke and sprinklers. */
+const BY_STOREY = new Set([
+  OVERLAY.smoke, OVERLAY.flames, OVERLAY.embers, OVERLAY.sprinklers, OVERLAY.spray, OVERLAY.systems, OVERLAY.extinguishers,
+  "accessIssues", "egressCritical", "egressContours", "egressDeadEnds", "slimeMedial", "slimeDead", "slimeAbandoned", "slimeBottlenecks",
+]);
+/** Set a little under the next floor, m, so what lies on it is cut too. */
+const UNDER_FLOOR = 0.02;
 
 
+/** The near plane the engine's camera starts with, m. */
+const OWN_NEAR = 1;
 
 /** Alternative routes are drawn as overlays alt0, alt1, ... */
 const ALT_PREFIX = "alt";
@@ -292,6 +315,16 @@ export class ViewerManager {
     this._theme = "dark";
     // The layer colouring the graph, if any: { opacity, redraw? }.
     this._colouring = null;
+    // The storey cut's plane, and the lowest floor it cuts away.
+    this._section = null;
+    this._nextFloor = null;
+    // The graph's step, and how far its nodes stand over their floors.
+    this._graphStep = null;
+    this._graphLift = 0;
+    // The box of the walls, floors, stairs and doors (setOutlines).
+    this._building = null;
+    /** Told "lost", "back" or "gone" when the graphics card resets (graphicsReset.js). */
+    this.onGraphics = null;
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -339,12 +372,16 @@ export class ViewerManager {
     this._attachPointer(container);
     this._attachResize(container);
     this._attachRest(container);
+    watchGraphics({ renderer: world.renderer, reload: () => this._reloadTiles(), tell: (state) => this.onGraphics?.(state), alive: () => !this.disposed });
     this.applyTheme(theme);
 
     const fragments = components.get(FragmentsManager);
     this._fragmentsWorkerUrl = await resolveWorkerUrl();
     fragments.init(this._fragmentsWorkerUrl);
     this.fragments = fragments;
+    const { core } = fragments;
+    this._tiles = new TileRest({ pending: () => core.models.requests.arePending, flush: () => void core.update() });
+    this._reloader = new ModelReloader(core);
 
     const ifcLoader = components.get(IfcLoader);
     await ifcLoader.setup({
@@ -392,6 +429,7 @@ export class ViewerManager {
     this.ifcLoader = null;
     this.model = null;
     this.modelObject = null;
+    this._tiles = null;
   }
 
   // ------------------------------------------------------------ scene setup
@@ -469,6 +507,7 @@ export class ViewerManager {
     }
     const outlines = this.overlays.get(OVERLAY.outlines);
     if (outlines) outlines.material.color = new THREE.Color(this._outlineColor());
+    this._paintExitRings();
     // Heat and deadline colours have a ramp per background.
     this._colouring?.redraw?.();
   }
@@ -488,6 +527,7 @@ export class ViewerManager {
    */
   setOutlines(meshes) {
     if (!this.world) return;
+    this._building = buildingBox(meshes);
     const lineEnds = [];
     for (const mesh of meshes || []) if (mesh?.positions?.length && mesh.indices?.length) addOutline(mesh.positions, mesh.indices, lineEnds);
     if (!lineEnds.length) {
@@ -510,11 +550,15 @@ export class ViewerManager {
   /**
    * Cut the building above `height` (scene units, up is +y), as a plan view
    * does, or show it whole with null. The model, any linked ones, their
-   * outlines and the graph are clipped; routes and markers are not.
+   * outlines, the graph and the pictures on the floors are clipped; smoke,
+   * flames, sprinklers and result markers are clipped at `nextFloor`, the
+   * lowest floor cut away (null over the top storey); routes are not.
    */
-  setSectionHeight(height) {
+  setSectionHeight(height, { nextFloor = null } = {}) {
     this._section = Number.isFinite(height) ? new THREE.Plane(new THREE.Vector3(0, -1, 0), height) : null;
-    for (const object of clippedObjects({ main: this.modelObject, linked: this.linked, overlays: this.overlays, names: CLIPPED })) this._applyClip(object);
+    this._nextFloor = this._section && Number.isFinite(nextFloor) ? nextFloor : null;
+    for (const object of clippedObjects({ main: this.modelObject, linked: this.linked })) this._applyClip(object);
+    for (const [name, object] of this.overlays) this._clipOverlay(name, object);
     // A cut seen from eye level is just a facade: look from above at an
     // angle unless the view already looks down by more than 20 degrees.
     const camera = this.world?.camera?.three;
@@ -527,6 +571,14 @@ export class ViewerManager {
 
   _applyClip(object) {
     applyClip(object, this._section);
+  }
+
+  /** Cut one overlay as the storey cut asks (CLIPPED, LIFTED, BY_STOREY). */
+  _clipOverlay(name, object) {
+    const at = (height) => new THREE.Plane(new THREE.Vector3(0, -1, 0), height);
+    if (LIFTED.has(name)) applyClip(object, this._section && at(this._section.constant + this._graphLift));
+    else if (CLIPPED.has(name)) applyClip(object, this._section);
+    else if (BY_STOREY.has(name)) applyClip(object, this._nextFloor === null ? null : at(this._nextFloor - UNDER_FLOOR));
   }
 
   // ------------------------------------------------------------------ input
@@ -587,25 +639,41 @@ export class ViewerManager {
     const moving = () => this._watchers > 0 || [OVERLAY.crowd, OVERLAY.stairRunner, OVERLAY.spray].some((name) => this.overlays.get(name)?.visible);
     this._rest = new DrawRest({ change, moving });
     const stir = () => this._rest.stir();
+    const moved = () => this._stirAll();
     const events = ["pointerdown", "pointermove", "wheel", "touchmove", "keydown"];
     for (const name of events) container.addEventListener(name, stir, { passive: true });
     const controls = this.world.camera?.controls;
-    controls?.addEventListener?.("update", stir);
-    const look = setInterval(() => this._rest.look(), 500);
+    controls?.addEventListener?.("update", moved);
+    const look = setInterval(() => {
+      this._rest.look();
+      this._tiles?.look();
+    }, 500);
     this._detachRest = () => {
       clearInterval(look);
       clearInterval(slow);
       for (const name of events) container.removeEventListener(name, stir);
-      controls?.removeEventListener?.("update", stir);
+      controls?.removeEventListener?.("update", moved);
       this._rest = null;
       this._detachRest = null;
     };
   }
 
+  /** The camera moved, or the model changed: every frame drawn again (drawRest.js), and the model's tiles rechecked (tileRest.js). */
+  _stirAll() {
+    this._rest?.stir();
+    this._tiles?.stir();
+  }
+
+  /** Have the engine recheck the tiles, and wait until they are drawn. Woken first: a frozen model would never answer. */
+  _freshTiles() {
+    this._tiles?.stir();
+    return this.fragments.core.update(true);
+  }
+
   /**
    * The graph node under the pointer (core/pickNode.js), left out where the
-   * storey cut hides it. Screen space rather than a world-space radius, so
-   * picking feels the same at any zoom.
+   * storey cut hides its floor: the first floor the pointer's ray meets, or in
+   * a side view, where it meets none, the node drawn nearest the pointer.
    */
   _pickGraphNode(event, tolerancePx = 12) {
     const nodes = this._graphNodes;
@@ -620,8 +688,13 @@ export class ViewerManager {
       return [((v.x + 1) / 2) * rect.width, ((1 - v.y) / 2) * rect.height, v.z];
     };
     const cut = this._section;
+    const lift = this._graphLift;
     const hidden = cut ? (x, y, z) => cut.distanceToPoint(v.set(x, y, z)) < 0 : null;
-    const i = pickNode(nodes, onScreen, px, py, { tolerance: tolerancePx, hidden });
+    const origin = camera.getWorldPosition(new THREE.Vector3());
+    const dir = v.set((px / rect.width) * 2 - 1, 1 - (py / rect.height) * 2, 0.5).unproject(camera).sub(origin).toArray();
+    const onGrid = Boolean(this.overlays.get(OVERLAY.graph)?.visible);
+    let i = pickFloor(nodes, { origin: origin.toArray(), dir }, { step: this._graphStep, lift, onGrid, hidden });
+    if (i < 0) i = pickNode(nodes, onScreen, px, py, { tolerance: tolerancePx, hidden: hidden && ((x, y, z) => hidden(x, y - lift, z)) });
     return i < 0 ? null : [nodes[i * 3], nodes[i * 3 + 1], nodes[i * 3 + 2]];
   }
 
@@ -631,12 +704,66 @@ export class ViewerManager {
     this._resizeObserver = new ResizeObserver(() => {
       this.world?.renderer?.resize?.();
       this.world?.camera?.updateAspect?.();
+      this._stirAll();
     });
     this._resizeObserver.observe(container);
   }
 
   setPickMode(mode) {
     this._pickMode = mode || null;
+  }
+
+  // --------------------------------------------------------- graphics resets
+
+  /** After a graphics reset (graphicsReset.js): the first model and the linked ones loaded again, each drawn as it was. */
+  async _reloadTiles() {
+    const hideSpaces = (model, ids) => (ids?.spaces?.length && model.setVisible ? model.setVisible(ids.spaces, false) : null);
+    const old = this.model;
+    const fresh = old && (await this._reloader.again(old));
+    if (fresh) {
+      this._tiles?.forget(old);
+      this._adoptModel(fresh);
+      await hideSpaces(fresh, this.categoryIds);
+    }
+    for (const entry of [...this.linked.values()]) {
+      const second = await this._reloader.again(entry.model);
+      if (!second) continue;
+      this._tiles?.forget(entry.model);
+      Object.assign(entry, { model: second, object: second.object });
+      this._showLinked(second);
+      await hideSpaces(second, entry.categoryIds);
+    }
+    if (this.model) await tilesCome(this.model, () => this._freshTiles());
+  }
+
+  /** A linked model in the scene, at full quality, seen from the view's camera. */
+  _showLinked(model) {
+    model.graphicsQuality = 1;
+    model.frozen = false;
+    if (this.world.camera.three && model.useCamera) model.useCamera(this.world.camera.three);
+    this._followTiles(model);
+    this.world.scene.three.add(model.object);
+    if (this._section) this._applyClip(model.object);
+  }
+
+  /** A model is about to leave the engine. */
+  _closing(model) {
+    this._tiles?.forget(model);
+    this._reloader?.drop(model);
+  }
+
+  /**
+   * A model's tiles come when the view needs them, some long after the model
+   * was ghosted or cut: each is drawn as the rest are. And the engine rests
+   * once they have all come (tileRest.js).
+   */
+  _followTiles(model) {
+    this._tiles?.watch(model);
+    model.tiles?.onItemSet?.add(({ value: tile }) => {
+      const materials = [tile.material].flat().filter(Boolean);
+      if (model === this.model && (this._ghost || materials.some((m) => m.userData.__originalOpacity !== undefined))) this._drawGhosted(tile);
+      if (this._section || materials.some((m) => m.clippingPlanes?.length)) this._applyClip(tile);
+    });
   }
 
   // ------------------------------------------------------------------- load
@@ -680,6 +807,8 @@ export class ViewerManager {
     }
 
     this.clearModel();
+    // Before the cache too: a cut file opened by an older version is kept there.
+    if (buffer) wholeFile(new Uint8Array(buffer), file.name);
 
     const record = prepared
       ? { buffer: prepared.fragments, semantics: prepared.semantics }
@@ -716,8 +845,11 @@ export class ViewerManager {
           return converted;
         }
         // No worker could convert it here: convert on this thread, as before.
+        const bytes = new Uint8Array(ifc);
+        fillStars(bytes);
+        nameSchema(bytes);
         const model = await this.ifcLoader.load(
-          new Uint8Array(ifc),
+          bytes,
           false,
           file.name,
           { processData: { progressCallback: (p) => report("converting", p) } },
@@ -766,7 +898,7 @@ export class ViewerManager {
 
     report("rendering", "Drawing the model");
     await timer.run("firstFrame", async () => {
-      await this.fragments.core.update(true);
+      await this._freshTiles();
       this.fitToModel();
     });
     current();
@@ -782,8 +914,9 @@ export class ViewerManager {
     // from view only; the graph still reads their floors.
     if (categoryIds.spaces?.length && model.setVisible) {
       try {
-        await model.setVisible(categoryIds.spaces, false);
-        await this.fragments.core.update(true);
+        // this.model: a graphics reset meanwhile has loaded it again (_reloadTiles).
+        await this.model.setVisible(categoryIds.spaces, false);
+        await this._freshTiles();
       } catch (error) {
         console.warn("[viewer] Could not hide IfcSpace volumes:", error);
       }
@@ -824,7 +957,7 @@ export class ViewerManager {
    * It is never walked on: the graph, the fire's walls and the picks stay
    * the first model's. Several can be linked; all go with the first model.
    *
-   * @returns {{id, name, semantics, box, categoryIds, how}}
+   * @returns {{id, name, semantics, box, categoryIds, how, relative}}
    */
   async loadLinkedIfc(file, { onProgress, signal, relativeFor = null } = {}) {
     if (!this.ready || !this.model || this.lod1) throw new Error("Open an IFC model first: a second model is placed in its frame.");
@@ -836,6 +969,7 @@ export class ViewerManager {
     report("reading", file.name);
     const { key, buffer } = await hashFile(file);
     current();
+    wholeFile(new Uint8Array(buffer), file.name);
     const record = await readCached(key);
     current();
     let bytes = record?.buffer ?? null;
@@ -877,16 +1011,12 @@ export class ViewerManager {
     object.matrixAutoUpdate = false;
     object.matrix.fromArray(matrix);
     object.updateMatrixWorld(true);
-    model.graphicsQuality = 1;
-    model.frozen = false;
-    if (this.world.camera.three && model.useCamera) model.useCamera(this.world.camera.three);
-    this.world.scene.three.add(object);
-    if (this._section) this._applyClip(object);
+    this._showLinked(model);
     let categoryIds;
     try {
       categoryIds = await collectCategoryIds(model).catch(() => ({}));
       if (categoryIds.spaces?.length && model.setVisible) await model.setVisible(categoryIds.spaces, false).catch(() => {});
-      await this.fragments.core.update(true);
+      await this._freshTiles();
       current();
     } catch (error) {
       // The main model was replaced meanwhile: this one, already drawn but
@@ -899,7 +1029,7 @@ export class ViewerManager {
     const entry = { id, name: file.name, model, object, semantics: read, categoryIds, how, matrix };
     this.linked.set(id, entry);
     const box = model.box;
-    return { id, name: file.name, semantics: read, categoryIds, how, box: box && !box.isEmpty() ? { min: box.min.toArray(), max: box.max.toArray() } : null };
+    return { id, name: file.name, semantics: read, categoryIds, how, relative: relative || undefined, box: box && !box.isEmpty() ? { min: box.min.toArray(), max: box.max.toArray() } : null };
   }
 
   /** Move a linked model by a translation in the viewer frame (aligning it by hand). */
@@ -911,7 +1041,7 @@ export class ViewerManager {
     entry.matrix[14] += dz;
     entry.object.matrix.fromArray(entry.matrix);
     entry.object.updateMatrixWorld(true);
-    void this.fragments.core.update(true);
+    void this._freshTiles();
     const box = entry.model.box;
     return box && !box.isEmpty() ? { min: box.min.toArray(), max: box.max.toArray() } : null;
   }
@@ -920,6 +1050,7 @@ export class ViewerManager {
     const entry = this.linked.get(id);
     if (!entry) return;
     this.world?.scene?.three?.remove(entry.object);
+    this._closing(entry.model);
     try {
       this.fragments?.core?.disposeModel?.(entry.model.modelId);
     } catch {
@@ -1198,6 +1329,7 @@ export class ViewerManager {
     if (this.world.camera.three && model.useCamera) {
       model.useCamera(this.world.camera.three);
     }
+    this._followTiles(model);
     this.world.scene.three.add(object);
   }
 
@@ -1262,6 +1394,7 @@ export class ViewerManager {
       this.modelObject = null;
     }
     if (this.model) {
+      this._closing(this.model);
       try {
         this.fragments?.core?.disposeModel?.(this.model.modelId);
       } catch {
@@ -1270,6 +1403,10 @@ export class ViewerManager {
       this.model = null;
     }
     this.categoryIds = null;
+    this._building = null;
+    // A storey cut is of the model it was made on: the next one's tiles come whole.
+    this._section = null;
+    this._nextFloor = null;
     this.clearOverlays();
   }
 
@@ -1307,7 +1444,7 @@ export class ViewerManager {
     const floorRecords = await elementRecords(this.model, ids.floors).catch(() => []);
     const loose = [...floorRecords, ...(await elementRecords(this.model, [...(ids.coverings || []), ...(ids.transport || [])]).catch(() => []))];
     const typed = loose.some((r) => !r.predefined || /^NOTDEFINED$/i.test(r.predefined)) ? ((await Promise.resolve(this.semantics).catch(() => null))?.predefined ?? null) : null;
-    if (typed) for (const r of floorRecords) if (typed[r.itemId] && (!r.predefined || /^NOTDEFINED$/i.test(r.predefined))) r.predefined = typed[r.itemId];
+    if (typed) for (const r of loose) if (typed[r.itemId] && (!r.predefined || /^NOTDEFINED$/i.test(r.predefined))) r.predefined = typed[r.itemId];
 
     // Coverings join the floors only when typed FLOORING; a failed attribute
     // query just drops them rather than letting ceilings in.
@@ -1326,7 +1463,9 @@ export class ViewerManager {
     // the fire solver keeps them as ceilings.
     const explicitRoofs = new Set(await withPredefinedType(this.model, ids.floors, "ROOF", typed).catch(() => []));
     const floorRecById = new Map(floorRecords.map((r) => [r.itemId, r]));
-    const roofs = new Set(explicitRoofs);
+    // Roofing closes a roof for the smoke and the heads; for standing height it is not one (core/walkableFilter.js).
+    const roofing = loose.filter((r) => /^IFCCOVERING$/i.test(r.type) && /^ROOFING$/i.test(r.predefined)).map((r) => r.itemId);
+    const roofs = new Set([...explicitRoofs, ...roofing]);
     const trueRoofIds = new Set([...explicitRoofs, ...(ids.roofElements || [])]);
     const landingIds = new Set();
     const floorIds = [];
@@ -1544,13 +1683,13 @@ export class ViewerManager {
   /**
    * Elements that may be portable extinguishers (core/extinguishers.js
    * extinguisherRecords tells them by name): this model's and each linked
-   * model's proxies, flow terminals and furnishings, with their names, and
+   * model's proxies, flow and fire suppression terminals and furnishings, with their names, and
    * which model they are in (`linked`: its id, or null).
    */
   async extinguisherCandidates() {
     const out = [];
     const take = async (model, ids, linked) => {
-      const list = [...new Set([...(ids.proxies || []), ...(ids.flowTerminals || []), ...(ids.ignition || [])])];
+      const list = [...new Set([...(ids.proxies || []), ...(ids.flowTerminals || []), ...(ids.suppression || []), ...(ids.ignition || [])])];
       for (const r of await elementRecords(model, list).catch(() => [])) out.push({ ...r, linked });
     };
     if (this.model && this.categoryIds) await take(this.model, this.categoryIds, null);
@@ -1657,7 +1796,7 @@ export class ViewerManager {
     if (previous) this._destroyObject(previous);
     if (object) {
       object.userData.pickIgnore = true;
-      if (CLIPPED.has(name)) this._applyClip(object);
+      if (this._section) this._clipOverlay(name, object);
       this.world.scene.three.add(object);
       this.overlays.set(name, object);
     } else {
@@ -1785,7 +1924,7 @@ export class ViewerManager {
     }
     const rings = new THREE.InstancedMesh(
       new THREE.TorusGeometry(0.34, 0.07, 8, 28),
-      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: this._exitRingColour(), transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
       points.length,
     );
     const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
@@ -1866,6 +2005,7 @@ export class ViewerManager {
       uniforms: { time: { value: 0 }, speed: { value: SPRAY_SPEED }, spread: { value: SPRAY_SPREAD }, colour: { value: new THREE.Color(0x0284c7) } },
       vertexShader: SPRAY_VERTEX,
       fragmentShader: SPRAY_FRAGMENT,
+      clipping: true,
       transparent: true,
       depthWrite: false,
     });
@@ -1949,6 +2089,8 @@ export class ViewerManager {
    * the rotation (formal/fireegress Frames.lean).
    */
   async getCoordinationMatrix() {
+    // A rooms model is moved near zero when it is drawn in map coordinates (core/lod1.js planOrigin).
+    if (this.lod1) return this.lod1.coordination ?? null;
     try {
       const matrix = await this.model?.getCoordinationMatrix?.();
       return matrix?.elements ? Array.from(matrix.elements) : null;
@@ -1987,8 +2129,12 @@ export class ViewerManager {
    *
    * One LineSegments with a vertex-colour attribute, so recolouring for the
    * fire overlay is an in-place buffer write rather than a rebuild.
+   *
+   * `spacing`: the grid's step as built (after any coarsening); `agentHeight`:
+   * how far the nodes stand over their floors. The storey cut
+   * and the picks read the floor under a node, not the node.
    */
-  setGraph(nodes, edges, kinds) {
+  setGraph(nodes, edges, kinds, { spacing = null, agentHeight = 0 } = {}) {
     if (!nodes?.length || !edges?.length) {
       this._setOverlay(OVERLAY.graph, null);
       this._graphNodes = null;
@@ -2011,7 +2157,7 @@ export class ViewerManager {
     // floor nodes drawn at their storey's level, and diagonal links not drawn.
     // Drawing only: routing, picking and the crowd use the true nodes and links.
     const drawY = graphDrawHeights(nodes, kinds);
-    const hidden = diagonalLinks(nodes, edges, kinds);
+    const hidden = diagonalLinks(nodes, edges, kinds, spacing);
     for (let e = 0; e < edgeCount; e += 1) {
       const a = edges[e * 2];
       // A hidden link keeps its slot (recolouring writes by link index), drawn with no length.
@@ -2044,14 +2190,26 @@ export class ViewerManager {
       opacity: 0.45,
     });
     const segments = new THREE.LineSegments(geometry, material);
+    this._graphStep = spacing;
+    this._graphLift = agentHeight;
     this._setOverlay(OVERLAY.graph, segments);
 
     this._graphNodes = nodes;
     this._graphEdges = edges;
     this._graphKinds = kinds;
     this._baseColors = colors.slice();
+    // Each place's own colour, and the one it has while cold in a fire layer: there a
+    // cold door is drawn as cold floor, since its amber is that of 130 °C on the heat scale.
+    this._ownColours = new Float32Array(nodes.length);
+    this._coldColours = new Float32Array(nodes.length);
+    for (let v = 0; v < nodes.length / 3; v += 1) {
+      const kind = kinds?.[v] ?? 0;
+      pick(kind).toArray(this._ownColours, v * 3);
+      pick(kind === 2 ? 0 : kind).toArray(this._coldColours, v * 3);
+    }
     this._colouring = null;
     this._lastHeat = null;
+    this._paintExitRings();
     this._updateGraphEmphasis();
   }
 
@@ -2068,21 +2226,39 @@ export class ViewerManager {
     if (!colouring) colors.set(this._baseColors);
     attribute.needsUpdate = true;
     this._colouring = colouring;
+    this._paintExitRings();
     this._updateGraphEmphasis();
   }
 
-  /** Recolour graph edges from a node temperature map, in place. */
+  /** The exit rings' colour: the exit's orange, which is that of 214 °C on the heat scale, so off the scale while a layer colours the grid. */
+  _exitRingColour() {
+    return this._colouring ? (this._theme === "dark" ? 0xf8fafc : 0x111827) : 0xf97316;
+  }
+
+  _paintExitRings() {
+    this.overlays.get(OVERLAY.exits)?.material.color.set(this._exitRingColour());
+  }
+
   /** The heat map last drawn, as a figure on its own (heatFigure.js); null if none. */
   // options.heat ({ temperatures, ambient, peak }) draws the run's own heat, whatever the view shows.
   heatFigure(caption = "", options = {}) {
     const { heat, ...rest } = options;
     const source = heat?.temperatures?.size ? heat : this._lastHeat;
     if (!source || !this._graphNodes || !this._graphEdges) return null;
-    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...source, ...rest });
+    const temperatures = ArrayBuffer.isView(source.temperatures) ? warmPlaces(source.temperatures, source) : source.temperatures;
+    return heatMapSVG({ nodes: this._graphNodes, edges: this._graphEdges, caption, ...source, temperatures, ...rest });
   }
 
-  setTemperatures(temperatures, { ambient = 20, peak = 120 } = {}) {
-    this._lastHeat = temperatures?.size ? { temperatures: new Map(temperatures), ambient, peak } : null;
+  /**
+   * Recolour the grid by temperature, in place: from a fire step's own array,
+   * one value a place, or a Map of place to °C. `cents` reads the array to
+   * the hundredth, as the fire's messages give it. null clears.
+   */
+  setTemperatures(temperatures, { ambient = 20, peak = 120, cents = false } = {}) {
+    const array = ArrayBuffer.isView(temperatures);
+    const any = array ? anyWarm(temperatures) : Boolean(temperatures?.size);
+    // Kept for the figure: a step's array is not written again once the step is out.
+    this._lastHeat = any ? { temperatures: array ? temperatures : new Map(temperatures), ambient, peak, cents } : null;
     const segments = this.overlays.get(OVERLAY.graph);
     if (!segments || !this._graphEdges) return;
 
@@ -2090,35 +2266,20 @@ export class ViewerManager {
     if (!attribute) return;
     const colors = attribute.array;
 
-    if (!temperatures || temperatures.size === 0) {
+    if (!any) {
       this._setColouring(null, colors, attribute);
       return;
     }
 
-    const edgeCount = this._graphEdges.length / 2;
     const scratch = new THREE.Color();
     const { stops } = this._sceneColours();
-
-    for (let e = 0; e < edgeCount; e += 1) {
-      const o = e * 6;
-      for (let side = 0; side < 2; side += 1) {
-        const node = this._graphEdges[e * 2 + side];
-        const temp = temperatures.get(node);
-        const offset = o + side * 3;
-        if (temp === undefined || temp <= ambient + 1) {
-          colors[offset] = this._baseColors[offset];
-          colors[offset + 1] = this._baseColors[offset + 1];
-          colors[offset + 2] = this._baseColors[offset + 2];
-        } else {
-          heatColor(scratch, temp, ambient, peak, stops);
-          colors[offset] = scratch.r;
-          colors[offset + 1] = scratch.g;
-          colors[offset + 2] = scratch.b;
-        }
-      }
-    }
+    const at = temperatureOf(temperatures, { cents });
+    paintPlaces(colors, this._graphEdges, this._coldColours, (v) => {
+      const t = at(v);
+      return t === undefined || t <= ambient + 1 ? null : heatColor(scratch, t, ambient, peak, stops);
+    });
     this._setColouring(
-      { opacity: 0.75, redraw: () => this.setTemperatures(temperatures, { ambient, peak }) },
+      { opacity: 0.75, redraw: () => this.setTemperatures(temperatures, { ambient, peak, cents }) },
       colors,
       attribute,
     );
@@ -2396,27 +2557,14 @@ export class ViewerManager {
     const light = this._theme === "dark" ? new THREE.Color(0xd4d4d8) : new THREE.Color(0xa1a1aa);
     const black = this._theme === "dark" ? new THREE.Color(0x52525b) : new THREE.Color(0x18181b);
     const scratch = new THREE.Color();
-    const edgeCount = this._graphEdges.length / 2;
     const span = Math.log(clear / dark);
-    for (let e = 0; e < edgeCount; e += 1) {
-      for (let side = 0; side < 2; side += 1) {
-        const node = this._graphEdges[e * 2 + side];
-        const offset = e * 6 + side * 3;
-        const v = visibility[node];
-        if (!(v < clear)) {
-          colors[offset] = this._baseColors[offset];
-          colors[offset + 1] = this._baseColors[offset + 1];
-          colors[offset + 2] = this._baseColors[offset + 2];
-          continue;
-        }
-        // Darker as visibility falls, on a log scale (10 m is a third of the way).
-        const t = Math.min(1, Math.max(0, Math.log(clear / Math.max(v, dark)) / span));
-        scratch.copy(light).lerp(black, t);
-        colors[offset] = scratch.r;
-        colors[offset + 1] = scratch.g;
-        colors[offset + 2] = scratch.b;
-      }
-    }
+    paintPlaces(colors, this._graphEdges, this._ownColours, (v) => {
+      const seen = visibility[v];
+      if (!(seen < clear)) return null;
+      // Darker as visibility falls, on a log scale (10 m is a third of the way).
+      const t = Math.min(1, Math.max(0, Math.log(clear / Math.max(seen, dark)) / span));
+      return scratch.copy(light).lerp(black, t);
+    });
     this._setColouring({ opacity: 0.85, redraw: () => this.setSmoke(visibility, { clear, dark }) }, colors, attribute);
   }
 
@@ -2438,23 +2586,7 @@ export class ViewerManager {
     }
     const scratch = new THREE.Color();
     const { stops } = this._sceneColours();
-    const edgeCount = this._graphEdges.length / 2;
-    for (let e = 0; e < edgeCount; e += 1) {
-      for (let side = 0; side < 2; side += 1) {
-        const level = levels[this._graphEdges[e * 2 + side]];
-        const offset = e * 6 + side * 3;
-        if (!(level > 0.02)) {
-          colors[offset] = this._baseColors[offset];
-          colors[offset + 1] = this._baseColors[offset + 1];
-          colors[offset + 2] = this._baseColors[offset + 2];
-          continue;
-        }
-        heatColor(scratch, Math.min(1, level), 0, 1, stops);
-        colors[offset] = scratch.r;
-        colors[offset + 1] = scratch.g;
-        colors[offset + 2] = scratch.b;
-      }
-    }
+    paintPlaces(colors, this._graphEdges, this._coldColours, (v) => (levels[v] > 0.02 ? heatColor(scratch, Math.min(1, levels[v]), 0, 1, stops) : null));
     this._setColouring({ opacity: 0.8, redraw: () => this.setNodeLevels(levels) }, colors, attribute);
   }
 
@@ -2537,23 +2669,7 @@ export class ViewerManager {
     }
 
     const fire = new THREE.Color(0xff4500);
-    const edgeCount = this._graphEdges.length / 2;
-    for (let e = 0; e < edgeCount; e += 1) {
-      const o = e * 6;
-      for (let side = 0; side < 2; side += 1) {
-        const node = this._graphEdges[e * 2 + side];
-        const offset = o + side * 3;
-        if (burning.has(node)) {
-          colors[offset] = fire.r;
-          colors[offset + 1] = fire.g;
-          colors[offset + 2] = fire.b;
-        } else {
-          colors[offset] = this._baseColors[offset];
-          colors[offset + 1] = this._baseColors[offset + 1];
-          colors[offset + 2] = this._baseColors[offset + 2];
-        }
-      }
-    }
+    paintPlaces(colors, this._graphEdges, this._coldColours, (v) => (burning.has(v) ? fire : null));
     this._setColouring({ opacity: 0.7 }, colors, attribute);
   }
 
@@ -2586,8 +2702,13 @@ export class ViewerManager {
       return;
     }
     object.visible = true;
+    this._drawGhosted(object);
+    if (this._section) this._applyClip(object);
+  }
 
-    const ghost = mode === "ghost";
+  /** Draw the model, or one of its tiles, ghosted or solid (setModelAppearance). */
+  _drawGhosted(object) {
+    const ghost = this._ghost;
     object.traverse((child) => {
       if (!child.isMesh && !child.isLineSegments) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
@@ -2613,7 +2734,6 @@ export class ViewerManager {
         material.needsUpdate = true;
       }
     });
-    if (this._section) this._applyClip(object);
   }
 
   setMarker(name, point) {
@@ -2630,9 +2750,19 @@ export class ViewerManager {
   // ------------------------------------------------------------------ camera
 
   fitToModel() {
-    const box = this._modelBox();
+    const box = this._viewBox();
     if (!box) return;
     this._frame(box);
+  }
+
+  /** What Fit and the standard views frame (buildingBox.js). */
+  _viewBox() {
+    return framedBox(this._modelBox(), this._building);
+  }
+
+  /** How far (m) something in the model lies from the building when Fit leaves it out, else null. */
+  farObjects() {
+    return pastFrame(this._modelBox(), this._viewBox());
   }
 
   fitToPoints(points) {
@@ -2670,6 +2800,10 @@ export class ViewerManager {
     if (camera.far < extent * 12) {
       camera.far = extent * 12;
       camera.near = Math.max(0.01, extent / 5000);
+      camera.updateProjectionMatrix();
+    } else if (camera.near > Math.max(OWN_NEAR, extent / 5000)) {
+      // Set for a model with something left 100 km away, the near plane cut the building open 20 m off.
+      camera.near = Math.max(OWN_NEAR, extent / 5000);
       camera.updateProjectionMatrix();
     }
     if (this.grid) {
@@ -2766,7 +2900,7 @@ export class ViewerManager {
 
   /** Snap to an axis view. `which` is one of top/front/back/left/right/iso. */
   setStandardView(which) {
-    const box = this._modelBox() || new THREE.Box3(
+    const box = this._viewBox() || new THREE.Box3(
       new THREE.Vector3(-5, -5, -5),
       new THREE.Vector3(5, 5, 5),
     );
@@ -2788,12 +2922,14 @@ export class ViewerManager {
   }
 }
 
-// What is asked of the view by these names may change the picture.
+// What is asked of the view by these names may change the picture, and of these the first also the model or the camera.
+const MOVES = /^(fit|clear|load|unload|remove|shift|tour|_adopt)/;
 for (const name of Object.getOwnPropertyNames(ViewerManager.prototype)) {
-  if (!/^(set|fit|clear|apply|load|unload|remove|shift|tour|_adopt)/.test(name)) continue;
+  if (!MOVES.test(name) && !/^(set|apply)/.test(name)) continue;
   const call = ViewerManager.prototype[name];
   ViewerManager.prototype[name] = function (...args) {
-    this._rest?.stir();
+    if (MOVES.test(name)) this._stirAll();
+    else this._rest?.stir();
     return call.apply(this, args);
   };
 }

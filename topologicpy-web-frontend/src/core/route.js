@@ -63,15 +63,22 @@ export function componentLabels(graph) {
   return graph._labels;
 }
 
-/** A separate part of the graph with fewer places than this is sampling noise, not a room. */
-export const MIN_PART = 20;
+/**
+ * A separate part of the graph with fewer places than this is sampling noise,
+ * not a room: the builder's own limit (lattice.js minFragment), as what it
+ * keeps is drawn and can be picked.
+ */
+export const MIN_PART = 8;
+/** A point this near a node (m) is that node: the app picks nodes, not free points. */
+const ON_NODE = 0.001;
 
 /**
  * Nearest node to a picked point, among parts big enough to be real. Snapping
  * only into the largest part dragged a pick in the Duplex's second dwelling
  * into the first. The limit does not grow with the model: at 1 % of a large
  * one it was a whole room, so a pick in a room cut off from the rest was moved
- * through its wall and given a route from there. The server uses the same
+ * through its wall and given a route from there. A point on a node is that
+ * node, however small its part. The server uses the same
  * rule (topologicpy-web-backend/app/graphs/pathfinding.py, routable_mask).
  */
 export function snap(graph, point) {
@@ -92,7 +99,7 @@ export function snap(graph, point) {
       best = i;
     }
   }
-  return best >= 0 ? best : fallback;
+  return best < 0 || fallbackD <= ON_NODE * ON_NODE ? fallback : best;
 }
 
 /**
@@ -175,13 +182,13 @@ export function edgeLengths(graph) {
  * the route is optimal, not approximate.
  *
  * @param {object} opts  weights: Float64Array per edge (default lengths);
- *                       blocked: per-edge flags to avoid (default graph.blocked
- *                       when useWalls).
+ *                       blocked: per-edge flags to avoid, null for none (left
+ *                       out: graph.blocked when useWalls).
  */
 export function astar(graph, start, end, { weights, useWalls = true, blocked } = {}) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
   const w = weights || edgeLengths(graph);
-  const block = blocked || (useWalls ? graph.blocked : null);
+  const block = blocked === undefined ? (useWalls ? graph.blocked : null) : blocked;
   const P = graph.nodes;
   const gx = P[end * 3], gy = P[end * 3 + 1], gz = P[end * 3 + 2];
   const h = (i) => Math.hypot(P[i * 3] - gx, P[i * 3 + 1] - gy, P[i * 3 + 2] - gz);
@@ -231,7 +238,7 @@ export function astar(graph, start, end, { weights, useWalls = true, blocked } =
 export function astarToAny(graph, start, ends, { weights, useWalls = true, blocked } = {}) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
   const w = weights || edgeLengths(graph);
-  const block = blocked || (useWalls ? graph.blocked : null);
+  const block = blocked === undefined ? (useWalls ? graph.blocked : null) : blocked;
   const P = graph.nodes;
   const targets = ends.filter((e) => e >= 0);
   if (!targets.length) return null;
@@ -312,6 +319,18 @@ export function distancesFrom(graph, source, { blocked = null } = {}) {
   return dist;
 }
 
+/** What a route says when it takes a door link that was kept though it passes a second wall (lattice.js throughWall); null when it takes none. */
+export function wallNote(graph, nodes) {
+  if (!graph.throughWall) return null;
+  const { indptr, neighbours, edgeIds } = csr(graph);
+  for (let i = 1; i < nodes.length; i += 1) {
+    for (let k = indptr[nodes[i - 1]]; k < indptr[nodes[i - 1] + 1]; k += 1)
+      if (neighbours[k] === nodes[i] && graph.throughWall[edgeIds[k]])
+        return "At a door on this route the grid is too coarse to see the space behind it, so the route runs through a wall there. Build the graph at a finer spacing to check it.";
+  }
+  return null;
+}
+
 /**
  * A route between two picked points, in the server's PathResponse shape so
  * the UI does not care which side computed it.
@@ -340,6 +359,7 @@ export function findRoute(graph, startPoint, endPoint, { useWalls = true } = {})
   return {
     ...base,
     found: true,
+    note: useWalls ? wallNote(graph, result.nodes) : null,
     node_ids: result.nodes,
     points,
     cost: result.cost,

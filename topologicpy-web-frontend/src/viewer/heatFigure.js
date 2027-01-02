@@ -63,6 +63,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&
  * @param caption a line under the panels (model, time, solver)
  * @param title the figure's heading (what is shown and when); none if empty
  * @param fireNode the node the fire started at, marked and named in the legend
+ * @param storeyOf the storey of each node, -1 on stairs and landings (core/codeCheck.js storeysOf), so the
+ *        panels are the app's storeys and hold every floor place; without it storeys are guessed from the heights
+ * @param levels the storeys' floor heights, ascending, as storeyOf numbers them; lift: how far the nodes stand over them
  * @param note a closing line (the research-tool disclaimer by default)
  * @returns { svg, width, height, storeys } or null when there is nothing to draw
  */
@@ -76,13 +79,22 @@ export function heatMapSVG({
   measureLabel = "Gas temperature at the graph's nodes (°C)",
   title = "",
   fireNode = null,
+  storeyOf: given = null,
+  levels = null,
+  lift = 0,
   note = "Topologic Studio is an experimental research tool, not tested for life-safety decisions.",
 }) {
   if (!nodes?.length || !edges?.length || !temperatures?.size) return null;
-  const bands = storeysOf(nodes);
+  const known = given?.length === nodes.length / 3 && levels?.length ? [...new Set(given)].filter((s) => s >= 0).sort((a, b) => a - b) : [];
+  const bands = known.length ? known.map((s) => ({ min: levels[s], max: levels[s] })) : storeysOf(nodes);
   if (!bands.length) return null;
   const safePeak = peak > ambient ? peak : ambient + 1;
-  const storeyOf = (i) => bands.findIndex((b) => nodes[i * 3 + 1] >= b.min - 0.15 && nodes[i * 3 + 1] <= b.max + 0.15);
+  const storeyOf = known.length ? (i) => known.indexOf(given[i]) : (i) => bands.findIndex((b) => nodes[i * 3 + 1] >= b.min - 0.15 && nodes[i * 3 + 1] <= b.max + 0.15);
+
+  // The app's storeys keep the app's numbers and heights; `levels` are floors, guessed bands are at the nodes.
+  const numberOf = (s) => (known.length ? known[s] : s) + 1;
+  const ground = known.length ? levels[0] : bands[0].min;
+  const nodeLift = known.length ? lift : 0;
 
   // One scale for all panels, from the widest storey.
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -108,13 +120,18 @@ export function heatMapSVG({
   const cell = (finite[Math.floor(finite.length / 2)] || 0.5) * k;
 
   const panels = bands.map(() => ({ cold: [], hot: [] }));
-  let hottest = -1, hottestT = -Infinity;
+  let hottest = -1, hottestT = -Infinity, notDrawn = 0;
   const scratch = new Color();
   for (let n = 0; n < nodes.length / 3; n += 1) {
     const s = storeyOf(n);
-    if (s < 0) continue; // stair nodes are not drawn in plan
     const t = temperatures.get(n) ?? ambient;
-    if (t > hottestT) { hottestT = t; hottest = n; }
+    // Over every place, drawn or not: a figure that names a cooler one as the hottest is wrong.
+    // Of places as hot as each other, one that is drawn.
+    if (t > hottestT || (t === hottestT && s >= 0 && storeyOf(hottest) < 0)) { hottestT = t; hottest = n; }
+    if (s < 0) { // stairs and landings lie over other floor in plan
+      notDrawn += 1;
+      continue;
+    }
     const r = `M${(px(nodes[n * 3]) - cell / 2).toFixed(1)} ${(py(-nodes[n * 3 + 2]) - cell / 2).toFixed(1)}h${cell.toFixed(1)}v${cell.toFixed(1)}h${(-cell).toFixed(1)}z`;
     if (t <= ambient + 1) panels[s].cold.push(r);
     else {
@@ -123,12 +140,25 @@ export function heatMapSVG({
     }
   }
 
-  const width = Math.max(460, MARGIN * 2 + bands.length * PANEL_W + (bands.length - 1) * GAP);
+  // What the panels leave out, said under the legend.
+  const has = (n) => n !== null && n !== undefined && n >= 0 && n < nodes.length / 3;
+  const where = (n) => {
+    const up = nodes[n * 3 + 1] - nodeLift - ground;
+    return `${Math.abs(up).toFixed(1)} m ${up < -0.05 ? "below" : "above"} storey 1`;
+  };
+  const off = known.length ? "on a stair or landing" : "off the storeys drawn";
+  const apart = [];
+  if (hottestT > ambient + 1 && storeyOf(hottest) < 0) apart.push(`Not drawn: the hottest place, ${Math.round(hottestT)} °C, ${off}, ${where(hottest)}.`);
+  if (has(fireNode) && storeyOf(fireNode) < 0) apart.push(`Not drawn: the fire's start, ${off}, ${where(fireNode)}.`);
+  if (notDrawn) apart.push(`${notDrawn.toLocaleString("en-US")} of ${(nodes.length / 3).toLocaleString("en-US")} places are ${known.length ? "on stairs or landings" : "off the storeys drawn"} and are not drawn.`);
+
+  // Wide enough for the longest of those lines, or for the legend.
+  const width = Math.max(apart.length ? 510 : 460, MARGIN * 2 + bands.length * PANEL_W + (bands.length - 1) * GAP);
   const titleH = title ? 20 : 0;
   const top = MARGIN + titleH + 14 + cell / 2;
   const barTop = top + panelH + cell / 2 + 18 * MM;
   const legendY = barTop + BAR_H + 32;
-  const height = legendY + 10 + 6 * MM + (caption ? 14 : 0) + (note ? 14 : 0);
+  const height = legendY + 10 + 6 * MM + 14 * apart.length + (caption ? 14 : 0) + (note ? 14 : 0);
   const out = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width.toFixed(0)}" height="${height.toFixed(0)}" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}">`);
   out.push(`<rect width="100%" height="100%" fill="#ffffff"/>`);
@@ -143,7 +173,7 @@ export function heatMapSVG({
   const ringR = Math.max(4, cell * 0.9);
   bands.forEach((band, s) => {
     const x0 = MARGIN + s * (PANEL_W + GAP);
-    const level = bands.length > 1 ? `Storey ${s + 1} (+${(band.min - bands[0].min).toFixed(1)} m)` : "Plan";
+    const level = bands.length > 1 ? `Storey ${numberOf(s)} (+${(band.min - ground).toFixed(1)} m)` : "Plan";
     out.push(`<text x="${x0.toFixed(1)}" y="${(top - cell / 2 - 4).toFixed(1)}" ${FONT} font-size="11" fill="#18181b">${esc(level)}</text>`);
     out.push(`<g transform="translate(${x0.toFixed(1)} ${top.toFixed(1)})" stroke="none">`);
     if (panels[s].cold.length) out.push(`<path d="${panels[s].cold.join("")}" fill="#e4e4e7"/>`);
@@ -194,6 +224,7 @@ export function heatMapSVG({
   if (hotAt) lg.push(`<path d="M${lx} ${(legendY - 4).toFixed(1)}h10M${lx + 5} ${(legendY - 9).toFixed(1)}v10" stroke="#18181b" stroke-width="1.5"/><text x="${lx + 14}" y="${legendY.toFixed(1)}">hottest node, ${Math.round(hottestT)} °C</text>`);
   lg.push(`</g>`);
   out.push(lg.join(""));
+  apart.forEach((text, k) => out.push(`<text x="${MARGIN}" y="${(legendY + 18 + 14 * k).toFixed(1)}" ${FONT} font-size="11" fill="#18181b">${esc(text)}</text>`));
   const footY = height - 6 - (note ? 14 : 0);
   if (caption) out.push(`<text x="${MARGIN}" y="${footY.toFixed(1)}" ${FONT} font-size="11" fill="#52525b">${esc(caption)}</text>`);
   if (note) out.push(`<text x="${MARGIN}" y="${(height - 6).toFixed(1)}" ${FONT} font-size="10" fill="#71717a">${esc(note)}</text>`);

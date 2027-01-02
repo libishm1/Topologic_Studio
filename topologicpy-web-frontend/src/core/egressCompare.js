@@ -25,12 +25,13 @@ export const COMPARE_NEAR = 1;
 /** A desire line: a node whose slime weight is at least this (weights run 0 to 1). */
 export const LINE_MIN = 0.25;
 
-/** Each node's neighbours from the graph's edge pairs. */
-function neighbours(graph) {
+/** Each node's neighbours from the graph's edge pairs, not through walls where they are respected. */
+function neighbours(graph, blocked) {
   const n = graph.nodes.length / 3;
   const adj = Array.from({ length: n }, () => []);
   const E = graph.edges;
   for (let k = 0; k + 1 < E.length; k += 2) {
+    if (blocked && blocked[k / 2]) continue;
     adj[E[k]].push(E[k + 1]);
     adj[E[k + 1]].push(E[k]);
   }
@@ -61,10 +62,10 @@ function grow(adj, seed, hops) {
  * with `catchment.area`, `field.exit`); `slime` is slimeEgress's (`weights`,
  * `exits` with `node` and `flux`). Null when either is missing.
  */
-export function compareEgressSlime(graph, egress, slime, { near = COMPARE_NEAR, lineMin = LINE_MIN } = {}) {
+export function compareEgressSlime(graph, egress, slime, { near = COMPARE_NEAR, lineMin = LINE_MIN, useWalls = true } = {}) {
   if (!graph || !egress?.rooms || !slime?.weights) return null;
   const n = graph.nodes.length / 3;
-  const adj = neighbours(graph);
+  const adj = neighbours(graph, useWalls ? graph.blocked : null);
   const hops = Math.max(1, Math.round(near / (graph.spacing || 0.5)));
   const W = slime.weights;
 

@@ -78,8 +78,12 @@ export function qLearningPath(graph, start, exit, {
   seed = null,
   blocked = null,
   shaping = true,
+  igniteAll = ignite,
 } = {}) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
+  if (start !== exit && ignite && ignite.get(start) <= 0) {
+    return { path: [start], reachedExit: false, episodes: 0, reward: BURN_REWARD, burned: true, length: 0, optimalLength: null, successRate: 0, curve: [], escapeSteps: null, note: "The start is in the fire." };
+  }
   if (start === exit) return { path: [start], reachedExit: true, episodes: 0, reward: 0, burned: false, length: 0, optimalLength: 0, successRate: 1, curve: [], escapeSteps: 0, note: null };
   const distance = distancesFrom(graph, exit, { blocked });
   if (!Number.isFinite(distance[start])) {
@@ -304,9 +308,17 @@ export function qLearningPath(graph, start, exit, {
   }
   const escapeSteps = earliestEscape(graph, start, exit, ignite, maxSteps, blocked);
   let note = null;
-  // Too far even with no fire: the step limit is what stops it, not the fire.
-  if (escapeSteps === null && (!timed || earliestEscape(graph, start, exit, null, maxSteps, blocked) === null)) note = `The exit is more than ${maxSteps} moves away; raise the step limit.`;
-  else if (escapeSteps === null) note = "No route escapes this fire within the step limit: it reaches or cuts off the exit before any path can.";
+  if (escapeSteps === null && !timed) note = `The exit is more than ${maxSteps} moves away; raise the step limit.`;
+  else if (escapeSteps === null) {
+    // The step limit or the fire? The same search without a limit says: it visits each place once.
+    const free = earliestEscape(graph, start, exit, igniteAll, n, blocked);
+    note =
+      free === null
+        ? "No route escapes this fire: it reaches or cuts off the exit before any path can."
+        : free > RL_MAX_STEPS
+          ? `With this fire the exit is ${free} moves away, more than the ${RL_MAX_STEPS} an agent can take.`
+          : `With this fire the exit is more than ${maxSteps} moves away; raise the step limit to ${free}.`;
+  }
   else if (!reachedExit) note = `An escape exists (${escapeSteps} moves) but the policy did not find it; train for more episodes.`;
 
   const tail = successes.slice(-Math.max(1, Math.floor(successes.length / 5)));
@@ -339,19 +351,26 @@ export function trainRl(graph, { startPoint, exitPoint, firePoint = null, episod
   const start = snap(graph, startPoint);
   const exit = snap(graph, exitPoint);
   const notes = [];
-  let ignite = null;
+  let ignite = null, igniteAll = null;
   let fireStart = null;
   if (useFire) {
     if (!firePoint) {
       notes.push("No fire origin was given, so the policy was trained without fire.");
     } else {
       fireStart = snap(graph, firePoint);
-      const timeline = floodTimeline(graph, fireStart, Math.ceil(maxSteps * fireSpeed) + 1, blocked);
+      const last = Math.ceil(maxSteps * fireSpeed) + 1;
       ignite = new Map();
-      timeline.forEach((nodes, step) => nodes.forEach((node) => ignite.set(node, step / fireSpeed)));
+      igniteAll = new Map();
+      // The whole spread, for a way out longer than the step limit; the training sees the part within it.
+      floodTimeline(graph, fireStart, graph.nodes.length, blocked).forEach((nodes, step) =>
+        nodes.forEach((node) => {
+          igniteAll.set(node, step / fireSpeed);
+          if (step < last) ignite.set(node, step / fireSpeed);
+        }),
+      );
     }
   }
-  const r = qLearningPath(graph, start, exit, { ignite, episodes, maxSteps, seed, blocked });
+  const r = qLearningPath(graph, start, exit, { ignite, igniteAll, episodes, maxSteps, seed, blocked });
   if (r.note) notes.push(r.note);
   return {
     graph_id: graph.graphId ?? null,

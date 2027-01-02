@@ -350,6 +350,36 @@ export function roomTemperatureFrames(sim, rooms, frames, frameSeconds, zHead = 
   return table;
 }
 
+/**
+ * When each room becomes untenable, s (Infinity: not by `horizon`; the last
+ * entry stands for "no room"): its smoke layer is down to head height and,
+ * unless `smoke` alone decides, as hot as `untenableC` (section 5). The live
+ * simulation and the forecast (buildZoneForecast) read this one rule.
+ */
+export function roomUntenableTimes(sim, rooms, { untenableC = 60, smoke = true, zHead = HEAD_HEIGHT, horizon = Infinity } = {}) {
+  const out = new Float64Array(rooms.length + 1).fill(Infinity);
+  for (let k = 0; k < rooms.length; k += 1) {
+    const zk = sim.z[k], rk = sim.rise[k], Hk = rooms[k].height;
+    if (!zk) continue;
+    for (let i = 0; i <= sim.steps && i * sim.dt < horizon; i += 1) {
+      if (inUpperLayer(zk[i], Hk, zHead) && (smoke || nodeTemperatureC(zk[i], Hk, rk[i], zHead) >= untenableC)) {
+        out[k] = i * sim.dt;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Each node's untenable time from its room's, and the first anywhere on the graph (Infinity: none). */
+export function nodeUntenableTimes(nodeRoom, roomTimes) {
+  const none = roomTimes.length - 1;
+  const untenable = Float64Array.from(nodeRoom, (k) => roomTimes[k >= 0 ? k : none]);
+  let first = Infinity;
+  for (const t of untenable) if (t < first) first = t;
+  return { untenable, first };
+}
+
 /** Node temperatures (degrees C), one Float64Array per frame, from roomTemperatureFrames' table. */
 export function* zoneNodeFrames(nodeRoom, table, roomCount, frames) {
   const n = nodeRoom.length;
@@ -414,7 +444,7 @@ export function buildZoneForecast(graph, roomGraph, {
   const R = rooms.length;
   const ambientRate = convectiveDoseRate(T_AMBIENT - KELVIN);
   const frameRate = new Float32Array((R + 1) * K).fill(ambientRate);
-  const roomUntenable = new Float64Array(R + 1).fill(Infinity);
+  const roomUntenable = roomUntenableTimes(sim, rooms, { untenableC, smoke, zHead, horizon: H });
   const peakC = new Float64Array(R + 1).fill(T_AMBIENT - KELVIN);
   for (let k = 0; k < R; k += 1) {
     const zk = sim.z[k], rk = sim.rise[k];
@@ -426,9 +456,6 @@ export function buildZoneForecast(graph, roomGraph, {
       for (; i <= sim.steps && i * dt < end; i += 1) {
         const T = nodeTemperatureC(zk[i], Hk, rk[i], zHead);
         if (T > hottest) hottest = T;
-        if (roomUntenable[k] === Infinity && inUpperLayer(zk[i], Hk, zHead) && (smoke || T >= untenableC)) {
-          roomUntenable[k] = i * dt;
-        }
       }
       frameRate[k * K + frame] = convectiveDoseRate(hottest);
     }

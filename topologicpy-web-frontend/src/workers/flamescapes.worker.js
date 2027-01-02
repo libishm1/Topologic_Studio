@@ -87,9 +87,13 @@ function sceneFor(payload, backend) {
     ventilation: payload.ventilation || null,
     smokeExhaust: payload.smokeExhaust || null,
     seed: payload.seed ?? 1,
+    // The app's own set-up; the default is the published runs' (flamescapesRun.js buildScene).
+    setup: "app",
+    snapOpenings: payload.snapDoors !== false,
+    fireLift: payload.agentHeight ?? 0.75,
     ...(materialOf ? { materialOf } : {}),
   });
-  if (!scene.ignition) throw new Error("The fire origin is not inside the fire grid. Pick it on a floor of the building.");
+  if (!scene.ignition) throw new Error("The fire's place has no open floor on the fire grid. Pick it on a floor of the building, half a metre from walls and stairs.");
   // The solver asked for, for the run card (core/solverVersions.js).
   scene.solver = payload.solver || "validated";
   return scene;
@@ -116,6 +120,9 @@ function describe(scene, backend, t0, restarted, resized = false, openings = nul
     // The box simulated, along the grid's own axes (core/fireCoverage.js).
     domain: { origin: [...g.origin], size: [g.nx * g.h, g.ny * g.h, g.nz * g.h], axes: [...g.axes] },
     contents: scene.contentsSummary,
+    // Whether a ceiling or roof is over the fire, and the shut doors and windows that could not be sealed.
+    covered: scene.covered ?? null,
+    unsealed: scene.leaves?.skipped ?? 0,
     // The first item's t-squared curve, when it grows as a design fire.
     designFire: scene.ignition?.designFire ?? null,
     setupMs: performance.now() - t0,

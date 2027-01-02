@@ -12,6 +12,7 @@ be imported and tested on its own.
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from typing import Any, Dict
 
 from fastapi import FastAPI, Request
@@ -19,9 +20,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .config import settings
-from .limits import BodyLimitMiddleware
+from .limits import BodyLimitMiddleware, ErrorMiddleware
 from .models import HealthResponse
 from .store import store
 
@@ -39,7 +41,8 @@ def create_app() -> FastAPI:
         ),
     )
 
-    # Added first, so it runs inside CORS and its 413 carries the CORS headers.
+    # Added first, so they run inside CORS and their 413 and 500 carry the CORS headers.
+    app.add_middleware(ErrorMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -80,12 +83,18 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.get("/health", response_model=HealthResponse, tags=["meta"])
-    def health() -> HealthResponse:
+    async def health() -> HealthResponse:
+        # Asked for while every worker thread may be busy, and by the host that
+        # restarts the server when no answer comes: it waits for no thread once
+        # the versions have been read.
+        if not _versions.cache_info().currsize:
+            await run_in_threadpool(_versions)
+        topologicpy, ifcopenshell = _versions()
         return HealthResponse(
             status="ok",
             version=settings.version,
-            topologicpy=_topologicpy_info(),
-            ifcopenshell=_ifcopenshell_version(),
+            topologicpy=topologicpy,
+            ifcopenshell=ifcopenshell,
             graphs=store.summary(),
         )
 
@@ -116,6 +125,7 @@ def create_app() -> FastAPI:
             "limits": {
                 "max_graph_nodes": settings.max_graph_nodes,
                 "max_upload_mib": settings.max_upload_mib,
+                "max_topology_mib": settings.max_topology_mib,
                 "graph_cache_size": settings.graph_cache_size,
             },
             "topologicpy": topo,
@@ -131,6 +141,11 @@ def _topologicpy_info() -> Dict[str, Any]:
         return version_info()
     except Exception as exc:  # pragma: no cover
         return {"usable": False, "error": str(exc)}
+
+
+@lru_cache(maxsize=1)
+def _versions():
+    return _topologicpy_info(), _ifcopenshell_version()
 
 
 def _has_k_shortest_paths() -> bool:
@@ -152,6 +167,17 @@ def _navigation_available() -> bool:
 
 
 def _ifcopenshell_version():
+    """From what the package says of itself: importing it takes as long as the
+    rest of this answer, and the image is checked for it when it is built."""
+    try:
+        from importlib.metadata import version
+        from importlib.util import find_spec
+
+        if find_spec("ifcopenshell") is None:
+            return None
+        return version("ifcopenshell")
+    except Exception:
+        pass
     try:
         import ifcopenshell
 

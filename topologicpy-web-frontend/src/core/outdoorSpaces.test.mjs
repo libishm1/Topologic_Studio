@@ -80,3 +80,26 @@ test("no spaces, nothing left out", () => {
   assert.deepEqual(outdoorSpaces([], {}), []);
   assert.deepEqual(outdoorSpaces(null, {}), []);
 });
+
+test("a hall named Plenum with a door onto it is a room; a shaft, and a plenum above a ceiling, are not", () => {
+  const door = (x) => box("door", [x, 9.9, x + 1, 10.1], 0, 2.1);
+  const left = (name, plan, y0, y1, doors) => outdoorSpaces([box(1, plan, y0, y1)], { names: new Map([[1, name]]), overhead: [box("slab", [-1, -1, 21, 21], y1, y1 + 0.2)], doors }).length;
+  assert.equal(left("Plenum", [0, 0, 12, 10], 0, 3, [door(4)]), 0, "an assembly hall");
+  assert.equal(left("The Shaft Bar", [0, 0, 12, 10], 0, 3, [door(4)]), 0);
+  assert.equal(left("Schacht 1", [4, 9, 5, 10], 0, 3, [door(4)]), 1, "a hallway door beside a small shaft");
+  assert.equal(left("Elevator shaft", [0, 0, 6, 3], 0, 12, [door(4)]), 1, "a lift shaft, whose landing doors open onto it");
+  assert.equal(left("Schacht Ost", [0, 0, 4, 5], 0, 8, [door(12)]), 1, "a large shaft with no door");
+  assert.equal(left("Shaft", [5.3, 6, 9.3, 10], 0, 3, [door(4)]), 1, "a large shaft beside the door of the room next to it");
+  assert.equal(left("Shaft", [4.4, 6, 8.4, 10], 0, 3, [door(4)]), 0, "a door in the shaft's own wall");
+  assert.equal(left("Plenum", [0, 0, 12, 10], 0, 0.4, [door(4)]), 1, "under a raised floor: no standing height");
+  // However the building lies: the box round a turned shaft reaches the next room's door, its walls do not.
+  const turned = (b, deg) => {
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    return { ...b, positions: b.positions.map((v, k, p) => (k % 3 === 0 ? v * c - p[k + 2] * s : k % 3 === 2 ? p[k - 2] * s + v * c : v)) };
+  };
+  for (const deg of [15, 30, 45, 60, 120, 200, 330]) {
+    const out = (x) => outdoorSpaces([turned(box(1, [x, 6, x + 4, 10], 0, 3), deg)], { names: new Map([[1, "Shaft"]]), overhead: [turned(box("slab", [-1, -1, 21, 21], 3, 3.2), deg)], doors: [turned(door(4), deg)] }).length;
+    assert.equal(out(5.3), 1, `a large shaft beside the next room's door, turned ${deg} degrees`);
+    assert.equal(out(4.1), 0, `a door in the shaft's own wall, turned ${deg} degrees`);
+  }
+});

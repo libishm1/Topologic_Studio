@@ -242,9 +242,13 @@ export function farPaving({ floors, building, covers, up, h0, h1, spacing, maxPo
 }
 
 /** What the graph step says when the grid is coarser than asked, or paving was left out; null when neither. */
-export function gridText({ spacing, coarsened, pavingLeftOut } = {}, asked) {
+export function gridText({ spacing, coarsened, pavingLeftOut, doorsThroughWall } = {}, asked) {
   const parts = [];
   if (coarsened && asked > 0) parts.push(`The grid is ${spacing.toFixed(2)} m, not the ${asked.toFixed(2)} m asked for: the floor holds more points than the limit. Narrow doors and passages may be missed`);
+  if (doorsThroughWall > 0)
+    parts.push(
+      `At ${doorsThroughWall} door${doorsThroughWall === 1 ? "" : "s"} the ${spacing.toFixed(2)} m grid has no point in the space behind the door, so routes there run through a wall${spacing > 0.5 && !(coarsened && asked <= 0.5) ? ". Build at 0.5 m or finer" : ""}`,
+    );
   if (pavingLeftOut > 0) parts.push(`Paving more than ${PAVING_REACH_M} m from the building is not in the grid (about ${Math.round(pavingLeftOut)} m²)`);
   return parts.length ? `${parts.join(". ")}.` : null;
 }

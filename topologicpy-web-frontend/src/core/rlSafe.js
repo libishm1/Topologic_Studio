@@ -617,17 +617,33 @@ export function trainSafeRl(graph, {
     }
   }
   const D = hopDeadlines(graph, { exits, ignite: ig, horizon: H, blocked });
+  // The deadline map asks only that a move arrives before the fire, so someone
+  // standing on the burning place itself was let walk out just ahead of it.
+  const inFire = ig !== null && ig[start] <= 0 && !exits.includes(start);
+  if (inFire) D[start] = -1;
   const r = learnSafeEscape(graph, start, { exits, ignite: ig, horizon: H, blocked, trials, shield, deadline: D });
-  const exact = earliestSafeEscape(graph, start, { exits, ignite: ig, horizon: H, blocked });
+  const exact = inFire ? null : earliestSafeEscape(graph, start, { exits, ignite: ig, horizon: H, blocked });
   const fireFree = distancesFrom(graph, start, { blocked });
   let shortest = Infinity;
   for (const x of exits) shortest = Math.min(shortest, fireFree[x]);
   if (!exact) {
     const hops = exitHops(graph, { exits, blocked })[start];
-    if (!(hops < NEVER)) notes.push("The exit cannot be reached from the start without crossing a wall.");
-    // Too far even with no fire: the step limit is what stops it, not the fire.
-    else if (!ig || hops > H) notes.push(`The exit is more than ${H} moves away; raise the step limit.`);
-    else notes.push("No route escapes this fire within the step limit: it reaches or cuts off every exit before any path can.");
+    if (inFire) notes.push("The start is in the fire.");
+    else if (!(hops < NEVER)) notes.push("The exit cannot be reached from the start without crossing a wall.");
+    else if (!ig) notes.push(`The exit is more than ${H} moves away; raise the step limit.`);
+    else {
+      // The step limit or the fire? The same search without a limit says: it
+      // visits each place once, however many steps it may take.
+      const n = graph.nodes.length / 3;
+      const free = earliestSafeEscape(graph, start, { exits, ignite: ignitionSteps(graph, fireStart, { fireSpeed, maxSteps: n, blocked }), horizon: n, blocked });
+      notes.push(
+        free
+          ? free.moves > SAFE_MAX_STEPS
+            ? `With this fire the exit is ${free.moves} moves away, more than the ${SAFE_MAX_STEPS} an agent can take.`
+            : `With this fire the exit is more than ${H} moves away; raise the step limit to ${free.moves}.`
+          : "No route escapes this fire: it reaches or cuts off every exit before any path can.",
+      );
+    }
   } else if (!r.reachedExit) {
     notes.push(`An escape exists (${exact.moves} moves) but the policy did not find it; train for more episodes.`);
   } else if (!r.certified) {

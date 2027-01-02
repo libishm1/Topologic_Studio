@@ -322,3 +322,33 @@ test("a long terrace behind the garden door is not a walk people must make to ge
   assert.equal(long.summary.farthest, short.summary.farthest);
   assert.equal(long.summary.unreachedArea, 0);
 });
+
+test("a ramp down from an upper storey is one exit, and can be closed", () => {
+  const b = building();
+  const hall = b.floor("Hall", 4, 5, 0), upper = b.floor("Upper", 6, 5, 2, 30, 0);
+  // 1 in 13 over 26 m, as wide as both floors, so its head is more than 2 m across.
+  let before = (z) => hall(3, z);
+  for (let x = 4; x < 30; x += 1) {
+    const row = [0, 1, 2, 3, 4].map((z) => b.add(x, ((x - 3) * 2) / 27, z, FLOOR));
+    row.forEach((v, z) => {
+      b.link(before(z), v);
+      if (z) b.link(row[z - 1], v, before(z - 1), v);
+    });
+    before = (z) => row[z];
+  }
+  for (let z = 0; z < 5; z += 1) b.link(before(z), upper(0, z));
+  b.stair(36, 7, 0, 2, hall(0, 4), upper(5, 4));
+  const street = b.door(-1, 0, 2, hall(0, 2)), base = b.base([street], [0, 2]);
+  assert.deepEqual(base.groups.map((g) => g.kind).sort(), ["door", "door", "stair"], "one street door, one ramp, one stair");
+  const ramp = base.groups.findIndex((g) => g.kind === "door" && g.storeys.has(1));
+  assert.equal(base.groups[ramp].nodes.length, 5, "its whole head");
+  const { view } = closeExits(base, new Set([ramp])), field = exitField(view);
+  // Upstairs everyone now takes the stair; with the stair closed too, nobody has a way.
+  assert.equal(field.exit[upper(5, 0)], base.groups.findIndex((g) => g.kind === "stair"));
+  assert.ok(Number.isFinite(field.dist[upper(1, 0)]));
+  const both = exitField(closeExits(base, new Set([ramp, base.groups.findIndex((g) => g.kind === "stair")])).view);
+  assert.equal(both.dist[upper(5, 0)], Infinity);
+  const one = closing(base, base.groups[ramp].label);
+  assert.equal(one.roomsCutOff, 0);
+  assert.equal(closing(base, base.groups.find((g) => g.storeys.has(0) && g.kind === "door").label).roomsCutOff, 2, "both ways come down to the one street door");
+});

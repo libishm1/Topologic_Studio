@@ -140,9 +140,10 @@ function exitFlags(n, exits) {
  * Dijkstra, stopping at the first exit settled.
  *
  * @returns {{exit: number, arrive: Float64Array, parent: Int32Array}}  exit is
- *          -1 when no exit can be reached safely.
+ *          -1 when no exit can be reached safely. With `all` the search goes
+ *          on to every node, so `arrive` holds each one's earliest safe time.
  */
-export function earliestArrival(graph, start, depart, { exits, closes, speed = 1.2, blocked = null }) {
+export function earliestArrival(graph, start, depart, { exits, closes, speed = 1.2, blocked = null, all = false }) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
   const len = edgeLengths(graph);
   const arrive = new Float64Array(n).fill(Infinity);
@@ -150,6 +151,7 @@ export function earliestArrival(graph, start, depart, { exits, closes, speed = 1
   if (!(depart < closes[start])) return { exit: -1, arrive, parent };
   const isExit = exitFlags(n, exits);
   const done = new Uint8Array(n);
+  let first = -1;
   arrive[start] = depart;
   const heap = new Heap();
   heap.push(depart, start);
@@ -157,7 +159,10 @@ export function earliestArrival(graph, start, depart, { exits, closes, speed = 1
     const v = heap.pop();
     if (done[v]) continue;
     done[v] = 1;
-    if (isExit[v]) return { exit: v, arrive, parent };
+    if (isExit[v]) {
+      if (!all) return { exit: v, arrive, parent };
+      if (first < 0) first = v;
+    }
     for (let k = indptr[v]; k < indptr[v + 1]; k += 1) {
       const e = edgeIds[k];
       if (blocked?.[e]) continue;
@@ -170,7 +175,7 @@ export function earliestArrival(graph, start, depart, { exits, closes, speed = 1
       }
     }
   }
-  return { exit: -1, arrive, parent };
+  return { exit: first, arrive, parent };
 }
 
 /** Node path from a parent array, ending at `end`. */
@@ -181,15 +186,61 @@ function unwind(parent, end) {
 }
 
 /**
+ * The least dose still to come from each node to an exit, whenever it is
+ * reached: heat never falls, so a link costs at least its rate at the earliest
+ * time anyone from this start can be on it (`arrive`, earliestArrival's times
+ * for every node; Infinity where no safe walk leads). Never above the true
+ * remaining dose, so a label that breaks the bound with it added can go.
+ */
+function leastDoseToGo(graph, arrive, { exits, forecast, speed, blocked }) {
+  const { indptr, neighbours, edgeIds, n } = csr(graph);
+  const len = edgeLengths(graph);
+  const { rate, K, frameSeconds } = forecast;
+  const togo = new Float64Array(n).fill(Infinity);
+  const done = new Uint8Array(n);
+  const heap = new Heap();
+  for (const x of exits) {
+    if (x < 0 || x >= n || !(arrive[x] < Infinity) || togo[x] === 0) continue;
+    togo[x] = 0;
+    heap.push(0, x);
+  }
+  while (heap.size) {
+    const w = heap.pop();
+    if (done[w]) continue;
+    done[w] = 1;
+    for (let k = indptr[w]; k < indptr[w + 1]; k += 1) {
+      const e = edgeIds[k], v = neighbours[k];
+      if (done[v] || blocked?.[e] || !(arrive[v] < Infinity)) continue;
+      const row = Math.min(K - 1, Math.max(0, Math.floor(arrive[v] / frameSeconds))) * n;
+      const d = togo[w] + (len[e] / speed) * Math.max(rate[row + v], rate[row + w]);
+      if (d < togo[v]) {
+        togo[v] = d;
+        heap.push(d, v);
+      }
+    }
+  }
+  return togo;
+}
+
+/**
  * The time-dose trade-off of safe routes from `start` to any exit.
  *
  * @returns {{front: Array<{nodes: number[], times: number[], doses: number[], arrival: number, dose: number}>,
  *            labels: number, truncated: boolean}}
  *          front is ordered by arrival (dose strictly falling); empty when no
  *          exit can be reached safely. truncated: the label budget ran out, so
- *          the front may be incomplete.
+ *          the front may be incomplete; it still starts with the earliest route.
+ *
+ * `enough`: only whether some route's dose is at most this is wanted. The
+ * front is then one such route, or empty.
+ *
+ * `coarse`: a route must save this much dose at a place to be kept there. Zero
+ * (the default) is exact. When the exact search runs out of labels it is run
+ * once more with a two-hundredth of the earliest route's dose: every route it
+ * gives is safe and has the dose given, but a slightly better one may exist,
+ * so `truncated` stays true.
  */
-export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1.2, blocked = null, maxLabels = 3_000_000, standFrom = null }) {
+export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1.2, blocked = null, maxLabels = 3_000_000, standFrom = null, enough = null, coarse = 0 }) {
   const { indptr, neighbours, edgeIds, n } = csr(graph);
   const len = edgeLengths(graph);
   const closes = forecast.closes;
@@ -220,25 +271,38 @@ export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1
 
   const front = [];
   let truncated = false;
-  if (depart < closes[start]) {
+  // The earliest route and its dose: the front's first point, and a bound for
+  // every other, which must have less. Often it answers `enough` by itself.
+  const seek = (all) => earliestArrival(graph, start, depart, { exits, closes, speed, blocked, all });
+  const first = seek(enough === null);
+  const stood = standFrom !== null && depart > standFrom ? linkDose(forecast, start, start, standFrom, depart) : 0;
+  let earliest = null;
+  if (first.exit >= 0) {
+    const nodes = unwind(first.parent, first.exit), times = nodes.map((v) => first.arrive[v]), doses = [stood];
+    for (let i = 1; i < nodes.length; i += 1) doses.push(doses[i - 1] + linkDose(forecast, nodes[i - 1], nodes[i], times[i - 1], times[i]));
+    earliest = { nodes, times, doses, arrival: times[times.length - 1], dose: doses[doses.length - 1] };
+    if (enough !== null && earliest.dose <= enough) return { front: [earliest], labels: 0, truncated: false };
+    const { arrive } = enough === null ? first : seek(true);
+    const togo = leastDoseToGo(graph, arrive, { exits, forecast, speed, blocked });
+    // Past this a label is on no front (or over the dose asked about). A hair over, for rounding in the sums.
+    const most = (enough !== null ? Math.min(enough, earliest.dose) : earliest.dose) * (1 + 1e-9);
     // Least dose among labels settled so far at each node: labels pop in time
     // order, so a new label is beaten on both counts exactly when its dose is
     // not below this.
     const best = new Float64Array(n).fill(Infinity);
     let bestExit = Infinity;
     const heap = new Heap();
-    // The dose taken standing at the start before leaving (from standFrom,
-    // the fire's start by default; null for none, the earlier behaviour).
-    const stood = standFrom !== null && depart > standFrom ? linkDose(forecast, start, start, standFrom, depart) : 0;
+    // With the dose taken standing at the start before leaving (from standFrom; null for none).
     heap.push(depart, add(start, depart, stood, -1));
     while (heap.size) {
       const L = heap.pop();
       const v = node[L], D = dose[L];
-      if (!(D < best[v]) || !(D < bestExit)) continue;
+      if (!(D < best[v] - coarse) || !(D < bestExit)) continue;
       best[v] = D;
       if (isExit[v]) {
         front.push(L);
         bestExit = D;
+        if (enough !== null && D <= enough) break;
         continue;
       }
       const t = time[L];
@@ -249,7 +313,7 @@ export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1
         const t2 = t + len[e] / speed;
         if (!(t2 < closes[w])) continue;
         const D2 = D + linkDose(forecast, v, w, t, t2);
-        if (!(D2 < best[w]) || !(D2 < bestExit)) continue;
+        if (!(D2 < best[w] - coarse) || !(D2 < bestExit) || D2 + togo[w] > most) continue;
         if (count >= maxLabels) {
           truncated = true;
           break;
@@ -272,22 +336,26 @@ export function doseFront(graph, start, { exits, forecast, depart = 0, speed = 1
     if (last !== undefined && Math.abs(time[L] - time[last]) <= 1e-9 * Math.max(1, Math.abs(time[L]))) kept.pop();
     kept.push(L);
   }
-  return {
-    front: kept.map((L) => {
-      const chain = [];
-      for (let c = L; c >= 0; c = parent[c]) chain.push(c);
-      chain.reverse();
-      return {
-        nodes: chain.map((c) => node[c]),
-        times: chain.map((c) => time[c]),
-        doses: chain.map((c) => dose[c]),
-        arrival: time[L],
-        dose: dose[L],
-      };
-    }),
-    labels: count,
-    truncated,
-  };
+  let routes = kept.map((L) => {
+    const chain = [];
+    for (let c = L; c >= 0; c = parent[c]) chain.push(c);
+    chain.reverse();
+    return {
+      nodes: chain.map((c) => node[c]),
+      times: chain.map((c) => time[c]),
+      doses: chain.map((c) => dose[c]),
+      arrival: time[L],
+      dose: dose[L],
+    };
+  });
+  if (truncated && !coarse) {
+    const near = doseFront(graph, start, { exits, forecast, depart, speed, blocked, maxLabels, standFrom, enough, coarse: earliest.dose / 200 || 1e-12 });
+    return { front: near.front, labels: count + near.labels, truncated };
+  }
+  // The rougher search can lose the earliest route to another as early with
+  // more dose; it is known all the same, and the front starts with it.
+  if (coarse && enough === null && !(routes[0]?.arrival <= earliest.arrival * (1 + 1e-9))) routes = [earliest, ...routes.filter((r) => r.dose < earliest.dose)];
+  return { front: routes, labels: count, truncated };
 }
 
 /**
@@ -313,9 +381,12 @@ export function walkRoute(graph, nodes, { forecast, depart = 0, speed = 1.2 }) {
 
 /**
  * Everything the "Plan with the forecast" card shows, for one start, one or
- * more exits and a departure time.
+ * more exits and a departure time. `standFrom` as in doseFront. `limit`, the
+ * dose limit, matters only where the trade-off ran out of labels with nothing
+ * within it: whether some route is within it is then asked by itself, which is
+ * the quicker question, and `unsure` says that even that was cut short.
  */
-export function planWithForecast(graph, { start, exits, forecast, depart = 0, speed = 1.2, blocked = null }) {
+export function planWithForecast(graph, { start, exits, forecast, depart = 0, speed = 1.2, blocked = null, standFrom = null, limit = null, maxLabels = undefined }) {
   const t0 = performance.now();
   const ea = earliestArrival(graph, start, depart, { exits, closes: forecast.closes, speed, blocked });
   const earliest = ea.exit >= 0 ? (() => {
@@ -323,7 +394,14 @@ export function planWithForecast(graph, { start, exits, forecast, depart = 0, sp
     return { nodes, times: nodes.map((v) => ea.arrive[v]), arrival: ea.arrive[ea.exit], ...margin(nodes, ea.arrive, forecast) };
   })() : null;
   const tEarliest = performance.now();
-  const { front, labels, truncated } = doseFront(graph, start, { exits, forecast, depart, speed, blocked });
+  const o = { exits, forecast, depart, speed, blocked, standFrom, maxLabels };
+  const { front: whole, labels, truncated } = doseFront(graph, start, o);
+  let front = whole, unsure = false;
+  if (truncated && limit !== null && front.length && !(front[front.length - 1].dose <= limit)) {
+    const { front: [within], truncated: cut } = doseFront(graph, start, { ...o, enough: limit });
+    if (within) front = [...front.filter((r) => r.arrival < within.arrival), within];
+    else unsure = cut;
+  }
   const tDose = performance.now();
 
   // A route planned once on the fire as it stands at departure: the nodes
@@ -362,6 +440,7 @@ export function planWithForecast(graph, { start, exits, forecast, depart = 0, sp
     front: front.map(({ arrival, dose }) => ({ arrival, dose })),
     labels,
     truncated,
+    unsure,
     snapshot,
     ms: { earliest: tEarliest - t0, dose: tDose - tEarliest },
   };

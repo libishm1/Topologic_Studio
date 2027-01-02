@@ -2343,7 +2343,7 @@ if (LINKED && existsSync(LINKED)) {
   timing("Add a second model (choose to checked)", Date.now() - t0);
   const card = (await p.locator(".linked-model").first().innerText().catch(() => "")).replace(/\s+/g, " ");
   record(/(Aligned|Check)/.test(card) && /Placed by/.test(card), "a second model is placed in the first one's frame and checked", card.slice(0, 200) || "no card");
-  record(/plans overlap \(/.test(card) && /storeys? match by elevation/.test(card), "  its plan overlaps and its storeys match by elevation", card.match(/The plans overlap[^.]*|\d+ storeys match[^;.]*/g)?.join("; ") || card.slice(0, 120));
+  record(/plans overlap \(/.test(card) && /storeys? match by height/.test(card), "  its plan overlaps and its storeys match by height", card.match(/The plans overlap[^.]*|\d+ of \d+ storeys match[^;.]*/g)?.join("; ") || card.slice(0, 120));
   const heads = Number(card.match(/Brings (\d+) sprinklers/)?.[1] || 0);
   if (heads) {
     await p.getByRole("tab", { name: /^Graph/ }).click();

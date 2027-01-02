@@ -18,6 +18,7 @@
  * of nothing, in the air over the atrium or stair it opens onto (the
  * Clinic's 3AC1).
  */
+import { CORE_LIFT, coreKind } from "./cores.js";
 import { roomsFromSpaces } from "./sprinklers.js";
 import { VOID_NAME } from "./spaceFloors.js";
 import { ALWAYS_NON_WALKABLE_SPACE_NAME, DEFAULT_MIN_HEADROOM, NON_WALKABLE_SPACE_NAME } from "./walkableFilter.js";
@@ -30,6 +31,15 @@ export const DOOR_LEVEL = 0.5;
 
 /** Metres in plan a door may stand off a space's box and still open onto it. */
 export const DOOR_REACH = 0.6;
+
+/**
+ * From this plan area (m2), with a door onto it and standing height, a space
+ * named as a shaft or plenum is a room: "Plenum" is also a German assembly
+ * hall, and a bar may be "The Shaft". The shafts of the 44 models checked are
+ * 4.5 m2 at most. A lift shaft never is one, whatever its size: the lifts'
+ * own doors open onto it.
+ */
+export const ROOM_SIZE = 10;
 
 const UP = { x: 0, y: 1, z: 2 };
 
@@ -49,6 +59,42 @@ function boxes(meshes) {
     }
   }
   return out;
+}
+
+/** Plan area (m2) of a space: half of what its faces cover seen from above, its top and its bottom together. */
+function planArea(meshes, id, h0, h1) {
+  let twice = 0;
+  for (const { itemId, positions: p, indices: ix } of meshes) {
+    if (itemId !== id) continue;
+    for (let t = 0; t + 2 < ix.length; t += 3) {
+      const [a, b, c] = [ix[t] * 3, ix[t + 1] * 3, ix[t + 2] * 3];
+      twice += Math.abs((p[b + h0] - p[a + h0]) * (p[c + h1] - p[a + h1]) - (p[c + h0] - p[a + h0]) * (p[b + h1] - p[a + h1])) / 2;
+    }
+  }
+  return twice / 2;
+}
+
+/**
+ * Whether one of the points [h0, h1] stands in a space's own wall: beside one
+ * of its edges in plan, not past the edge's end. The box round a space would
+ * not do: the office door next to a shaft is within reach of it, and the box
+ * round a turned shaft takes that door in.
+ */
+function besideWall(meshes, id, h0, h1, points) {
+  for (const { itemId, positions: p, indices: ix } of meshes) {
+    if (itemId !== id) continue;
+    for (let t = 0; t < ix.length; t += 1) {
+      const a = ix[t] * 3, b = ix[t % 3 === 2 ? t - 2 : t + 1] * 3;
+      const dx = p[b + h0] - p[a + h0], dy = p[b + h1] - p[a + h1], length = Math.hypot(dx, dy);
+      if (!(length > 0)) continue;
+      for (const [x, y] of points) {
+        const along = ((x - p[a + h0]) * dx + (y - p[a + h1]) * dy) / length, off = Math.abs((x - p[a + h0]) * dy - (y - p[a + h1]) * dx) / length;
+        // The 0.1 m bridges the corners of a round wall drawn in short pieces.
+        if (off <= DOOR_REACH && along >= -0.1 && along <= length + 0.1) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -80,6 +126,7 @@ export function outdoorSpaces(
         d.hi[h1] >= s.lo[h1] - DOOR_REACH &&
         d.lo[h1] <= s.hi[h1] + DOOR_REACH,
     );
+  const doorsAt = (s) => doorBoxes.filter((d) => Math.abs(d.lo[up] - s.lo[up]) < DOOR_LEVEL).map((d) => [h0, h1].map((h) => (d.lo[h] + d.hi[h]) / 2));
   for (const id of new Set(spaces.map((m) => m.itemId))) {
     const name = nameOf(id);
     if (name && VOID_NAME.test(name)) {
@@ -87,12 +134,13 @@ export function outdoorSpaces(
       out.push({ id, name, why: "named as a void: its bottom is no floor" });
       continue;
     }
-    if (name && ALWAYS_NON_WALKABLE_SPACE_NAME.test(name)) {
+    const s = spaceBox.get(id);
+    const isRoom = () => s && coreKind({ type: "IFCSPACE", name }) !== CORE_LIFT && s.hi[up] - s.lo[up] >= minHeadroom && planArea(spaces, id, h0, h1) >= ROOM_SIZE && besideWall(spaces, id, h0, h1, doorsAt(s));
+    if (name && ALWAYS_NON_WALKABLE_SPACE_NAME.test(name) && !isRoom()) {
       excluded.add(id);
       out.push({ id, name, why: "service shaft or plenum: not a walkable room" });
       continue;
     }
-    const s = spaceBox.get(id);
     if (!s) continue;
     const height = s.hi[up] - s.lo[up];
     if (doorBoxes.length > 0 && !hasDoorOnto(s)) {

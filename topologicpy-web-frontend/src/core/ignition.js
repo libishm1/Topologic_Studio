@@ -23,6 +23,7 @@
 
 import { IGNITION_SCENARIOS } from "./ignitionCatalog.js";
 import { IGNITION_CONTEXTS } from "./ignitionContexts.js";
+import { footprintIndex, roomsFromSpaces } from "./rooms.js";
 
 export { IGNITION_CONTEXTS };
 
@@ -133,6 +134,68 @@ export function rankIgnitionPoints(
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/** An element's fire starts within this far of it in plan, and this far under it (m). */
+const ELEMENT_REACH = 3;
+
+/**
+ * The walkable place a candidate's fire starts from: a node of the graph, or
+ * -1 when it has none. A room's is the floor place in that room nearest its
+ * middle in plan. An element's is the nearest floor place at or under it, in
+ * the element's own room when it stands in one. Stairs, doors and lifts are no
+ * place for either.
+ *
+ * @param {object} graph  {nodes, kinds, agentHeight, upAxis}
+ * @param {object} c      a candidate of rankIgnitionPoints: {position: [x, y, z], byRoom, itemId}
+ * @param {object} rooms  {list: roomsFromSpaces(...), index: footprintIndex(list)} (rooms.js)
+ */
+export function ignitionPlace(graph, c, rooms) {
+  const { nodes: P, kinds, agentHeight = 0.75, upAxis = "y" } = graph;
+  const up = "xyz".indexOf(upAxis), [h0, h1] = [0, 1, 2].filter((d) => d !== up);
+  const x0 = c.position[h0], z0 = c.position[h1], y0 = c.position[up];
+  let room = -1;
+  if (c.byRoom) {
+    room = rooms.list.findIndex((r) => r.itemId === c.itemId);
+    if (room < 0) return -1;
+  } else {
+    // The room under an element: the highest floor at or under it that is a room's there.
+    for (let d = -0.3; d <= ELEMENT_REACH && room < 0; d += 0.3) room = rooms.index.roomAt(x0, z0, y0 - d, 0.31);
+  }
+  let best = -1, bestD = Infinity;
+  for (let v = 0; v < P.length / 3; v += 1) {
+    if (kinds?.[v]) continue;
+    const x = P[v * 3 + h0], z = P[v * 3 + h1], floor = P[v * 3 + up] - agentHeight;
+    const plan = Math.hypot(x - x0, z - z0), drop = y0 - floor;
+    if (!c.byRoom && (drop < -0.3 || drop > ELEMENT_REACH || plan > ELEMENT_REACH)) continue;
+    const d = plan + (c.byRoom ? 0 : Math.max(0, drop));
+    if (d >= bestD || (room >= 0 && rooms.index.roomAt(x, z, floor) !== room)) continue;
+    [best, bestD] = [v, d];
+  }
+  return best;
+}
+
+/**
+ * The ranked candidates that have a place to start from, each with it
+ * (`place`, a node) and at it (`position`), so what is offered is where the
+ * fire goes: the nearest node to a room's middle was often on a stair or in the
+ * room beside it. `left` counts those passed over to fill the list.
+ *
+ * @returns {{candidates: Array, left: number}}
+ */
+export function placeCandidates(graph, ranked, spaces, { limit = 8 } = {}) {
+  const list = roomsFromSpaces(spaces, graph.upAxis || "y");
+  const rooms = { list, index: footprintIndex(list) };
+  const candidates = [];
+  let left = 0;
+  for (const c of ranked) {
+    if (candidates.length >= limit) break;
+    if (!c.position) continue;  // no geometry in the file
+    const place = ignitionPlace(graph, c, rooms);
+    if (place < 0) left += 1;
+    else candidates.push({ ...c, place, position: [0, 1, 2].map((d) => graph.nodes[place * 3 + d]) });
+  }
+  return { candidates, left };
 }
 
 /** The IFC classes worth reading for candidates (the union of the catalogue's entities). */
