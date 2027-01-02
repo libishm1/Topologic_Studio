@@ -14,6 +14,9 @@ import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "./wallMaterials.js";
 import { afterFireText } from "./afterFire.js";
 import { smokeDoubt } from "./smokeBudget.js";
+import { exitTimeText, walkEnd } from "./crowdWords.js";
+import { isPlumeGraph } from "./fireShown.js";
+import { COVERED, nearestTestedCell, validationVerdict } from "./calibrationStatus.js";
 
 /** The three primary steps of the IFC workflow (Dr Jabi item 7). */
 export const WORKFLOW_TABS = Object.freeze([
@@ -100,6 +103,14 @@ export const FIRE_MODEL_CATALOG = Object.freeze([
     isGraphModel: true,
   }),
 ]);
+
+/**
+ * The badge of a run with the solver settings of the tests against measured
+ * fires: a fact about its settings, in a neutral colour, since what those tests
+ * support is not what the run draws (its visibility and temperature are not
+ * calibrated), and the building is set up in another way (fireSetup.js).
+ */
+export const SAME_SET_UP = "Same solver settings as the measured-fire tests";
 
 /** Whether a fire model id is one of the three unvalidated graph fire models. */
 export function isGraphFireModel(model) {
@@ -198,9 +209,15 @@ export function syncSprinklerSettings(patch) {
 }
 
 /**
- * Classify which configuration ran (or will run). The validated badge is issued
- * ONLY for the validated Flamescapes configuration (snapHoles + burnerVapour,
- * validated solver, non-preview, non-FDS, non-embers, conserveMass off).
+ * Classify which configuration ran, or will run. With a run's own record
+ * (`combustionInfo`, core/flamescapesRun.js and the worker's describe) the
+ * badge reads that record, never the settings as they are now: `settings` are
+ * then the ones the run started with (App.jsx fire.started), for runs kept
+ * before the record held a field. The validated badge goes ONLY to the
+ * validated PlumeGraph configuration (snapHoles + burnerVapour, validated
+ * solver, non-preview, non-FDS, non-embers, conserveMass off) on cells, for a
+ * length and at a heat release the tests against measured fires covered
+ * (core/calibrationStatus.js).
  */
 export function classifyRunConfig({
   fireModel = "flamescapes",
@@ -239,7 +256,8 @@ export function classifyRunConfig({
       detail: "Simplified graph fire model for exploration only; not experimentally validated.",
     };
   }
-  if (settings.flamescapesSource === "fds") {
+  const imported = combustionInfo ? Boolean(combustionInfo.imported) : settings.flamescapesSource === "fds";
+  if (imported) {
     return {
       kind: "modified",
       isValidated: false,
@@ -249,29 +267,32 @@ export function classifyRunConfig({
   }
   const diffs = [];
   if (fireModel === "flamescapes-embers") diffs.push("embers enabled");
-  if (settings.flamescapesSolver && settings.flamescapesSolver !== "validated") diffs.push("previous solver");
+  const solver = combustionInfo?.solver ?? settings.flamescapesSolver;
+  if (solver && solver !== "validated") diffs.push("previous solver");
   const snapOn = combustionInfo?.snapDoors !== undefined ? Boolean(combustionInfo.snapDoors) : Boolean(settings.flamescapesSnapDoors);
   if (!snapOn) diffs.push("door snapping off");
   const vapourOn = combustionInfo?.burnerVapour !== undefined ? Boolean(combustionInfo.burnerVapour) : settings.flamescapesVapourBurner !== false;
   if (!vapourOn) diffs.push("vapour burner off");
-  const smokeExhaustOn = Boolean(combustionInfo?.smokeExhaust?.active || settings.flamescapesSmokeExhaust);
+  const smokeExhaustOn = combustionInfo ? Boolean(combustionInfo.smokeExhaust?.active) : Boolean(settings.flamescapesSmokeExhaust);
   if (smokeExhaustOn) diffs.push("smoke exhaust on CPU (failed NFPA 92 verification; calibration covers natural ventilation only)");
-  const flameCapDetOn = Boolean(combustionInfo?.flameCapDeterministic || settings.flamescapesFlameCapDet);
+  const flameCapDetOn = combustionInfo?.flameCapDeterministic !== undefined ? Boolean(combustionInfo.flameCapDeterministic) : Boolean(settings.flamescapesFlameCapDet);
   if (flameCapDetOn) diffs.push("deterministic flame-cap thinning enabled");
   if (diffs.length > 0) {
     return {
       kind: "modified",
       isValidated: false,
       badge: "Modified configuration",
-      detail: `Differs from validation configuration: ${diffs.join(", ")}.`,
+      detail: `Differs from the set-up of the measured-fire tests: ${diffs.join(", ")}.`,
     };
   }
-  return {
-    kind: "validated",
-    isValidated: true,
-    badge: "Validation configuration",
-    detail: `PlumeGraph validation configuration (doors snapped, vapour burner, non-conserving baseline; calibrated for selected thermal quantities only).${layeredDetail}`,
-  };
+  const same = (detail) => ({ kind: "validated", isValidated: true, badge: SAME_SET_UP, detail: `Doors snapped and a vapour burner, as in those tests; how the building itself is put on the grid (ceilings, shut doors and windows, contents) is newer than they are. ${detail}${layeredDetail}`.trim() });
+  if (!combustionInfo) return same("The size of the grid's cells is known once the run starts: Results then says what the tests support.");
+  // The run's own cells, length and peak against what the tests covered.
+  const { cell = 0, horizon = null, peak = null } = combustionInfo;
+  if (!(cell > 0)) return same("");
+  const verdict = validationVerdict(cell, { peakKW: peak, horizon });
+  const outside = nearestTestedCell(cell) === null || peak > COVERED.peakKW || horizon > COVERED.horizon;
+  return outside ? { kind: "modified", isValidated: false, badge: "Outside the tested range", detail: `${verdict}${layeredDetail}` } : same(verdict);
 }
 
 /**
@@ -395,6 +416,8 @@ export function summarizeResults({
   fireFrames = null,
   combustionInfo = null,
   crowdResult = null,
+  // Whether the people's walk kept out of the fire on screen; null when not told.
+  crowdWithFire = null,
   codeResult = null,
   perfResult = null,
   preview = false,
@@ -407,30 +430,32 @@ export function summarizeResults({
 
   let exitTimeLabel = "Not run";
   if (crowdLastOut !== null) {
-    // With people left out of the simulation the queues are shorter than they would be.
-    const some = crowdResult.capped && crowdResult.wanted > 0 ? `, ${crowdResult.people.toLocaleString("en")} of ${crowdResult.wanted.toLocaleString("en")} people` : "";
-    exitTimeLabel = `${some ? "over " : ""}${Math.round(crowdLastOut)} s (crowd${some})${routeWalkSec !== null ? `, ${Math.round(routeWalkSec)} s route` : ""}`;
+    exitTimeLabel = `${exitTimeText(crowdResult)}${routeWalkSec !== null ? `, ${Math.round(routeWalkSec)} s route` : ""}`;
   } else if (routeWalkSec !== null) {
     exitTimeLabel = `${Math.round(routeWalkSec)} s (${path.length.toFixed(1)} m at ${walkSpeed.toFixed(1)} m/s)`;
   }
   if (Number.isFinite(rsetWorst)) exitTimeLabel += ` | RSET ${Math.round(rsetWorst)} s`;
 
-  // People cut off: crowd occupants cut off / still inside / trapped, else dynamic route blocked check.
+  // People cut off: crowd occupants cut off / trapped, else dynamic route blocked check. Those still
+  // on the way when the walk stopped are said beside it: no fire holds them.
   // Those who got out only by walking through places already untenable are said with them: a
   // faster fire reaches more people before they move, so it cuts fewer off and would read as safer.
   const outThroughFireCount = Number.isFinite(crowdResult?.outThroughFire) ? crowdResult.outThroughFire : 0;
   let cutOffCount = null;
+  let onTheWayCount = 0;
   let totalPeople = null;
   let peopleCutOffLabel = "Not run";
   if (crowdResult && typeof crowdResult.people === "number") {
     const trapped = Number.isFinite(crowdResult.trapped) ? crowdResult.trapped : 0;
-    const cutOff = Number.isFinite(crowdResult.cutOff) ? crowdResult.cutOff : 0;
-    const inside = Number.isFinite(crowdResult.inside) ? crowdResult.inside : 0;
+    const { cutOff, walking } = walkEnd(crowdResult);
     totalPeople = crowdResult.people + trapped;
-    cutOffCount = Math.max(cutOff, inside) + trapped;
+    cutOffCount = cutOff + trapped;
+    onTheWayCount = walking;
     const pct = totalPeople > 0 ? Math.round((cutOffCount / totalPeople) * 100) : 0;
     const leftOut = crowdResult.capped && crowdResult.wanted > 0 ? crowdResult.wanted - crowdResult.people : 0;
-    peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)${leftOut > 0 ? `, ${leftOut.toLocaleString("en")} more not simulated` : ""}${outThroughFireCount > 0 ? `; ${outThroughFireCount} got out only through untenable places` : ""}`;
+    peopleCutOffLabel =
+      `${cutOffCount} of ${totalPeople} (${pct}%)${leftOut > 0 ? `, ${leftOut.toLocaleString("en")} more not simulated` : ""}${outThroughFireCount > 0 ? `; ${outThroughFireCount} got out only through untenable places` : ""}` +
+      `${walking > 0 ? `; ${walking} more still on the way` : ""}${crowdWithFire === false && fire?.model ? "; the fire is not counted" : ""}`;
   } else if (crowdResult && Array.isArray(crowdResult.people)) {
     totalPeople = crowdResult.people.length;
     cutOffCount = crowdResult.people.filter((p) => p.blocked || p.cutOff || !Number.isFinite(p.outAt)).length;
@@ -440,29 +465,42 @@ export function summarizeResults({
     peopleCutOffLabel = "Selected route cut off by fire";
   } else if (Number.isFinite(dynamicPath?.lostAt)) {
     peopleCutOffLabel = `No safe route from step ${dynamicPath.lostAt} to step ${dynamicPath.safeBy}`;
-  } else if (path?.found) {
-    peopleCutOffLabel = "0 on selected route";
+  } else if (graph || path || fire?.model) {
+    // Nobody was counted: a route says nothing of the people.
+    peopleCutOffLabel = settings.crowd ? "Not worked out yet" : "Not worked out (people leaving is off)";
   }
 
-  // Hazard arrival + exploratory timing sensitivity interval (review section 14).
-  const firstUntenableSec = firstHazardCrossing(fireFrames, {
-    untenableC: settings.flamescapesUntenableC ?? 60,
-    smoke: settings.flamescapesSmoke !== false,
-    visibilityLimit: settings.flamescapesVisibility ?? 10,
-  });
-  let hazardLabel = fire?.running ? "Computing..." : "None crossed in run";
+  // Hazard arrival, read only from the fire on screen: a PlumeGraph run's own frames, with the
+  // exploratory timing interval (review section 14), or the two-zone model's rooms (App.jsx
+  // fire.zone). The graph models have no clock or temperature of their own to read it from.
+  const plume = isPlumeGraph(fire?.model);
+  const framesOf = plume && fireFrames?.length ? fireFrames : null;
+  let firstUntenableSec = null;
+  let hazardLabel = "Fire not run";
   let hazardInterval = null;
   const smokeNote = smokeDoubt(combustionInfo?.smokeSummary)
     ? `${Math.round(100 * combustionInfo.smokeSummary.lost)} % of the smoke the fire made was lost in the calculation, so smoke may reach people sooner than shown.`
     : null;
-  if (firstUntenableSec !== null) {
-    const lo = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.lowFactor);
-    const hi = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.highFactor);
-    hazardLabel = `${Math.round(firstUntenableSec)} s`;
-    hazardInterval = `Exploratory range ${lo} to ${hi} s (not a safety bound)`;
-  } else if (!fire?.model && !(fire?.step > 0)) {
-    hazardLabel = "Fire not run";
-  }
+  if (plume) {
+    firstUntenableSec = firstHazardCrossing(framesOf, {
+      untenableC: settings.flamescapesUntenableC ?? 60,
+      smoke: settings.flamescapesSmoke !== false,
+      visibilityLimit: settings.flamescapesVisibility ?? 10,
+    });
+    if (firstUntenableSec !== null) {
+      const lo = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.lowFactor);
+      const hi = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.highFactor);
+      hazardLabel = `${Math.round(firstUntenableSec)} s`;
+      hazardInterval = `Exploratory range ${lo} to ${hi} s (not a safety bound)`;
+    } else if (fire.running) hazardLabel = "Computing...";
+    else hazardLabel = framesOf ? `None crossed in ${Math.round(framesOf.at(-1).time)} s` : "The run gave no result";
+  } else if (fire?.model === "zone") {
+    if (!fire.zone) hazardLabel = fire.running ? "Computing..." : "The run gave no result";
+    else if (Number.isFinite(fire.zone.first)) {
+      firstUntenableSec = fire.zone.first;
+      hazardLabel = `${Math.round(firstUntenableSec)} s (two-zone rooms)`;
+    } else hazardLabel = `None crossed in ${Math.round(fire.zone.horizon)} s (two-zone rooms)`;
+  } else if (fire?.model) hazardLabel = "Not read for this fire model";
 
   // Spaces explicitly marked "not simulated" (Section 22).
   const notSimulated = [];
@@ -529,17 +567,16 @@ export function summarizeResults({
     }
   }
 
-  const config = classifyRunConfig({
-    fireModel: fire?.model || settings.fireModel || "flamescapes",
-    settings,
-    preview,
-    combustionInfo,
-  });
+  // The badge of the fire on screen, by the settings it started with; none before a fire, or for a
+  // PlumeGraph run that ended with no record of itself (it failed before its scene was built).
+  const config = fire?.model && !(plume && !combustionInfo && !fire.running) ? classifyRunConfig({ fireModel: fire.model, settings: fire.started?.settings ?? settings, preview, combustionInfo }) : null;
 
   return {
     exitTimeLabel,
     peopleCutOffLabel,
     cutOffCount,
+    // Still walking or queueing when the walk stopped.
+    onTheWayCount,
     outThroughFireCount,
     // People still walking when the fire run ended: the exit time then rests on a held fire.
     afterFireNote: afterFireText(crowdResult),

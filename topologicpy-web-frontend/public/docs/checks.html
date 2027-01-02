@@ -59,6 +59,7 @@
       <li>whether the building is high-rise, and whether its height asks for sprinklers.</li>
     </ul>
     <p>Each limit is the stricter of the Saudi Fire Code SBC 801-CR-2018 and the International Building Code 2021, so a pass meets both, and every result names both clauses. The exits it counts are the exits out of the building and the stairs; places on a storey that reach none of that storey's exit doors leave by a stair. A ramp of 1 in 12 or less that leads off a storey counts as an exit too, and stairs that share one stair further down count as one. Two buildings in one file that stand on different levels are each judged from their own street level.</p>
+    <p>Once it has run, the check is worked out again whenever what it reads changes: the sprinklers' switch, the walls, the exits or the doors of the file.</p>
     <p>Where the model leaves something open, the check judges it both ways and says "cannot tell", with the reason, if the answers differ. That is so for a door on an upper storey with no floor outside it, for doors in a file that marks nearly every door external, for a stair the model names but does not draw with treads, and for an occupant load just under a limit, because the walkable floor leaves out the partitions the codes count. An exit door's width is left open when the door revolves or rolls up, is wide enough for two leaves without saying so, has a fixed panel of unknown width, or is drawn at another width than the file states.</p>
     <dl>
       <dt class="label">The building has automatic sprinklers</dt>
@@ -84,7 +85,7 @@
       <li><span class="label">Sensitivity case:</span> ASET at least 1.2 times RSET.</li>
       <li><span class="label">The 99th percentile alone.</span></li>
     </ul>
-    <p>Where a place's deadline is bound by the end of the forecast rather than by the fire, the check says "cannot tell" and how long a forecast it needs. It says "cannot tell" too, with the share, where a place would pass on a PlumeGraph run that lost more than 10 % of the smoke it made: that run's air reads cleaner than it should (<a href="fire-and-smoke.html#limits">Limits</a>). A fail stays a fail.</p>
+    <p>Where a place's deadline is bound by the end of the forecast rather than by the fire, the check says "cannot tell" and how long a forecast it needs. It says "cannot tell" too, with the share, where a place would pass on a PlumeGraph run that lost more than 10 % of the smoke it made: that run's air reads cleaner than it should (<a href="fire-and-smoke.html#limits">Limits</a>). It says so as well where a storey fails only because a door that may lead out or may not, as in the code check above, was left out of the exits. Any other fail stays a fail.</p>
 
     <h3 id="rset">What RSET is made of</h3>
     <dl>
@@ -109,7 +110,7 @@
     </dl>
 
     <h3 id="report">Several fires and the report</h3>
-    <p>Every check joins a report of fires. <span class="label">Add fires on every storey</span> plans two more fires a storey, one next to an exit and one farthest from the exits, for graph and two-zone fires; a PlumeGraph run takes minutes, so for those you move the fire and plan again. Each check adds the sensitivity cases its plan allows: the exit nearest the fire blocked (from a second deadline map; off by default, since it about doubles the map's time) and the first detector failing. <span class="label">Download the report</span> saves every fire, case, input and source as one page. The report passes only when every case of every fire does.</p>
+    <p>Every check joins a report of fires. A check needs a plan to the exits and round the walls that are set now: after changing either, plan again first. <span class="label">Add fires on every storey</span> plans two more fires a storey, one next to an exit and one farthest from the exits, for graph and two-zone fires; a PlumeGraph run takes minutes, so for those you move the fire and plan again. Each check adds the sensitivity cases its plan allows: the exit nearest the fire blocked (from a second deadline map; off by default, since it about doubles the map's time) and the first detector failing. <span class="label">Download the report</span> saves every fire, case, input and source as one page. Each fire keeps the inputs it was checked with: when some were checked with others, the page gives a table for each set. The report passes only when every case of every fire does.</p>
 
     <h2 id="proved">What is proved</h2>
     <p>The check's claims are proved in Lean 4 (<code>Performance.lean</code>, <code>DoorQueue.lean</code>, <code>PreMovement.lean</code>), on Lean's standard axioms only:</p>

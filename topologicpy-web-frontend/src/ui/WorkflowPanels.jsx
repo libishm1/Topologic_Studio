@@ -1404,7 +1404,8 @@ export function ResultsPanel({
   exits,
   nearerExit,
   fireFrames,
-  runPreview,
+  fireInfo = null,
+  fireStale = "",
   onGoTo,
   onStopFire,
   onNearestExit,
@@ -1415,6 +1416,7 @@ export function ResultsPanel({
   onCodeCheck,
   onShowTravel,
   perf,
+  perfStale = "",
   perfReady,
   onPerformanceCheck,
   perfReport,
@@ -1428,6 +1430,8 @@ export function ResultsPanel({
   onPlayCrowd,
   onRestartCrowd,
   egress,
+  egressStale = "",
+  auditStale = "",
   onMapEgress,
   onMeasureFinely,
   onClearEgress,
@@ -1461,14 +1465,16 @@ export function ResultsPanel({
         dynamicPath: studio.dynamicPath,
         fire,
         fireFrames,
-        combustionInfo: fire.combustion,
-        crowdResult: crowd?.result || null,
+        combustionInfo: fireInfo,
+        crowdResult: crowd?.counted || null,
+        crowdWithFire: crowd?.withFire ?? null,
         codeResult: code?.result || null,
-        perfResult: perf || null,
-        preview: Boolean(runPreview || fire.preview),
+        // A check made with other settings gives no time here (App.jsx perfStale).
+        perfResult: perfStale ? null : perf || null,
+        preview: Boolean(fire.preview),
         settings,
       }),
-    [graph, path, studio.dynamicPath, fire, fireFrames, crowd?.result, code?.result, perf, runPreview, settings],
+    [graph, path, studio.dynamicPath, fire, fireFrames, fireInfo, crowd?.counted, crowd?.withFire, code?.result, perf, perfStale, settings],
   );
 
   return (
@@ -1491,14 +1497,15 @@ export function ResultsPanel({
           <>
             <section className="results-summary" aria-label="Results summary">
               <ConfigBadge config={summary.config} />
-              {fire.combustion?.imported && fire.combustion?.box && (
-                <Notice tone="info">{fdsBoxNote(fire.combustion.box)}</Notice>
+              {fireStale && <Notice tone="warning">{fireStale}</Notice>}
+              {fireInfo?.imported && fireInfo?.box && (
+                <Notice tone="info">{fdsBoxNote(fireInfo.box)}</Notice>
               )}
-              {fire.combustion?.smokeExhaust?.active && (
-                <Notice tone="info">Smoke exhaust: {smokeExhaustCardLine(fire.combustion.smokeExhaust)}</Notice>
+              {fireInfo?.smokeExhaust?.active && (
+                <Notice tone="info">Smoke exhaust: {smokeExhaustCardLine(fireInfo.smokeExhaust)}</Notice>
               )}
-              {smokeControlLine(fire.combustion?.smokeControl || smokeControl, fire.combustion?.smokeExhaust || null) && (
-                <Notice tone="info">{smokeControlLine(fire.combustion?.smokeControl || smokeControl, fire.combustion?.smokeExhaust || null)}</Notice>
+              {smokeControlLine(fireInfo?.smokeControl || smokeControl, fireInfo?.smokeExhaust || null) && (
+                <Notice tone="info">{smokeControlLine(fireInfo?.smokeControl || smokeControl, fireInfo?.smokeExhaust || null)}</Notice>
               )}
 
               <div className="stats">
@@ -1506,7 +1513,7 @@ export function ResultsPanel({
                 <Stat
                   label="People cut off"
                   value={summary.peopleCutOffLabel}
-                  warn={Boolean(summary.cutOffCount > 0 || summary.outThroughFireCount > 0 || studio.dynamicPath?.found === false)}
+                  warn={Boolean(summary.cutOffCount > 0 || summary.onTheWayCount > 0 || summary.outThroughFireCount > 0 || studio.dynamicPath?.found === false)}
                 />
                 <Stat label="Hazard arrival" value={summary.hazardLabel} warn={summary.firstUntenableSec !== null} />
                 <Stat
@@ -1662,9 +1669,9 @@ export function ResultsPanel({
             onChange={(crowdRunnerOn) => setSettings({ crowdRunnerOn })}
             hint="Loops one evacuee along the exit route."
           />
-          {flamescapes && fire.combustion && (
+          {flamescapes && fireInfo && (
             <Section title="Fire run details" defaultOpen={false}>
-              <CombustionStatus combustion={fire.combustion} running={fire.running} smokeControl={smokeControl} />
+              <CombustionStatus combustion={fireInfo} running={fire.running} smokeControl={smokeControl} />
             </Section>
           )}
 
@@ -1679,7 +1686,7 @@ export function ResultsPanel({
                   </Button>
                 </Notice>
               )}
-              {studio.dynamicPath && <RerouteResult dynamicPath={studio.dynamicPath} step={fire.step} />}
+              {studio.dynamicPath && <RerouteResult dynamicPath={studio.dynamicPath} />}
             </Section>
           )}
 
@@ -1730,6 +1737,7 @@ export function ResultsPanel({
           <ForecastSection studio={studio} exits={exits} onPlan={onPlanForecast} deadlinesShown={deadlinesShown} />
           <PerformanceCheck
             perf={perf}
+            stale={perfStale}
             settings={settings}
             setSettings={setSettings}
             onRun={onPerformanceCheck}
@@ -1743,8 +1751,8 @@ export function ResultsPanel({
             onDownloadReport={onDownloadPerfReport}
             onClearReport={onClearPerfReport}
           />
-          <EgressMap egress={egress} settings={settings} setSettings={setSettings} onMap={onMapEgress} onFine={onMeasureFinely} onClear={onClearEgress} ready={Boolean(graph)} />
-          <Accessibility egress={egress} settings={settings} setSettings={setSettings} onAudit={onMeasureFinely} ready={Boolean(graph)} />
+          <EgressMap egress={egress} stale={egressStale} settings={settings} setSettings={setSettings} onMap={onMapEgress} onFine={onMeasureFinely} onClear={onClearEgress} ready={Boolean(graph)} />
+          <Accessibility egress={egress} stale={auditStale} liftsOff={Boolean(graph && !graph.useLifts && graph.cores?.some((c) => c.kind !== "stair"))} settings={settings} setSettings={setSettings} onAudit={onMeasureFinely} ready={Boolean(graph)} />
           <PeopleLeaving
             crowd={crowd}
             settings={settings}

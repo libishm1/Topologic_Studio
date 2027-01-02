@@ -197,6 +197,8 @@ export function runFire(graph, opts, { onMessage, onDone } = {}) {
   const m = graph.edges.length / 2;
   let lastPath = "";
   let lastRecompute = -1e9;
+  // The route's check on the frame just played, for one last one when the fire ends between two.
+  let recheck = null;
   let closed = false;
   let timer = null;
 
@@ -267,11 +269,23 @@ export function runFire(graph, opts, { onMessage, onDone } = {}) {
   }
 
   let step = 0;
+  // Every `interval` steps the route is checked at once; between them the check is kept for the end.
+  const check = (now, run) => {
+    if (!routing) return;
+    const due = now - lastRecompute >= interval;
+    recheck = due ? null : run;
+    if (due) {
+      lastRecompute = now;
+      run();
+    }
+  };
   const tick = () => {
     if (closed) return;
+    const at = step;
     const { value, done } = steps.next();
     if (done) {
       closed = true;
+      recheck?.();
       onDone?.();
       return;
     }
@@ -293,24 +307,22 @@ export function runFire(graph, opts, { onMessage, onDone } = {}) {
           return temperatures;
         },
       });
-      if (routing && step - lastRecompute >= interval) {
-        lastRecompute = step;
-        const hot = closedBy(step, value);
+      check(step, () => {
+        const hot = closedBy(at, value);
         const heated = new Uint8Array(value.length);
         for (let i = 0; i < value.length; i += 1) if (value[i] > AMBIENT + 0.5) heated[i] = 1;
-        rerouteNow(step, hazardWeights(graph, value, alpha), hot.blocked, heated, hot);
-      }
+        rerouteNow(at, hazardWeights(graph, value, alpha), hot.blocked, heated, hot);
+      });
     } else {
       for (const node of value) burning[node] = 1;
       onMessage?.({ type: "step", step, nodes: value });
-      if (routing && step - lastRecompute >= interval) {
-        lastRecompute = step;
+      check(step, () => {
         const blocked = walls ? Uint8Array.from(walls) : new Uint8Array(m);
         for (let e = 0; e < m; e += 1) {
           if (burning[graph.edges[e * 2]] || burning[graph.edges[e * 2 + 1]]) blocked[e] = 1;
         }
-        rerouteNow(step, null, blocked, Uint8Array.from(burning));
-      }
+        rerouteNow(at, null, blocked, Uint8Array.from(burning));
+      });
     }
     step += 1;
     timer = setTimeout(tick, delayMs);

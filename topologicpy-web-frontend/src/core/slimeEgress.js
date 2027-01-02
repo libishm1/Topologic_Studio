@@ -184,13 +184,14 @@ function walkFrom(sources, adj, cost = null) {
  *   blocked  links no one may cross (walls)
  *   seed, and SLIME_DEFAULTS' settings
  * @returns {{weights: Float32Array, visits: Uint32Array, dExit: Float64Array, exits: Array<{node: number, flux: number}>,
- *            route: null | {nodes: number[], length: number, shortest: number}, agents: number, steps: number,
+ *            route: null | {nodes: number[], length: number, shortest: number, met: number (of its places,
+ *            untenable when someone who sets off at `from` at `walkSpeed` gets there), closed: number (untenable by the run's end)}, agents: number, steps: number,
  *            closed: number, unreached: number, fire: string|null, seconds: number, fireShare: number}}
  *   closed: places untenable by the run's end (soft) or walled (hard); fireShare: the share of the
  *   trail laid in places at least half retarded (soft).
  */
 export function slimeEgress(graph, opts = {}) {
-  const { exits = [], start = -1, closes = null, time = Infinity, from = 0, blocked = null, seed = 1 } = opts;
+  const { exits = [], start = -1, closes = null, time = Infinity, from = 0, blocked = null, seed = 1, walkSpeed = 1.2 } = opts;
   const p = { ...SLIME_DEFAULTS, ...opts };
   const soft = closes !== null && p.fire !== "hard";
   const hard = closes !== null && p.fire === "hard";
@@ -490,7 +491,14 @@ export function slimeEgress(graph, opts = {}) {
           }
         }
       }
-      route = { nodes, length: walked, shortest: plain[start] };
+      // What the fire does to it: a soft fire only makes a place dearer, so the way out may still cross closed ones.
+      let met = 0, shut = 0, along = 0;
+      nodes.forEach((v, k) => {
+        if (k) for (let j = adj.start[nodes[k - 1]]; j < adj.start[nodes[k - 1] + 1]; j += 1) if (adj.to[j] === v) { along += adj.len[j]; break; }
+        if (closes && closes[v] <= from + along / walkSpeed) met += 1;
+        if (closes && closes[v] <= from + seconds) shut += 1;
+      });
+      route = { nodes, length: walked, shortest: plain[start], met, closed: shut };
     }
   }
 

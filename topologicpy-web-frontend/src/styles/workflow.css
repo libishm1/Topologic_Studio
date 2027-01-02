@@ -1721,10 +1721,9 @@ details.legend[open] > .legend__summary {
   background: var(--surface-2);
 }
 
+/* A fact about the set-up, not a verdict on the result: no green. */
 .config-badge--validated {
-  background: var(--success-soft);
-  border-color: color-mix(in srgb, var(--success) 35%, transparent);
-  color: var(--success);
+  color: var(--text-primary);
 }
 
 .config-badge--preview,

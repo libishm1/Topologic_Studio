@@ -7,6 +7,7 @@
  * this turns it into text.
  */
 import { validationLine } from "./calibrationStatus.js";
+import { noRouteText } from "./planWords.js";
 import { lostFloorText } from "./lostFloor.js";
 import { storeysAt } from "./storeyHeights.js";
 import { smokeLine } from "./smokeBudget.js";
@@ -281,7 +282,7 @@ function factLines(s, { roomNames, storeyLines }) {
     lines.push(
       `People leaving (the egress animation, an illustration, not an evacuation model): ${cr.people} people at one per ${s.crowd.occupantArea ?? "?"} m² of walkable floor, ` +
         (s.crowd.withFire ? "with the fire, keeping out of places it made untenable" : "without the fire") +
-        `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` +
+        (exits.length ? `; the last out at ${duration(cr.lastOut)} through ${exits.length} exit${exits.length === 1 ? "" : "s"} (${exits.map((e) => e.people).join(", ")} people), the longest hold-up ${duration(cr.longestWait)}` : "; nobody got out") +
         (cr.cutOff > 0 ? `; ${cr.cutOff} cut off by the fire stayed where they were` : cr.inside > 0 ? `; ${cr.inside} still inside when the walk stopped` : "") +
         (cr.cutOff > 0 && cr.inside > cr.cutOff ? `; ${cr.inside - cr.cutOff} more still inside when the walk stopped` : "") +
         (cr.trapped > 0 ? `; not among them, about ${cr.trapped} more on places that reach no exit on the graph, who could not leave` : "") +
@@ -351,7 +352,10 @@ function factLines(s, { roomNames, storeyLines }) {
     const within = plan.front.find((p) => p.dose <= inputs.doseLimit);
     if (within) lines.push(`Forecast plan: a safe route leaves the building in ${duration(within.arrival - depart)}, within the dose limit.`);
     else if (plan.earliest) lines.push(`Forecast plan: the earliest way out takes ${duration(plan.earliest.arrival - depart)}, ${plan.unsure ? "and whether one stays within the dose limit cannot be told: the search was cut short" : "above the dose limit"}.`);
-    else lines.push("Forecast plan: no safe route within the forecast.");
+    else {
+      const why = noRouteText(plan);
+      lines.push(`Forecast plan: ${why.heading[0].toLowerCase()}${why.heading.slice(1)}. ${why.text}`);
+    }
   }
 
   // The performance-based check (core/performanceCheck.js), when the user ran it.

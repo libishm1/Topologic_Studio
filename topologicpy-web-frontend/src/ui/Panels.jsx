@@ -21,6 +21,8 @@ import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowdColours.js";
 import { afterFireText } from "../core/afterFire.js";
 import { crossCheckRoute } from "../core/crossCheckWords.js";
+import { clockNote, lastOutText, walkShown } from "../core/crowdWords.js";
+import { noRouteText } from "../core/planWords.js";
 import { comparisonFacts } from "../core/engineCompare.js";
 import { smokeDoubt, smokeLine } from "../core/smokeBudget.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
@@ -934,6 +936,8 @@ export function ExtinguisherLayout({ plan, busy, onRedo }) {
 /** One person's attempt with an extinguisher on the fire on show (core/extinguishers.js attempt). */
 export function ExtinguisherAttempt({ attempt }) {
   if (!attempt) return null;
+  // Judged for another fire, unit or time: no answer for the one set now.
+  if (attempt.stale) return <Notice tone="warning">{attempt.stale}</Notice>;
   const [tone, word] = OUTCOME_WORDS[attempt.outcome] || ["plan", attempt.outcome];
   const t = attempt.times || {};
   const s = (x) => (Number.isFinite(x) ? `${Math.round(x)} s` : "-");
@@ -948,6 +952,11 @@ export function ExtinguisherAttempt({ attempt }) {
         <strong>The attempt</strong>
         <span className={`pill pill--${tone}`}>{word}</span>
       </div>
+      {attempt.fireClass && (
+        <p className="field__hint">
+          {FIRE_CLASSES[attempt.fireClass]?.label ?? `Class ${attempt.fireClass}`}, with {EXTINGUISHER_UNITS.find((u) => u.value === attempt.unit)?.label ?? attempt.unit}.
+        </p>
+      )}
       {attempt.attempted !== false && Number.isFinite(t.tS) && (
         <p className="field__hint">
           Sets off at {s(attempt.tGo)} ({cue}), reaches the extinguisher at {s(attempt.tGo + (t.toExtinguisher || 0))}, readies it, and starts at {s(t.tS)}
@@ -1283,7 +1292,7 @@ function detectedBy(from, detectors) {
   return words[from] || "as set";
 }
 
-export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, onGoTo, report, batch, canAddFires, onAddFires, onStopFires, onDownloadReport, onClearReport }) {
+export function PerformanceCheck({ perf, stale = "", settings, setSettings, onRun, ready, onGoTo, report, batch, canAddFires, onAddFires, onStopFires, onDownloadReport, onClearReport }) {
   const tone = { pass: "ok", fail: "warn" };
   const mark = { pass: "Pass", fail: "Fail", "cannot tell": "Cannot tell" };
   const preset = presetOf(settings.perfOccupancy);
@@ -1364,6 +1373,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
       )}
       {perf && (
         <>
+          {stale && <Notice tone="warning">{stale}</Notice>}
           <Notice tone={perf.status === "pass" ? "neutral" : "warning"}>
             <strong>{mark[perf.status]}.</strong> Occupants must be able to set off up to {Math.round(perf.start)} s after ignition
             {perf.factor > 1 ? " beside an exit, and later farther away" : ""}: detection at {Math.round(perf.detection)} s,{" "}
@@ -1410,6 +1420,7 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
             </ul>
           )}
           {perf.coverage && <Notice tone="warning">{perf.coverage}.</Notice>}
+          {perf.unsure && <p className="field__hint">Not counted as exits: {perf.unsure}.</p>}
           {perf.blockedAsked && !perf.cases?.some((c) => c.id === "exit-blocked") && (
             <p className="field__hint">The case with an exit blocked needs a plan made with that switch on: plan again.</p>
           )}
@@ -1484,7 +1495,7 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
   const result = crowd?.result;
   // How many turned to another exit on the way (the quickest choice).
   const turned = result?.switches ? result.switches.reduce((sum, s) => sum + (s > 0 ? 1 : 0), 0) : 0;
-  // People who left by an exit well above the lowest one: the model has no way down from it.
+  // People who left by an exit well above street level (the lowest exit where that is not known): the model has no way down from it.
   const UPPER_EXIT = 1.5;
   const upperOut = result?.exits ? result.exits.reduce((sum, e) => sum + (e.above > UPPER_EXIT ? e.people : 0), 0) : 0;
   const swatch = (key, label) => (
@@ -1686,8 +1697,8 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
               )}
               <p className="field__hint" aria-live="off">
                 {/* The playback runs on a little past the last one out, for their walk to the gathering place: the clock stops at the total, and both are rounded as the notice below is. */}
-                {Math.min(Math.round(crowd.time), Math.round(result.lastOut))} s of {Math.round(result.lastOut)} s
-                {crowd.time > result.lastOut ? (settings.crowdLeaveAtExit !== false ? " (everyone is out)" : " (the last is out; they walk on to where they gather)") : ""}
+                {Math.min(Math.round(crowd.time), Math.round(walkShown(result)))} s of {Math.round(walkShown(result))} s
+                {clockNote(result, crowd.time, { leaveAtExit: settings.crowdLeaveAtExit !== false })}
                 {settings.crowdWithFire ? ", on the fire's clock" : settings.crowdRate > 1 ? `, at ${settings.crowdRate} times real time` : ""}.
               </p>
               <p className="field__hint">
@@ -1697,23 +1708,27 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {swatch("out", "out")}
                 {result.inside > 0 && swatch("inside", "still inside")}
               </p>
-              <Notice tone={result.cutOff > 0 || result.outThroughFire > 0 || result.afterFire > 0 ? "warning" : "neutral"}>
+              <Notice tone={result.inside > 0 || result.outThroughFire > 0 || result.afterFire > 0 ? "warning" : "neutral"}>
                 {result.capped
                   ? `Only ${result.people.toLocaleString()} of the ${result.wanted.toLocaleString()} people that floor holds at one per ${settings.perfOccupantArea} m² were simulated, the most at once on this device, so everyone would take longer than this`
                   : `${result.people.toLocaleString()} people, one per ${settings.perfOccupantArea} m² of walkable floor`}
-                : the last is out at {Math.round(result.lastOut)} s
-                {result.inside > 0 ? `, ${result.inside} still inside when the walk stopped` : ""}, by{" "}
-                {result.exits.map((e) => `${e.people}`).join(", ")} through {result.exits.length} exit{result.exits.length === 1 ? "" : "s"}; the longest hold-up{" "}
-                {Math.round(result.longestWait)} s.
+                : {lastOutText(result)}
+                {result.exits.length > 0 && (
+                  <>
+                    {" "}({result.exits.map((e) => `${e.people}`).join(", ")} through {result.exits.length} exit{result.exits.length === 1 ? "" : "s"})
+                  </>
+                )}
+                ; the longest hold-up {Math.round(result.longestWait)} s.
                 {turned > 0 ? ` ${turned.toLocaleString()} turned to another exit on the way.` : ""}
                 {result.tooLarge ? " The graph is too large to weigh every exit for everyone, so each took the nearest." : ""}
                 {result.unreached > 0
                   ? ` Not counted above: about ${result.trapped.toLocaleString()} more people, on ${result.unreached.toLocaleString()} walkable places that reach no exit on this graph. They could not leave; often a door or a stair is missing from the model.`
                   : ""}
                 {result.outdoorArea >= 1 ? ` Nobody starts on the ${Math.round(result.outdoorArea).toLocaleString()} m² of floor that is outdoors.` : ""}
-                {upperOut > 0 ? ` ${upperOut.toLocaleString()} left by an exit more than ${UPPER_EXIT} m above the lowest: the model shows no way down from it, so they stand at its level.` : ""}
+                {upperOut > 0
+                  ? ` ${upperOut.toLocaleString()} left by an exit more than ${UPPER_EXIT} m above ${result.aboveStreet ? "street level" : "the lowest"}: the model shows no way down from it${settings.crowdLeaveAtExit === false ? ", so they stand at its level" : ""}.`
+                  : ""}
                 {Number.isFinite(result.shelter) ? ` Each gathering place holds ${result.shelter}; ${Array.from(result.goneAt).filter(Number.isFinite).length} leave a full one.` : ""}
-                {result.cutOff > 0 ? ` ${result.cutOff} cut off by the fire stay where they are.` : ""}
                 {result.outThroughFire > 0 ? ` ${result.outThroughFire} got out only through places the fire had already made untenable: not safely out.` : ""}
                 {result.afterFire > 0 ? ` ${afterFireText(result)}` : ""}
               </Notice>
@@ -1740,7 +1755,8 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
  */
 function RunsRange({ runs }) {
   const samples = runs.samples || [];
-  const outs = samples.map((s) => s.lastOut).sort((a, b) => a - b);
+  // A run nobody got out of has no last one out.
+  const outs = samples.filter((s) => s.lastOut > 0).map((s) => s.lastOut).sort((a, b) => a - b);
   const median = outs.length ? (outs.length % 2 ? outs[(outs.length - 1) / 2] : (outs[outs.length / 2 - 1] + outs[outs.length / 2]) / 2) : 0;
   const inside = Math.max(0, ...samples.map((s) => s.inside));
   const cut = Math.max(0, ...samples.map((s) => s.cutOff));
@@ -1748,12 +1764,21 @@ function RunsRange({ runs }) {
   const done = samples.length >= runs.of;
   return (
     <p className="field__hint" aria-live="polite">
-      Over {samples.length} of {runs.of} runs: the last out between {Math.round(outs[0])} and {Math.round(outs[outs.length - 1])} s (median{" "}
-      {Math.round(median)} s){inside > 0 ? `; up to ${inside} still inside when a walk stopped` : ""}
+      Over {samples.length} of {runs.of} runs: {outs.length ? `the last out between ${Math.round(outs[0])} and ${Math.round(outs[outs.length - 1])} s (median ${Math.round(median)} s)` : "nobody got out"}
+      {outs.length > 0 && outs.length < samples.length ? `, nobody in ${samples.length - outs.length}` : ""}
+      {inside > 0 ? `; up to ${inside} still inside when a walk stopped` : ""}
       {cut > 0 ? `; up to ${cut} cut off by the fire` : ""}
       {through > 0 ? `; up to ${through} out only through untenable places` : ""}.{done ? "" : " Working out the rest…"}
     </p>
   );
+}
+
+/** What the fire does to the slime's way out: a soft fire does not keep it out of closed places. */
+function slimeRouteFire({ route, seconds }) {
+  const some = (n) => `${n} of its ${route.nodes.length} places ${n === 1 ? "is" : "are"}`;
+  if (route.met > 0) return ` Not a safe way out: ${some(route.met)} already untenable when someone leaving at once gets there.`;
+  if (route.closed > 0) return ` Leaving at once keeps ahead of the fire; by ${Math.round(seconds)} s ${some(route.closed)} untenable.`;
+  return "";
 }
 
 /**
@@ -1842,7 +1867,7 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
               ? ` Walled off from ${result.closed.toLocaleString()} untenable places.`
               : ""}{" "}
           {result.route
-            ? `From the start along its tubes: ${m(result.route.length)}, against the shortest walk ${m(result.route.shortest)}.`
+            ? `From the start along its tubes: ${m(result.route.length)}, against the shortest walk ${m(result.route.shortest)}.${slimeRouteFire(result)}`
             : hasStart
               ? result.fire === "hard"
                 ? "The fire cuts the start off from every exit."
@@ -1901,7 +1926,7 @@ export function SlimeMould({ slime, compare = null, settings, setSettings, onGro
  * the fine grid's walk (core/floorRaster.js). Readings of the geometry, as
  * the code check's; not a compliance verdict.
  */
-export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClear, ready }) {
+export function EgressMap({ egress, stale = "", settings, setSettings, onMap, onFine, onClear, ready }) {
   const r = egress?.result;
   const fine = egress?.fine;
   const m = (x) => (Number.isFinite(x) ? `${x.toFixed(1)} m` : "none");
@@ -1923,6 +1948,7 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
         </Button>
       </div>
       {egress?.error && <Notice tone="warning">{egress.error}</Notice>}
+      {stale && <Notice tone="warning">{stale}</Notice>}
       {r && (
         <Notice>
           Farthest walk {m(r.summary.farthest)}
@@ -1986,13 +2012,19 @@ function noWayInText(rooms) {
   return ` No way in found to ${rooms.length} more room${rooms.length === 1 ? "" : "s"}${which}: in the model no exit or stair leads to ${rooms.length === 1 ? "it" : "them"}.`;
 }
 
+/** How many of the audit's issues the panel lists; the CSV holds them all. */
+const ISSUES_SHOWN = 8;
+
 /** The wheelchair audit and accessible means of egress (core/accessAudit.js), from the fine grid. */
-export function Accessibility({ egress, settings, setSettings, onAudit, ready }) {
+export function Accessibility({ egress, stale = "", liftsOff = false, settings, setSettings, onAudit, ready }) {
   const fine = egress?.fine;
   const storeys = (fine?.storeys || []).filter((s) => s.audit.rooms.onFoot > 0 || s.audit.notMeasured?.length || s.audit.noWayIn?.length);
-  const issues = storeys.flatMap((s) => s.audit.issues.map((i) => ({ ...i, storeyLabel: s.label || "" })));
+  // The worst first; within one severity in storey order.
+  const RANK = { high: 0, medium: 1, low: 2 };
+  const issues = storeys.flatMap((s) => s.audit.issues.map((i) => ({ ...i, storeyLabel: s.label || "" }))).sort((a, b) => (RANK[a.severity] ?? 3) - (RANK[b.severity] ?? 3));
+  const listed = issues.filter((i) => i.severity !== "low");
+  const more = listed.length - ISSUES_SHOWN;
   const act = storeys.flatMap((s) => s.audit.act);
-  const stale = fine && fine.profile !== settings.accessProfile;
   const download = () => {
     const rows = [["storey", "severity", "issue", "room", "measured", "required"], ...issues.map((i) => [i.storeyLabel, i.severity, i.kind, i.name || "", i.measured, i.required])];
     const csv = rows.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -2019,6 +2051,7 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
       <Button size="sm" block onClick={onAudit} disabled={!ready || Boolean(egress?.busy)}>
         {egress?.busy === "fine" ? "Auditing…" : fine && !stale ? "Audit again" : "Audit for a wheelchair"}
       </Button>
+      {fine && stale && <Notice tone="warning">{stale}</Notice>}
       {fine && !stale && (
         <>
           {storeys.map((s) => {
@@ -2033,7 +2066,7 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
             const roomReasonText = roomReasons.length ? `: ${roomReasons.join("; ")}` : "";
             // No room reached: by its door, or for want of a lift.
             const shutBy = s.audit.issues.find((i) => i.kind === "Revolving door" || i.kind === "Door too narrow")?.kind;
-            const noneText = shutBy === "Revolving door" ? "; the way in is a revolving door" : shutBy ? "; the way in is too narrow" : s.audit.entrance ? "" : s.audit.lifts ? "; no wheelchair gets to a lift that stops here" : "; no lift on the graph reaches it (switch lifts on in Graph)";
+            const noneText = shutBy === "Revolving door" ? "; the way in is a revolving door" : shutBy ? "; the way in is too narrow" : s.audit.entrance ? "" : s.audit.lifts ? "; no wheelchair gets to a lift that stops here" : liftsOff ? "; the lifts are switched off (Use lifts and escalators, in Run)" : "; no lift on the graph reaches it";
             return (
               <p key={s.storey} className="field__hint">
                 {(s.label || "A floor").replace(/^the/, "The")}: a wheelchair reaches {s.audit.rooms.byChair} of {s.audit.rooms.onFoot} rooms
@@ -2049,16 +2082,21 @@ export function Accessibility({ egress, settings, setSettings, onAudit, ready })
               </p>
             );
           })}
-          {issues.length > 0 && (
+          {listed.length > 0 && (
             <ul className="code-list">
-              {issues
-                .filter((i) => i.severity !== "low")
-                .slice(0, 8)
-                .map((i, k) => (
-                  <li key={k} className="code-list__storey" data-tone={i.severity === "high" ? "warn" : "neutral"}>
-                    <span className="pill">{i.severity}</span> <strong>{i.kind}</strong> <span className="field__hint">{i.name || ""}: {i.measured}, needs {i.required}.</span>
-                  </li>
-                ))}
+              {listed.slice(0, ISSUES_SHOWN).map((i, k) => (
+                <li key={k} className="code-list__storey" data-tone={i.severity === "high" ? "warn" : "neutral"}>
+                  <span className="pill">{i.severity}</span> <strong>{i.kind}</strong>{" "}
+                  <span className="field__hint">
+                    {[i.storeyLabel, i.name].filter(Boolean).join(", ")}: {i.measured}, needs {i.required}.
+                  </span>
+                </li>
+              ))}
+              {more > 0 && (
+                <li className="code-list__storey">
+                  and {more} more ({listed.slice(ISSUES_SHOWN).filter((i) => i.severity === "high").length} of them high), all in the CSV below.
+                </li>
+              )}
             </ul>
           )}
           {act.length > 0 && <p className="field__hint">First changes: {act.map((a) => `${a.kind.toLowerCase()} ${a.label} (+${a.gain} room${a.gain === 1 ? "" : "s"})`).join("; ")}.</p>}
@@ -2489,9 +2527,9 @@ const ZONE_LIMITS =
   "Pre-flashover MQH room correlations (doors open, one fire, ambient lower layer; no ceiling jet, radiation, or gases). " +
   "Screening tool only, not a substitute for CFAST, FDS, or engineering analysis.";
 
-export function RerouteResult({ dynamicPath, step }) {
+export function RerouteResult({ dynamicPath }) {
   const unsafe = dynamicPath.found === false;
-  const heading = routeHeading(dynamicPath, step);
+  const heading = routeHeading(dynamicPath, dynamicPath.step);
   return (
     <section className="result" aria-live="polite" aria-label="Route during the fire">
       <h3 className="result__title" data-tone={heading.ok ? "ok" : "warn"}>
@@ -2584,12 +2622,13 @@ function planHeading(result, inputs) {
   const within = result.front.find((point) => point.dose <= inputs.doseLimit);
   if (within) return { ok: true, text: `Safe route: out in ${secs(within.arrival - depart)}` };
   if (result.earliest) return { ok: false, text: `Out in ${secs(result.earliest.arrival - depart)}, ${result.unsure ? "cannot tell if within" : "above"} the dose limit` };
-  return { ok: false, text: "No safe route within the forecast" };
+  return { ok: false, text: noRouteText(result).heading };
 }
 
 /** The leaving time: rounded down, and "at least" when the forecast's end, not the fire, sets it. */
-function leaveWithin(leaveBy) {
-  if (!leaveBy) return "too late";
+function leaveWithin(result) {
+  const { leaveBy } = result;
+  if (!leaveBy) return result.earliest ? "too late" : noRouteText(result).leave;
   if (leaveBy.good === null) return "cannot tell";
   return `${leaveBy.horizon ? "at least " : ""}${secs(leaveBy.good, Math.floor)}`;
 }
@@ -2632,7 +2671,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
       <dl className="result__grid">
         <div className="result__item">
           <dt className="result__label">Leave within</dt>
-          <dd className="result__value result__value--lead">{leaveWithin(result.leaveBy)}</dd>
+          <dd className="result__value result__value--lead">{leaveWithin(result)}</dd>
         </div>
         <div className="result__item">
           <dt className="result__label">Closest call</dt>
@@ -2664,6 +2703,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
         )}
       </dl>
       <div className="result__note forecast__notes">
+        {!earliest && <span>{noRouteText(result).text}</span>}
         {earliest && (
           <span>
             <Swatch color={FORECAST_COLORS.earliest} />
@@ -2702,7 +2742,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
           <span>
             <Swatch color={FORECAST_COLORS.snapshot} />
             A route planned on the fire as it is at departure reaches a point {secs(snapshot.lateBy)} after it becomes
-            untenable. The forecast route avoids it.
+            untenable.{earliest ? " The forecast route avoids it." : result.noRoute?.why === "forecast" ? "" : " No other route is safe either."}
           </span>
         )}
         {mapStep && deadlinesShown && (
@@ -2748,8 +2788,9 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
 function planStatus(plan) {
   if (plan.busy) return "Planning with the forecast.";
   if (!plan.result || !plan.inputs) return "";
-  const heading = planHeading(plan.result, plan.inputs);
-  return `${heading.text}. Leave within ${leaveWithin(plan.result.leaveBy)}.`;
+  const { result } = plan;
+  const heading = planHeading(result, plan.inputs);
+  return `${heading.text}. ${result.earliest || result.leaveBy ? `Leave within ${leaveWithin(result)}.` : noRouteText(result).text}`;
 }
 
 export function ForecastSection({ studio, exits, onPlan, deadlinesShown }) {
@@ -3643,7 +3684,7 @@ export function SimulatePanel({
         )}
 
         {flamescapes && <CombustionStatus combustion={fire.combustion} running={fire.running} />}
-        {dynamicPath && <RerouteResult dynamicPath={dynamicPath} step={fire.step} />}
+        {dynamicPath && <RerouteResult dynamicPath={dynamicPath} />}
         {ready && fire.step > 0 && !fire.running && <ExportTopologic onExport={onExportTopologic} withRun={flamescapes} onExportTable={onExportTable} />}
         {flamescapes && (
           <Disclosure summary="PlumeGraph settings">

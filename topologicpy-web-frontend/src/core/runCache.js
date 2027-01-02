@@ -106,7 +106,17 @@ const DB_VERSION = 1;
 const META = "meta";
 const FRAMES = "frames";
 
-/** FNV-1a over the bytes of typed arrays, every `stride`-th 32-bit word. */
+/**
+ * What a run's key holds beside the geometry's fingerprint, which has neither:
+ * where the running ventilation's air terminals are, in centimetres, and which
+ * wall has which layers (wallMaterials.js). Without them a revised model that
+ * differed only there played the old model's run.
+ */
+export const terminalsKey = (ventilation) =>
+  ventilation ? [["terminals", ventilation.terminals.map((p) => Array.from(p, (x) => Math.round(x * 100)).join(",")).join(";")]] : [];
+export const wallSlotsKey = (layeredWalls) => fingerprint([Int32Array.from(Object.entries(layeredWalls.slotByItemId).flatMap(([id, slot]) => [Number(id), slot]))]);
+
+/** FNV-1a over the bytes of typed arrays, every `stride`-th 32-bit word, and the 1 to 3 bytes after the last whole word. */
 export function fingerprint(arrays, stride = 1) {
   let h = 0x811c9dc5;
   const mix = (word) => {
@@ -120,6 +130,11 @@ export function fingerprint(arrays, stride = 1) {
     const words = new Uint32Array(a.buffer, a.byteOffset, Math.floor(a.byteLength / 4));
     mix(words.length);
     for (let i = 0; i < words.length; i += stride) mix(words[i]);
+    const rest = new Uint8Array(a.buffer, a.byteOffset + words.length * 4, a.byteLength - words.length * 4);
+    if (rest.length) {
+      mix(rest.length);
+      for (const byte of rest) mix(byte);
+    }
   }
   return (h >>> 0).toString(16).padStart(8, "0");
 }

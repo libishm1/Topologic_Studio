@@ -575,7 +575,7 @@ describe("jabi-2026-11-25", () => {
     // The run's heat is used only when the run belongs to the graph on screen (no old model's heat after a switch).
     const appSrc = fs.readFileSync(path.join(SRC, "App.jsx"), "utf8").replace(/\r\n/g, "\n");
     const build = appSrc.match(/const buildHeatFigure = useCallback\([\s\S]*?\n  \}, \[/);
-    assert.ok(build && /run\.graph\.nodes === graph\?\.nodes/.test(build[0]), "buildHeatFigure must use the run's heat only on the current graph");
+    assert.ok(build && /runShown\(fire, playingRunRef\.current, graph\?\.nodes\)/.test(build[0]), "buildHeatFigure must use the run's heat only on the current graph");
   });
 
   test('J7 ("you have to put a disclaimer on your app... I would always put a disclaimer"): standing disclaimer on welcome screen, every step, and Topology JSON mode', () => {

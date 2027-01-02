@@ -15,6 +15,7 @@ import { migrateSettings, withoutSessionOnly } from "../core/settingsMigration.j
 import { DEFAULT_SERVICE_PRESET, DEFAULT_SERVICE_RESPONSE } from "../core/fireService.js";
 import { reportMemoryProblem } from "../core/memoryNotice.js";
 import { STALE_SITE_MESSAGE, effectiveEngine as engineFor, isStaleSite } from "../core/session.js";
+import { settingsBack } from "../core/guided.js";
 import { syncSprinklerSettings } from "../core/workflowMode.js";
 
 const THEME_KEY = "ts.theme";
@@ -451,10 +452,15 @@ function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     let settings = raw ? { ...DEFAULT_SETTINGS, ...withoutSessionOnly(migrateSettings(JSON.parse(raw))) } : DEFAULT_SETTINGS;
     // A guided run's own settings, left by a reload before the run was
-    // stopped or closed: the user's come back, as Stop and Close give them.
+    // stopped or closed: the user's come back, as Stop and Close give them
+    // (core/guided.js settingsBack); all of them where the browser kept the
+    // user's values alone, as it did before.
     const before = localStorage.getItem(GUIDED_BEFORE_KEY);
     if (before) {
-      settings = { ...settings, ...withoutSessionOnly(migrateSettings(JSON.parse(before))) };
+      const kept = JSON.parse(before);
+      const back = Object.values(kept).every((k) => k && typeof k === "object" && "was" in k) ? settingsBack(kept, settings) : kept;
+      // With the code check's sprinklers, as setSettings gives them: a reload left that switch as the run set it.
+      settings = { ...settings, ...syncSprinklerSettings(withoutSessionOnly(migrateSettings(back))) };
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(withoutSessionOnly(settings)));
       localStorage.removeItem(GUIDED_BEFORE_KEY);
     }

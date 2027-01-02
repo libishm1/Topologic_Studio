@@ -265,6 +265,8 @@ export const STAIR_UP = 0.75;
 
 /** Metres a place the fire has made untenable adds to a way out: only taken by those already in it. */
 export const FIRE_PENALTY = 1000;
+/** With everyone left cut off by the fire and nothing left to close, the walk ends once nobody has got any further for this long, s. */
+const CUT_OFF_WAIT = 60;
 
 /** How far from its exit a gathering place is put (m): the nearest of these that is clear of the building. */
 const GATHER_REACH = [3.5, 5, 7, 10, 14, 20];
@@ -672,7 +674,10 @@ export function passageSections(
  *   passageWidths m a node, the real width of the passage a floor or stair node stands in (0: the
  *                 graph's: the floor's from wall to wall, a stair's `graph.widths`); null: the graph's for all
  *   dt            s, the step
- *   horizon       s, stop then; anyone still inside is reported
+ *   horizon       s, stop then; anyone still inside is reported (a walk whose last people are all cut off
+ *                 by the fire, with nothing left to close, ends sooner: nobody would move again)
+ *   streetElevation  the graph's height of street level (core/ifcSemantics.js exitDoors), which each
+ *                 exit's height is told from (`exits[].above`); null: from the lowest exit
  *   fireEnds      s, when the fire run behind `closes` ended (null: no fire): nothing closes
  *                 after it, so whoever is still walking then (`afterFire`) walks in a held fire
  *   seed          for where people are and how fast they walk
@@ -755,6 +760,7 @@ export function simulateCrowd(graph, opts = {}) {
     alarm = 0,
     smoke = null,
     smokeSpeed = null,
+    streetElevation = null,
   } = opts;
   const n = graph.nodes.length / 3;
   const up = { x: 0, y: 1, z: 2 }[graph.upAxis || "y"] ?? 1;
@@ -911,7 +917,9 @@ export function simulateCrowd(graph, opts = {}) {
   const pointOf = (v) => [graph.nodes[v * 3] - (up === 0 ? lift : 0), graph.nodes[v * 3 + 1] - (up === 1 ? lift : 0), graph.nodes[v * 3 + 2] - (up === 2 ? lift : 0)];
   // Each exit's gathering place: a few metres out, away from the nodes inside, at the exit's own level.
   const gather = new Map();
-  const ground = Math.min(...exits.filter((e) => e >= 0).map((e) => pointOf(e)[up]));
+  // Heights are told from street level where it is known: from the lowest exit, one basement
+  // door makes every street door read as an upstairs one.
+  const ground = Number.isFinite(streetElevation) ? streetElevation : Math.min(...exits.filter((e) => e >= 0).map((e) => pointOf(e)[up]));
   // The building in plan: every walkable place on every storey, and the cells round it
   // (its walls). A gathering place and each person standing at one keep off it.
   const [h1, h2] = [0, 1, 2].filter((c) => c !== up);
@@ -1459,12 +1467,20 @@ export function simulateCrowd(graph, opts = {}) {
   };
   let t = 0;
   const every = Math.max(1, Math.round(replan / dt));
+  // When the last place has closed and the last person may set off: nothing changes by itself after that.
+  let settledAt = closes === null ? Infinity : Math.max(0, closings.at(-1) ?? 0);
+  if (closes !== null) for (let i = 0; i < people; i += 1) if (startAt[i] > settledAt) settledAt = startAt[i];
+  // The end of the last step anyone took.
+  let lastMove = 0;
+  // With random steps (kS) the cut off mill about for good, but never into the fire: they are done once none of them is in it.
+  const allCut = (now) => order.every((i) => exitOf[i] >= 0 || (goal[i] < 0 && dist[at[i]] >= FIRE_PENALTY && (kS === null || !closedAt(at[i], now))));
   for (let step = 0; left > 0 && t < horizon; step += 1, t = step * dt) {
     // With a fire, the ways out over the places still open, now and then.
     if (trees && step > 0 && step % every === 0) weigh(t);
     if (closes !== null && step > 0 && step % every === 0) {
       lookedAt = t;
       if (!trees || order.some((i) => exitOf[i] < 0 && goal[i] < 0)) refreshTree();
+      if (t > Math.max(settledAt, kS === null ? lastMove : 0) + CUT_OFF_WAIT && allCut(t)) break;
     }
     if (step % 10 === 0) sortOrder();
     for (const i of order) {
@@ -1537,6 +1553,7 @@ export function simulateCrowd(graph, opts = {}) {
       // Leaving or entering a place the fire has closed: through untenable conditions.
       if (closes !== null && (closedAt(v, t0) || closedAt(u, arrive))) exposed[i] = 1;
       segs[i].push(t0, arrive, v, u);
+      if (arrive > lastMove) lastMove = arrive;
       if (door >= 0) doorFree[door] = Math.max(doorFree[door], t0) + 1 / capOf(door);
       // Up a stair the capacity is STAIR_UP of it, as the speed is.
       if (gate >= 0) sectionFree[gate] = Math.max(sectionFree[gate], t0) + 1 / (passages.capacity[gate] * (kinds[u] === KIND_STAIR && rise > 0.02 ? STAIR_UP : 1));
@@ -1608,6 +1625,11 @@ export function simulateCrowd(graph, opts = {}) {
     trapped: Math.ceil((unreached * cell) / Math.max(0.1, occupantArea)),
     inside: left,
     lastOut,
+    lastMove,
+    // When the walk stopped with people still inside, s; null when everyone was out.
+    stoppedAt: left > 0 ? t : null,
+    // What `exits[].above` is told from.
+    aboveStreet: Number.isFinite(streetElevation),
     longestWait,
     // How many the floor would hold at the occupant area, and whether some were left out: they do not queue, so the exit time is too short.
     wanted: grouped ? people : wanted,
