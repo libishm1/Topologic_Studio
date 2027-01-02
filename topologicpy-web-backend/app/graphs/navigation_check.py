@@ -34,15 +34,16 @@ import os
 import tempfile
 import threading
 import time
-from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from ..geometry.adjacency import KIND_DOOR, KIND_FLOOR, KIND_STAIR
+from ..limits import HEAVY_WAIT, heavy
 from ..store import NavGraph
+from . import topologic_engine
 
 #: web-ifc's turn from IFC's Z-up frame into three.js's Y-up one.
 TURNS = {
@@ -56,6 +57,10 @@ TRIM = 0.7
 #: A route endpoint further than this from Navigation's walkable space is not
 #: snapped onto it: the comparison would be between two different routes.
 MAX_SNAP = 2.0
+
+
+class NavigationBusy(RuntimeError):
+    """Another file is being checked."""
 
 
 class NavigationUnavailable(RuntimeError):
@@ -90,19 +95,37 @@ class NavigationGraph:
     graph_ms: float
 
 
-_lock = threading.Lock()
-_models: "OrderedDict[str, tuple]" = OrderedDict()
-_graphs: "OrderedDict[tuple, NavigationGraph]" = OrderedDict()
-_CACHE = 3
+_lock = heavy
+#: The last graph built, by (file, spacing), for a visitor who checks another
+#: route on it: one, as Vienna's takes some 200 MB of a 512 MB server, and only
+#: for _KEEP seconds. The parsed model goes as soon as its graph is built.
+_last: Optional[Tuple[tuple, NavigationGraph]] = None
+_timer: Optional[threading.Timer] = None
+_KEEP = 300.0
+
+
+def forget() -> None:
+    """Drop the graph kept for the next check."""
+    global _last
+    _last = None
+
+
+def _keep(key: tuple, built: NavigationGraph) -> None:
+    global _last, _timer
+    if _timer is not None:
+        _timer.cancel()
+    _last = (key, built)
+    _timer = threading.Timer(_KEEP, forget)
+    _timer.daemon = True
+    _timer.start()
 
 
 def navigation_graph(data: bytes, spacing: float) -> tuple:
     """``(NavigationGraph, cached)`` for an IFC file's bytes.
 
-    Parsing is the slow half (3.1 s on the Duplex, against 1.7-4.1 s for the
-    grid), so the parsed model is kept per file and only the grid is rebuilt
-    when the spacing changes. One build at a time: TopologicPy's native core
-    is not known to be thread-safe.
+    One build at a time: TopologicPy's native core is not known to be
+    thread-safe, and two parsed models would not fit the hosted server. A check
+    that finds another running raises NavigationBusy rather than wait for it.
     """
     try:
         from topologicpy.Navigation import Navigation
@@ -114,22 +137,20 @@ def navigation_graph(data: bytes, spacing: float) -> tuple:
 
     digest = hashlib.sha256(data).hexdigest()
     key = (digest, round(float(spacing), 4))
-    with _lock:
-        if key in _graphs:
-            _graphs.move_to_end(key)
-            return _graphs[key], True
+    if not _lock.acquire(timeout=HEAVY_WAIT):
+        raise NavigationBusy("The server is busy with another model.")
+    try:
+        kept = _last
+        if kept is not None and kept[0] == key:
+            _keep(*kept)
+            return kept[1], True
+        # Not in memory at once: the graph kept, a visitor's TopologicPy graph and the new model.
+        forget()
+        topologic_engine.forget()
 
-        parse_ms = 0.0
-        if digest in _models:
-            _models.move_to_end(digest)
-            model = _models[digest]
-        else:
-            t0 = time.perf_counter()
-            model = _parse(Navigation, data)
-            parse_ms = (time.perf_counter() - t0) * 1000.0
-            _models[digest] = model
-            while len(_models) > _CACHE:
-                _models.popitem(last=False)
+        t0 = time.perf_counter()
+        model = _parse(Navigation, data)
+        parse_ms = (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
         tgraph = Navigation.Graph(model, spacing=float(spacing), **_graph_kwargs(Navigation))
@@ -156,10 +177,10 @@ def navigation_graph(data: bytes, spacing: float) -> tuple:
             parse_ms=parse_ms,
             graph_ms=graph_ms,
         )
-        _graphs[key] = built
-        while len(_graphs) > _CACHE:
-            _graphs.popitem(last=False)
+        _keep(key, built)
         return built, False
+    finally:
+        _lock.release()
 
 
 def _graph_kwargs(Navigation) -> dict:
@@ -468,6 +489,11 @@ def _route(nav, view, studio_route, start_point, end_point) -> Dict:
     result["navigation_length"] = round(_polyline_length(points), 4)
     if result["studio_length"]:
         result["ratio"] = round(result["navigation_length"] / result["studio_length"], 4)
+    elif not studio_route:
+        result["note"] = (
+            "Our graph has no route between these points, but TopologicPy's has one of "
+            f"{result['navigation_length']:.1f} m: check the walls and doors between them."
+        )
     return result
 
 

@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
 from ..graphs import alternatives, navigation_check, pathfinding
+from ..limits import heavy, server_busy
 from ..models import (
     AlternativeRoute,
     AlternativesRequest,
@@ -316,6 +317,9 @@ async def navigation_check_route(
     graph = _require_graph(graph_id)
     if not (file.filename or "").lower().endswith(".ifc"):
         raise HTTPException(status_code=400, detail="Only .ifc files can be checked.")
+    # Before the file is read into memory.
+    if heavy.locked():
+        raise server_busy()
     limit = settings.max_upload_mib * 1024 * 1024
     data = await file.read(limit + 1)
     if not data:
@@ -347,6 +351,8 @@ def _navigation_check(graph, graph_id, data, spacing, start, end, use_walls, mat
             nav, cached = navigation_check.navigation_graph(data, spacing)
     except navigation_check.NavigationUnavailable as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except navigation_check.NavigationBusy as exc:
+        raise server_busy() from exc
     except Exception as exc:
         raise HTTPException(
             status_code=422, detail=f"TopologicPy could not build a navigation graph: {exc}"

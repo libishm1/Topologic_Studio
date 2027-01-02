@@ -34,6 +34,8 @@ services:
         value: "8"
       - key: GRAPH_TTL_SECONDS
         value: "3600"
+      # The size limits need no entry: their defaults fit this plan's 512 MB
+      # (topologicpy-web-backend/README.md).
 
 # A faster home, when wanted: a second service in Frankfurt (about 150 ms less
 # per request from the lab than Oregon). Region is fixed at creation, so it

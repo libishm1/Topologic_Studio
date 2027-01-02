@@ -209,6 +209,20 @@ export const api = {
 };
 
 /**
+ * Refuse what the server would not take before sending it. Its limits come with
+ * /api/capabilities, in MiB; a server that names none is asked as it is.
+ * `sent` is a number of bytes, or a text, whose letters may take several.
+ */
+export function fitsServer(sent, most, instead) {
+  const bytes = typeof sent === "string" ? new Blob([sent]).size : sent;
+  const size = (bytes || 0) / 1048576;
+  if (!(most > 0) || size <= most) return;
+  // Rounded up, so that a file just over the limit does not read as the limit.
+  const shown = (Math.ceil(size * 10) / 10).toFixed(1);
+  throw new ApiError(`This is ${shown} MB to send, and the server reads at most ${most} MB. ${instead}`, { status: 413 });
+}
+
+/**
  * Open the fire simulation SSE stream.
  *
  * Returns a handle with `close()`. `EventSource` reconnects automatically on

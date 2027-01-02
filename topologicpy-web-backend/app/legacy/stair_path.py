@@ -1,6 +1,6 @@
 """The path drawn over a server-processed IFC's floors: which stair joins two of them.
 
-Used by ``contract.convert_ifc_to_contract``. Floors and stairs are plain boxes
+Used by ``ifc_contract.convert_ifc_to_contract``. Floors and stairs are plain boxes
 (``minx`` to ``maxy``, ``z``, ``z_min``, ``z_max``), so the rules are tested
 without a geometry kernel.
 """

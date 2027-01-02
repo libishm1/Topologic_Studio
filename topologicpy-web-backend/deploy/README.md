@@ -36,7 +36,8 @@ The CPU is what matters. Free hosts that give a full core:
 Keep one instance (`max_containers=1`, `--max-instances 1`). Graphs live in an
 in-process store, so a second instance would not know the first one's graph ids.
 
-Render still works with this Dockerfile, at 0.1 CPU.
+Render still works with this Dockerfile, at 0.1 CPU. The size limits are set for
+its 512 MB; on a host with more memory, raise them (see `../README.md`).
 
 ## Measuring
 

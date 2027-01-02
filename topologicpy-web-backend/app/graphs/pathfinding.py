@@ -119,59 +119,76 @@ def shortest_path(
     return astar(graph, start, end, weights, blocked)
 
 
+def prepare(
+    graph: NavGraph,
+    end: int,
+    weights: Optional[np.ndarray] = None,
+    blocked: Optional[np.ndarray] = None,
+) -> tuple:
+    """What every search for ``end`` on these weights needs: the CSR rows, the
+    cost of each directed link (infinite where blocked, so that it is never
+    taken) and each node's straight-line distance to ``end``.
+
+    The heuristic must never exceed the true remaining cost. Hazard weighting
+    only ever scales a length up, so straight-line distance stays admissible.
+    """
+    indptr, neighbours, edge_ids = graph.csr()
+    costs = graph.edge_lengths.astype(np.float64) if weights is None else weights
+    if blocked is not None:
+        costs = np.where(blocked, math.inf, costs)
+    points = graph.points.astype(np.float64, copy=False)
+    dx, dy, dz = (points - points[end]).T
+    return indptr, neighbours, costs[edge_ids], np.sqrt(dx * dx + dy * dy + dz * dz).tolist()
+
+
 def astar(
     graph: NavGraph,
     start: int,
     end: int,
     weights: Optional[np.ndarray] = None,
     blocked: Optional[np.ndarray] = None,
+    ready: Optional[tuple] = None,
+    shut: Sequence[int] = (),
+    not_first: Sequence[int] = (),
 ) -> PathResult:
-    """A* with a Euclidean heuristic over the CSR adjacency."""
+    """A* with a Euclidean heuristic over the CSR adjacency.
+
+    ``ready`` is :func:`prepare`'s answer for this ``end``, weights and blocked
+    links, for a caller that searches many times. The route enters no node of
+    ``shut`` and does not leave ``start`` for one of ``not_first``.
+    """
     n = graph.node_count
     if not (0 <= start < n) or not (0 <= end < n):
         return PathResult([], [], math.inf, ENGINE_FAST, False, note="Endpoint out of range.")
     if start == end:
         return PathResult([start], [graph.points[start].tolist()], 0.0, ENGINE_FAST, True)
 
-    indptr, neighbours, edge_ids = graph.csr()
-    if weights is None:
-        weights = graph.edge_lengths.astype(np.float64)
-
-    points = graph.points.astype(np.float64, copy=False)
-    goal = points[end]
-
-    # The heuristic must never exceed the true remaining cost. Hazard weighting
-    # only ever scales a length up, so straight-line distance stays admissible.
-    def heuristic(i: int) -> float:
-        d = points[i] - goal
-        return math.sqrt(float(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))
-
-    dist = np.full(n, math.inf, dtype=np.float64)
-    prev = np.full(n, -1, dtype=np.int64)
-    closed = np.zeros(n, dtype=bool)
+    # Plain lists and floats in the loop: reading a numpy array one number at a
+    # time costs more than the search itself.
+    indptr, neighbours, costs, ahead = ready or prepare(graph, end, weights, blocked)
+    dist = [math.inf] * n
+    prev = [-1] * n
+    closed = bytearray(n)
     dist[start] = 0.0
+    for node in shut:
+        closed[node] = 1
 
-    heap: List[tuple] = [(heuristic(start), start)]
+    heap: List[tuple] = [(ahead[start], start)]
     while heap:
-        _, node = heapq.heappop(heap)
+        node = heapq.heappop(heap)[1]
         if closed[node]:
             continue
         if node == end:
             break
-        closed[node] = True
+        closed[node] = 1
         base = dist[node]
-        for k in range(indptr[node], indptr[node + 1]):
-            nbr = int(neighbours[k])
-            if closed[nbr]:
-                continue
-            eid = int(edge_ids[k])
-            if blocked is not None and blocked[eid]:
-                continue
-            candidate = base + float(weights[eid])
-            if candidate < dist[nbr]:
+        lo, hi = indptr[node], indptr[node + 1]
+        for nbr, cost in zip(neighbours[lo:hi].tolist(), costs[lo:hi].tolist()):
+            candidate = base + cost
+            if candidate < dist[nbr] and not closed[nbr] and not (node == start and nbr in not_first):
                 dist[nbr] = candidate
                 prev[nbr] = node
-                heapq.heappush(heap, (candidate + heuristic(nbr), nbr))
+                heapq.heappush(heap, (candidate + ahead[nbr], nbr))
 
     if not math.isfinite(dist[end]):
         return PathResult([], [], math.inf, ENGINE_FAST, False, note="No route between the two points.")
@@ -179,7 +196,7 @@ def astar(
     path: List[int] = [end]
     cursor = end
     while cursor != start:
-        cursor = int(prev[cursor])
+        cursor = prev[cursor]
         if cursor < 0:
             return PathResult([], [], math.inf, ENGINE_FAST, False, note="Path reconstruction failed.")
         path.append(cursor)
@@ -187,8 +204,8 @@ def astar(
 
     return PathResult(
         node_ids=path,
-        points=[graph.points[i].tolist() for i in path],
-        cost=float(dist[end]),
+        points=graph.points[path].tolist(),
+        cost=dist[end],
         engine=ENGINE_FAST,
         found=True,
     )

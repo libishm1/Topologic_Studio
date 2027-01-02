@@ -35,12 +35,14 @@ RUN python -m compileall -q app /opt/env/lib/python3.12/site-packages/topologicp
 
 EXPOSE 8000
 
-# Fail the build rather than the first request if the geometry kernel is
-# missing: version_info() and one tiny geometry call.
+# Fail the build rather than the first request if the geometry kernel or the IFC
+# reader is missing: version_info(), one tiny geometry call and the import that
+# /upload-ifc makes in its own process.
 RUN python -c "from app.graphs.topologic_engine import version_info; \
 info = version_info(); print(info); \
 from topologicpy.CellComplex import CellComplex; \
 assert CellComplex.Prism(width=1, length=1, height=1, uSides=1, vSides=1, wSides=1) is not None, 'no geometry'; \
+import ifcopenshell.geom; \
 raise SystemExit(0 if info['usable'] else 'topologicpy backend unusable')"
 
 # The API and the native file parsers it calls do not run as root.

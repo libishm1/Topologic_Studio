@@ -48,7 +48,9 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import List, Optional, Tuple
+import threading
+import weakref
+from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
@@ -81,8 +83,9 @@ def _tgraph():
 def available() -> bool:
     try:
         TGraph = _tgraph()
-        # Touch the native backend: a two-node graph is enough to prove it works.
-        return TGraph.ByMeshData([[0, 0, 0], [1, 0, 0]], [[0, 1]]) is not None
+        # The build that routing makes, on two nodes. It is pure Python: what
+        # needs the geometry kernel asks for it itself (navigation_check).
+        return TGraph.ByMeshData([[0, 0, 0], [1, 0, 0]], [[0, 1]], **_plain(TGraph)) is not None
     except Exception:  # pragma: no cover - environment dependent
         return False
 
@@ -138,21 +141,41 @@ def build_topologic_graph(graph: NavGraph):
 
     if graph.node_count == 0 or graph.edge_count == 0:
         raise TopologicUnavailable("Graph has no vertices or edges.")
+    with _build_lock:
+        cached = getattr(graph, "_topologic", None)
+        return _build(graph) if cached is None else cached
+
+
+_build_lock = threading.RLock()
+#: The one stored graph that holds a TGraph: it takes about 6 KB a node, 160 MB
+#: for the Clinic's 25,000, so eight visitors' would not fit the server.
+_holder: Callable[[], Optional[NavGraph]] = lambda: None
+
+
+def forget() -> None:
+    """Drop the TGraph kept. A request still routing on it has its own reference;
+    the next one on that graph builds it again."""
+    with _build_lock:
+        before = _holder()
+        if before is not None:
+            object.__setattr__(before, "_topologic", None)
+
+
+def _build(graph: NavGraph):
+    global _holder
+    forget()
 
     TGraph = _tgraph()
-    # Routing never reads the ontology metadata ByMeshData adds by default;
-    # skipping it makes the build about four times faster (448 ms to 89 ms on
-    # a 2,650-node, 17,018-edge graph).
-    options = {"ontology": False} if _accepts(TGraph.ByMeshData, "ontology") else {}
     built = TGraph.ByMeshData(
         graph.points.astype(float).tolist(),
         graph.edges.astype(int).tolist(),
-        **options,
+        **_plain(TGraph),
     )
     if built is None:
         raise TopologicUnavailable("TGraph.ByMeshData returned None.")
 
     object.__setattr__(graph, "_topologic", built)
+    _holder = weakref.ref(graph)
     return built
 
 
@@ -275,6 +298,14 @@ def topologic_k_shortest_paths(
             )
         )
     return paths
+
+
+def _plain(TGraph) -> dict:
+    """ByMeshData without the ontology metadata it adds by default, which
+    routing never reads: the build is about four times faster (448 ms to 89 ms
+    on a 2,650-node, 17,018-edge graph), and the first one does not load the
+    geometry kernel."""
+    return {"ontology": False} if _accepts(TGraph.ByMeshData, "ontology") else {}
 
 
 def _accepts(function, name: str) -> bool:

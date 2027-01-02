@@ -16,7 +16,7 @@
  */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { api, isGraphGone, legacyApi } from "./lib/api.js";
+import { api, fitsServer, isGraphGone, legacyApi } from "./lib/api.js";
 import { PhaseTimer, formatBytes, formatMs } from "./lib/perf.js";
 import { CONVERTER } from "./lib/fragmentCache.js";
 import { isPhone } from "./lib/hardware.js";
@@ -1488,6 +1488,7 @@ export default function App() {
     try {
       // An example opened from its prepared fragments fetches its IFC now.
       const ifc = file.download ? await file.download() : file;
+      fitsServer(ifc.size, studio.capabilities?.limits?.max_upload_mib, "The cross-check needs the whole file there.");
       const coordination = await viewer.getCoordinationMatrix();
       const result = await onServerGraph((graphId) =>
         api.navigationCheck(ifc, {
@@ -5112,6 +5113,8 @@ export default function App() {
         } catch {
           throw new Error("That file is not valid JSON.");
         }
+        // As it is sent: without the spaces and line breaks of the file.
+        fitsServer(JSON.stringify(parsed), studio.capabilities?.limits?.max_topology_mib, "Export a smaller part of the model.");
         const payload = await legacyApi.uploadTopology(parsed);
         if (!payload?.vertices || !payload?.faces) {
           throw new Error("The backend returned an unexpected topology shape.");
@@ -5127,7 +5130,7 @@ export default function App() {
         setTopologyBusy(false);
       }
     },
-    [reportError, toast],
+    [reportError, studio.capabilities, toast],
   );
 
   const processIfcOnServer = useCallback(
@@ -5135,6 +5138,7 @@ export default function App() {
       setTopologyBusy(true);
       setTopologySelection(null);
       try {
+        fitsServer(ifcFile.size, studio.capabilities?.limits?.max_upload_mib, "Open IFC has no such limit: it runs in the browser.");
         const payload = await legacyApi.uploadIfc(ifcFile, {
           includePath,
           tiltMin: topologyOptions.tiltMin,
@@ -5164,7 +5168,7 @@ export default function App() {
         setTopologyBusy(false);
       }
     },
-    [reportError, toast, topologyOptions],
+    [reportError, studio.capabilities, toast, topologyOptions],
   );
 
   const reprocessTopology = useCallback(() => {

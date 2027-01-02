@@ -4,9 +4,11 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import threading
 import time
 from typing import AsyncIterator, Dict, Iterator, List, Optional
 
+import anyio
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -21,8 +23,10 @@ from ..store import NavGraph, store
 
 router = APIRouter()
 
-#: Fire streams being sent now. Only touched on the event loop.
+#: Fire streams asked for and not yet ended, counted under the lock: a place is
+#: taken in a worker thread and given back on the event loop.
 _streams = 0
+_streams_lock = threading.Lock()
 #: What a stream yields where it should wait for ``delay_ms``.
 _PAUSE = ""
 
@@ -105,9 +109,6 @@ def fire_stream(
             status_code=400,
             detail=f"max_steps times delay_ms may not pass {settings.max_stream_seconds:g} s.",
         )
-    if _streams >= settings.max_streams:
-        raise HTTPException(status_code=503, detail="Too many fire streams are running. Try again.")
-
     start_point = _point(start_x, start_y, start_z)
     end_point = _point(end_x, end_y, end_z)
     component = pathfinding.routable_mask(graph)
@@ -229,33 +230,53 @@ def fire_stream(
 
         yield _sse({"type": "done"})
 
-    return StreamingResponse(
+    # Last, so a place taken is always given back by the response.
+    _take_place()
+    return _FireStream(
         _paced(generate(), delay),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
+def _take_place() -> None:
+    global _streams
+    with _streams_lock:
+        if _streams >= settings.max_streams:
+            raise HTTPException(status_code=503, detail="Too many fire streams are running. Try again.")
+        _streams += 1
+
+
+class _FireStream(StreamingResponse):
+    """One stream's place, from the request to its end. A reader that stops
+    reading holds the send, where the stream itself cannot look at the time, so
+    the whole answer is cut a little past the limit."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        global _streams
+        try:
+            with anyio.move_on_after(settings.max_stream_seconds + 5.0):
+                await super().__call__(scope, receive, send)
+        finally:
+            with _streams_lock:
+                _streams -= 1
+
+
 async def _paced(events: Iterator[str], delay: float) -> AsyncIterator[str]:
     """Send ``events``, waiting on the event loop so a stream holds no thread
     while it sleeps. Ends early past the longest stream allowed."""
-    global _streams
-    _streams += 1
-    try:
-        deadline = time.monotonic() + settings.max_stream_seconds
-        while True:
-            event = await run_in_threadpool(next, events, None)
-            if event is None:
-                return
-            if event is not _PAUSE:
-                yield event
-            elif time.monotonic() > deadline:
-                yield _sse({"type": "done", "note": "Stopped at the longest stream allowed."})
-                return
-            else:
-                await asyncio.sleep(delay)
-    finally:
-        _streams -= 1
+    deadline = time.monotonic() + settings.max_stream_seconds
+    while True:
+        event = await run_in_threadpool(next, events, None)
+        if event is None:
+            return
+        if time.monotonic() > deadline:
+            yield _sse({"type": "done", "note": "Stopped at the longest stream allowed."})
+            return
+        if event is _PAUSE:
+            await asyncio.sleep(delay)
+        else:
+            yield event
 
 
 @router.post("/api/rl/train", response_model=RLResponse, tags=["simulation"])

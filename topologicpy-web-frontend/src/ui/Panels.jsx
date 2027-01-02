@@ -19,6 +19,7 @@ import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowdColours.js";
 import { afterFireText } from "../core/afterFire.js";
+import { crossCheckRoute } from "../core/crossCheckWords.js";
 import { comparisonFacts } from "../core/engineCompare.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
 import { DEFAULT_SETTINGS, PLAN_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state/useStudio.js";
@@ -786,9 +787,7 @@ export function NavigationCheckSection({ studio, onRun }) {
                 ? [
                     [
                       "Route length",
-                      route.found
-                        ? `ours ${route.studio_length?.toFixed(1)} m · its ${route.navigation_length.toFixed(1)} m (${route.ratio?.toFixed(2)}x)`
-                        : "no route on its graph",
+                      crossCheckRoute(route),
                     ],
                   ]
                 : []),

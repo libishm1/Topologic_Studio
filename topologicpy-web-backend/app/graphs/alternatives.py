@@ -46,7 +46,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from ..store import NavGraph
-from .pathfinding import ENGINE_FAST, ENGINE_TOPOLOGICPY, PathResult, astar, shortest_path
+from .pathfinding import ENGINE_FAST, ENGINE_TOPOLOGICPY, PathResult, astar, prepare, shortest_path
 
 METHODS = ("distinct", "yen")
 
@@ -139,7 +139,7 @@ def _distinct(
         graph.points[graph.edges[:, 0]].astype(np.float64)
         + graph.points[graph.edges[:, 1]].astype(np.float64)
     )
-    mid_tree = cKDTree(midpoints)
+    links_near = _links_near(midpoints, separation)
     penalised = base.copy()
     last = first
     deadline = time.perf_counter() + time_budget
@@ -153,8 +153,7 @@ def _distinct(
             notes.append(f"Stopped after {time_budget:g} s with {len(routes)} routes.")
             break
         samples = _samples(np.asarray(last.points, dtype=np.float64), separation / 2.0)
-        near = mid_tree.query_ball_point(samples, r=separation)
-        hit = np.unique(np.fromiter(itertools.chain.from_iterable(near), dtype=np.int64))
+        hit = links_near(samples)
         if len(hit) == 0:
             break
         penalised[hit] *= 1.0 + penalty
@@ -199,12 +198,11 @@ def _yen(graph, start, end, k, engine, base, blocked, time_budget):
     else:
         notes = []
 
-    mask = blocked.copy() if blocked is not None else np.zeros(graph.edge_count, dtype=bool)
-    first = astar(graph, start, end, base, mask)
+    ready = prepare(graph, end, base, blocked)
+    first = astar(graph, start, end, ready=ready)
     if not first.found:
         return [], [first.note or "No route between the two points."]
 
-    indptr, _, edge_ids = graph.csr()
     accepted: List[Tuple[List[int], float]] = [(first.node_ids, first.cost)]
     candidates: list = []
     seen = {tuple(first.node_ids)}
@@ -221,16 +219,10 @@ def _yen(graph, start, end, k, engine, base, blocked, time_budget):
                 timed_out = True
                 break
             root = previous[: i + 1]
-            spur_mask = mask.copy()
             # Leave the root by an edge no accepted path with this root used.
-            for nodes, _ in accepted:
-                if len(nodes) > i + 1 and nodes[: i + 1] == root:
-                    spur_mask[_edges_between(graph, nodes[i], nodes[i + 1])] = True
+            used = {nodes[i + 1] for nodes, _ in accepted if len(nodes) > i + 1 and nodes[: i + 1] == root}
             # Loopless: the spur may not revisit the root.
-            for node in root[:-1]:
-                spur_mask[edge_ids[indptr[node]: indptr[node + 1]]] = True
-
-            spur = astar(graph, previous[i], end, base, spur_mask)
+            spur = astar(graph, previous[i], end, ready=ready, shut=root[:-1], not_first=used)
             if spur.found:
                 total = root[:-1] + spur.node_ids
                 key = tuple(total)
@@ -308,6 +300,32 @@ def _samples(points: np.ndarray, step: float) -> np.ndarray:
         t = np.linspace(0.0, 1.0, n + 1)[1:, None]
         out.append(a + t * (b - a))
     return np.vstack(out)
+
+
+#: Separation (m) above which the links near a route are asked for the other way round.
+_WIDE = 5.0
+
+
+def _links_near(midpoints: np.ndarray, separation: float):
+    """A function from a route's samples to the links whose middle lies within
+    ``separation`` of one of them.
+
+    Each sample's links are the quick question while the lists are short. At a
+    wide separation they overlap almost wholly, 357 MB for one request, so there
+    each link's nearest sample is asked for instead. Both find the same links.
+    """
+    if separation <= _WIDE:
+        tree = cKDTree(midpoints)
+
+        def near(samples):
+            lists = tree.query_ball_point(samples, r=separation)
+            return np.unique(np.fromiter(itertools.chain.from_iterable(lists), dtype=np.int64))
+    else:
+        def near(samples):
+            gap, _ = cKDTree(samples).query(midpoints, distance_upper_bound=np.nextafter(separation, np.inf))
+            return np.flatnonzero(gap <= separation)
+
+    return near
 
 
 def _shared_share(points: np.ndarray, other_samples: np.ndarray, separation: float) -> float:

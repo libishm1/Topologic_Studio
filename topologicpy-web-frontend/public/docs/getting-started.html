@@ -131,7 +131,7 @@
     </dl>
 
     <h3 id="cross-check">Cross-check with TopologicPy</h3>
-    <p><span class="label">Cross-check with TopologicPy</span> builds TopologicPy's own navigation graph from the IFC on the server, an independent estimate of the same space, and reports how much of each graph the other covers: where the two disagree, one of them is wrong about the building. The IFC is uploaded for this, and the server needs topologicpy 0.9.86 or later with IfcOpenShell.</p>
+    <p><span class="label">Cross-check with TopologicPy</span> builds TopologicPy's own navigation graph from the IFC on the server, an independent estimate of the same space, and reports how much of each graph the other covers: where the two disagree, one of them is wrong about the building. The IFC is uploaded for this, up to 15 MB on the public server, which reads one model at a time: while it reads another it answers that it is busy. When only one of the two graphs has a route between your start and exit, the panel says so. The server needs topologicpy 0.9.86 or later with IfcOpenShell.</p>
     <dl>
       <dt class="label">Grid spacing (m)</dt>
       <dd><p>0.5 m by default, 0.25 to 5 m: the spacing of TopologicPy's graph, and also the radius within which a node counts as covered. Match it to the graph's spacing for a fair comparison.</p></dd>
