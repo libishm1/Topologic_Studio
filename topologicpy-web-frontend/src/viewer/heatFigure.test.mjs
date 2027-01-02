@@ -59,3 +59,30 @@ test("single-storey figure keeps width wide enough for legend label and accepts 
   assert.ok(fig.width >= 460);
   assert.match(fig.svg, /Model temperature index \(not physical °C\)/);
 });
+
+test("the panels are the app's storeys, and what they leave out is said", () => {
+  // Two floors, a pit too small to be a storey by its count, and a stair place at 1.5 m.
+  const n = [], storeyOf = [];
+  for (const [level, s] of [[0, 0], [3, 1]]) for (let i = 0; i < 200; i += 1) (n.push((i % 20) * 0.5, level + 0.75, -Math.floor(i / 20) * 0.5), storeyOf.push(s));
+  const pit = n.length / 3;
+  n.push(20, -1.2 + 0.75, 0);
+  storeyOf.push(0);
+  const stair = n.length / 3;
+  n.push(20, 1.5 + 0.75, 0);
+  storeyOf.push(-1);
+  const draw = (hot, given = {}) => heatMapSVG({ nodes: n, edges, temperatures: new Map([[hot, 700], [3, 60]]), ambient: 20, peak: 600, fireNode: hot, ...given });
+  const app = { storeyOf, levels: [0, 3], lift: 0.75 };
+  assert.match(draw(pit, app).svg, /hottest node, 700 °C/);
+  assert.match(draw(pit, app).svg, />fire origin</);
+  const s = draw(stair, app).svg;
+  assert.doesNotMatch(s, /hottest node/, "no cooler place is named as the hottest");
+  assert.match(s, /Not drawn: the hottest place, 700 °C, on a stair or landing, 1\.5 m above storey 1\./);
+  assert.match(s, /Not drawn: the fire's start, on a stair or landing, 1\.5 m above storey 1\./);
+  assert.match(s, /1 of 402 places are on stairs or landings and are not drawn\./);
+  // As hot on the floor as on the stair, which a room with one gas temperature has: the place that is drawn is named.
+  const level = heatMapSVG({ nodes: n.slice(stair * 3).concat(n.slice(0, stair * 3)), edges, temperatures: new Map([[0, 700], [1, 700]]), ambient: 20, peak: 600, fireNode: 1, ...app, storeyOf: [-1, ...storeyOf.slice(0, stair)] }).svg;
+  assert.match(level, /hottest node, 700 °C/);
+  assert.doesNotMatch(level, /Not drawn: the hottest place/);
+  // Without the app's storeys a place outside the guessed ones is not passed over either.
+  assert.match(draw(pit).svg, /Not drawn: the hottest place, 700 °C/);
+});

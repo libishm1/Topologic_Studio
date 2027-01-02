@@ -153,7 +153,7 @@
       <li><span class="label">Gases:</span> CO, CO₂ or O₂.</li>
       <li><span class="label">Tenability index:</span> the largest share of a limit a node has reached, over its gas temperature, its visibility, and the asphyxiant and heat doses of ISO 13571 against a fractional effective dose of 0.3, so that 1 means untenable.</li>
     </ul>
-    <p>The smoke the solver carries (its soot) is drawn as a grey cloud, faint in the heat view and full in the smoke view. The run card says whether embers are on, and how many were thrown and how many spot fires they lit.</p>
+    <p>The smoke the solver carries (its soot) is drawn as a grey cloud, faint in the heat view and full in the smoke view. While heat, gases or tenability is shown, a door that is still cold has the cold floor's blue, since the doors' own amber is a colour of the heat scale. The run card says whether embers are on, and how many were thrown and how many spot fires they lit.</p>
 
     <h2 id="doors">Doors, windows and ducts</h2>
     <p><span class="label">Doors</span> can be open, closed, as built or random. As built closes the doors the model says close themselves: <code>Pset_DoorCommon.SelfClosing</code>, or a fire rating whose EN 13501-2 class carries the self-closing mark -C (14 of the Vienna model's 81 doors, rated EI2 30-C or EI2 30-C-Sm). Random closes a share of the doors chosen with a seed, so a run can be repeated and compared with another seed: <span class="label">Closed (%)</span> sets the share, 50 % by default, and <span class="label">Seed</span> picks the doors (1 by default), the same seed closing the same doors.</p>

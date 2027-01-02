@@ -72,7 +72,8 @@ import { CLOUD_URL, describeInCloud, describeOnDevice, onDeviceStatus } from "./
 import { humanToken } from "./lib/turnstile.js";
 import { LoadPanel, ResultsPanel, RunPanel } from "./ui/WorkflowPanels.jsx";
 import { PREVIEW_PRESET, WORKFLOW_TABS, hiddenSettingsPatch, pickAutoPoints, resolveWorkflowTab, solverOptionsWithRun } from "./core/workflowMode.js";
-import { SECTION_ABOVE_FLOOR } from "./viewer/sectionConstants.js";
+import { anyWarm, warmPlaces } from "./viewer/nodeColours.js";
+import { storeyCut } from "./viewer/sectionConstants.js";
 import { Stepper } from "./ui/Stepper.jsx";
 import { TopologyPanel } from "./ui/TopologyPanel.jsx";
 import { Viewport } from "./ui/Viewport.jsx";
@@ -292,7 +293,7 @@ export default function App() {
   // outlive any single render, and must not be re-created when the callback
   // identity changes mid-simulation.
   const burningRef = useRef(new Set());
-  const temperatureRef = useRef(new Map());
+  const temperatureRef = useRef(null);
   const [tab, setTabState] = useState("load");
   const setTab = useCallback((next) => setTabState(resolveWorkflowTab(next)), []);
   const [panelOpen, setPanelOpen] = useState(true);
@@ -568,10 +569,8 @@ export default function App() {
     if (view.kind === "smoke") viewer.setSmoke(frame.vis);
     else if (view.kind === "levels") viewer.setNodeLevels(view.levels(frame, view.key === "tenability" ? tenabilityOf(run, k) : null));
     else {
-      const temperatures = new Map();
-      for (let i = 0; i < frame.T.length; i += 1) if (frame.T[i] > 21) temperatures.set(i, frame.T[i]);
       // On the fixed ramp, or one fitted to the run (drawing only).
-      viewer.setTemperatures(temperatures, { peak: view.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK });
+      viewer.setTemperatures(frame.T, { peak: view.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK });
     }
   }, [tenabilityOf]);
 
@@ -833,6 +832,12 @@ export default function App() {
               ...geometry.doors,
               ...(geometry.obstacles || []),
             ]);
+            // The first view was of the whole model; one object left far away made the building a dot in it.
+            const past = viewer.farObjects();
+            if (past) {
+              viewer.fitToModel();
+              toast(`Something in the file lies about ${past >= 1000 ? `${(past / 1000).toFixed(1)} km` : `${Math.round(past)} m`} from the building. The view shows the building only.`, { variant: "info", ttl: 8000 });
+            }
             setLevels(floorLevels(geometry.floors, settings.upAxis, { stairs: geometry.stairs }));
             return geometry;
           })
@@ -1127,13 +1132,13 @@ export default function App() {
       endFireStart();
       studio.setFire({ running: false, step: 0, model: null });
       burningRef.current = new Set();
-      temperatureRef.current = new Map();
+      temperatureRef.current = null;
       studio.setRl({ busy: false, path: null, reachedExit: false, result: null });
       viewer.setPath(null);
       viewer.setPath(null, { dynamic: true });
       viewer.setRoutes(null);
 
-      viewer.setGraph(response.nodes, response.edges, response.kinds);
+      viewer.setGraph(response.nodes, response.edges, response.kinds, { spacing: response.spacing, agentHeight: response.agentHeight });
       colours.set(null);
       viewer.setGraphVisible(settings.showGraph);
 
@@ -2731,7 +2736,7 @@ export default function App() {
     }
 
     burningRef.current = new Set();
-    temperatureRef.current = new Map();
+    temperatureRef.current = null;
     studio.setFire((current) => ({
       running: true,
       step: 0,
@@ -2776,15 +2781,11 @@ export default function App() {
             viewer?.setBurningNodes(burning);
             colours.set("fire");
           } else if (message.type === "temperature_step") {
-            const temperatures = temperatureRef.current;
-            temperatures.clear();
-            for (const [key, value] of Object.entries(message.temperatures || {})) {
-              temperatures.set(Number(key), value);
-            }
+            temperatureRef.current = message.values;
             studio.setFire((current) => ({ ...current, step: message.step }));
             const frame = combustion?.frames[message.step];
             if (frame) paintCombustion(viewer, combustion, message.step);
-            else viewer?.setTemperatures(temperatures, fireModel === "zone" || combustion ? { peak: ZONE_COLOUR_PEAK } : undefined);
+            else viewer?.setTemperatures(message.values, { cents: true, ...(fireModel === "zone" || combustion ? { peak: ZONE_COLOUR_PEAK } : {}) });
             if (combustion) viewer?.setParticles(frame?.particles || null);
             colours.set("fire");
           } else if (message.type === "path_update") {
@@ -3724,10 +3725,11 @@ export default function App() {
       const temperatures = new Map();
       if (frame?.T) for (let i = 0; i < frame.T.length; i += 1) if (frame.T[i] > 21) temperatures.set(i, frame.T[i]);
       if (temperatures.size) heat = { temperatures, ambient: 20, peak: showRef.current?.fit ? fittedHeatPeak(runHotGas(run)) : ZONE_COLOUR_PEAK };
-    } else if (temperatureRef.current?.size) {
-      heat = { temperatures: new Map(temperatureRef.current), ambient: 20, ...(fire.model === "zone" ? { peak: ZONE_COLOUR_PEAK } : {}) };
+    } else if (temperatureRef.current && anyWarm(temperatureRef.current)) {
+      heat = { temperatures: warmPlaces(temperatureRef.current, { cents: true }), ambient: 20, ...(fire.model === "zone" ? { peak: ZONE_COLOUR_PEAK } : {}) };
     }
-    const figure = viewerRef.current?.heatFigure(caption, { measureLabel, heat, title, fireNode });
+    // The panels are the app's storeys, so no floor is left out of the figure.
+    const figure = viewerRef.current?.heatFigure(caption, { measureLabel, heat, title, fireNode, ...(graph ? { storeyOf: storeysOf(graph, levels), levels: levels.slice().sort((a, b) => a - b), lift: graph.agentHeight || 0 } : {}) });
     if (!figure) {
       const ran = Boolean((run?.frames?.length && run.graph?.nodes === graph?.nodes) || fire.step > 0);
       toast(
@@ -3739,7 +3741,7 @@ export default function App() {
       return null;
     }
     return figure;
-  }, [file?.name, fire.model, fire.step, graph, points.fire, settings, toast]);
+  }, [file?.name, fire.model, fire.step, graph, levels, points.fire, settings, toast]);
 
   const exportHeatSvg = useCallback(() => {
     const figure = buildHeatFigure();
@@ -5249,6 +5251,9 @@ export default function App() {
 
   // ----------------------------------------------------------------- legend
 
+  // A fire layer draws a cold door as cold floor, since the doors' amber is a
+  // colour of the heat scale; the smoke view's scale is grey, and it keeps them.
+  const doorsMarked = graphColours !== "fire" || (isFlamescapes(fire.model) && settings.flamescapesShow === "smoke");
   const legend = useMemo(() => {
     const items = [];
     // The deadline map recolours every link, so the graph's own colours are
@@ -5258,7 +5263,7 @@ export default function App() {
       if (graph.stats.stair_nodes) {
         items.push({ label: "Stairs", color: "var(--viz-stair)" });
       }
-      if (graph.stats.door_nodes) {
+      if (graph.stats.door_nodes && doorsMarked) {
         items.push({ label: "Doors", color: "var(--viz-door)" });
       }
       if (graph.stats.lift_nodes) {
@@ -5272,7 +5277,7 @@ export default function App() {
     if (points.start) items.push({ label: "Start", color: "var(--viz-start)", dot: true });
     if (points.exit) items.push({ label: "Exit", color: "var(--viz-exit)", dot: true });
     if (graph && exits?.final.length) {
-      items.push({ label: exits.finalSource ? "Exits out of the building (rings)" : "Exit doors (rings)", color: "var(--viz-exit)" });
+      items.push({ label: exits.finalSource ? "Exits out of the building (rings)" : "Exit doors (rings)", color: graphColours ? "var(--text-primary)" : "var(--viz-exit)" });
     }
     if (points.fire) items.push({ label: "Fire origin (spike)", color: "var(--viz-fire)", dot: true });
     // As drawn: with their switches and a Flamescapes model (core/suppressionView.js).
@@ -5314,6 +5319,7 @@ export default function App() {
     forecastPlan.result,
     planRoutesShown,
     graphColours,
+    doorsMarked,
     fire.model,
     settings.sprinklers,
     sprinklerPlan?.heads?.length,
@@ -5499,7 +5505,8 @@ export default function App() {
             onSection={(index) => {
               setSection(index);
               const viewer = viewerRef.current;
-              viewer?.setSectionHeight(index === null ? null : levels[index] + SECTION_ABOVE_FLOOR);
+              const cut = index === null ? { height: null } : storeyCut(levels, index);
+              viewer?.setSectionHeight(cut.height, cut);
               // A cut is read in solid: ghosted, the cut walls show no section.
               if (index !== null && settings.modelAppearance !== "solid") setSettings({ modelAppearance: "solid" });
             }}

@@ -432,16 +432,16 @@ describe("jabi-2026-11-25", () => {
 
   test('J3 ("that grid with the X\'s, it just looked disjointed"): drawn edges omit diagonals while routing keeps them', async () => {
     const vmSrc = fs.readFileSync(path.join(SRC, "viewer/ViewerManager.js"), "utf8");
-    const fnMatch = vmSrc.match(/export function diagonalLinks\(nodes, edges, kinds\) \{[\s\S]*?\r?\n\}/);
+    const fnMatch = vmSrc.match(/export function diagonalLinks\(nodes, edges, kinds, spacing = null\) \{[\s\S]*?\r?\n\}/);
     assert.ok(fnMatch, "ViewerManager.js must export diagonalLinks");
-    assert.match(vmSrc, /const hidden = diagonalLinks\(nodes, edges, kinds\);/, "ViewerManager.setGraph must call diagonalLinks");
+    assert.match(vmSrc, /const hidden = diagonalLinks\(nodes, edges, kinds, spacing\);/, "ViewerManager.setGraph must call diagonalLinks");
     assert.match(vmSrc, /hidden\[e\]\s*\?\s*a\s*:\s*edges\[e \* 2 \+ 1\]/, "ViewerManager.setGraph must collapse hidden diagonal links to zero length when drawing");
     const diagonalLinks = new Function(`${fnMatch[0].replace(/^export /, "")}\nreturn diagonalLinks;`)();
 
     // Synthetic 5 m x 5 m square lattice (8-connected): routing uses diagonals, drawn set has zero diagonals.
     const floor = rectY(0, 0, 5, 5, 0, { itemId: 1, type: "IFCSLAB", predefinedType: "FLOOR" });
     const g = buildLatticeGraph({ floors: [floor], upAxis: "y", spacing: 0.5, agentHeight: 0.75 });
-    const hidden = diagonalLinks(g.points, g.edges, g.kinds);
+    const hidden = diagonalLinks(g.points, g.edges, g.kinds, g.spacing);
     const m = g.edges.length / 2;
     let drawnDiagonals = 0;
     let hiddenDiagonals = 0;
@@ -474,7 +474,7 @@ describe("jabi-2026-11-25", () => {
 
     // Real Duplex model: zero diagonal floor links remain in the drawn set.
     const { graph: dup } = await buildExample("duplex-apartment.ifc");
-    const dupHidden = diagonalLinks(dup.points, dup.edges, dup.kinds);
+    const dupHidden = diagonalLinks(dup.points, dup.edges, dup.kinds, dup.spacing);
     let dupHiddenCount = 0;
     let dupDrawnDiag = 0;
     const step = dup.spacing;

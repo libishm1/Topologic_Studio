@@ -3,6 +3,8 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
+import { fitSphere } from "./fitSphere.js";
+
 // Plural keys in parents object (TopologicPy export)
 const PARENTS_LEVEL_ORDER = [
   "cellComplexes",
@@ -688,20 +690,12 @@ export default function TopologyViewer({
     const vertexById = vertexByIdRef.current;
     if (!camera || !vertexById || vertexById.size === 0) return;
 
-    const xs = [];
-    const ys = [];
-    const zs = [];
-    vertexById.forEach((v) => {
-      xs.push(v.x);
-      ys.push(v.y);
-      zs.push(v.z);
-    });
-    const center = new THREE.Vector3(
-      (Math.min(...xs) + Math.max(...xs)) / 2,
-      (Math.min(...ys) + Math.max(...ys)) / 2,
-      (Math.min(...zs) + Math.max(...zs)) / 2
-    );
-    camera.position.set(center.x + 5, center.y + 5, center.z + 5);
+    const box = new THREE.Box3();
+    vertexById.forEach((v) => box.expandByPoint(new THREE.Vector3(v.x, v.y, v.z)));
+    const { center, distance, far } = fitSphere(box, camera.fov, camera.aspect);
+    camera.position.copy(center).addScaledVector(new THREE.Vector3(1, 1, 1).normalize(), distance);
+    camera.far = far;
+    camera.updateProjectionMatrix();
     camera.lookAt(center);
     if (controls) {
       controls.target.copy(center);

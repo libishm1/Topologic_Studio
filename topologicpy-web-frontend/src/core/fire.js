@@ -219,9 +219,18 @@ export function runFire(graph, opts, { onMessage, onDone } = {}) {
       return;
     }
     if (heat) {
-      const temperatures = {};
-      for (let i = 0; i < value.length; i += 1) if (value[i] > 21) temperatures[i] = Math.round(value[i] * 100) / 100;
-      onMessage?.({ type: "temperature_step", step, temperatures });
+      onMessage?.({
+        type: "temperature_step",
+        step,
+        // The step's own array, one value a node: the page colours from it.
+        values: value,
+        // As the server sends them, made only when read: on a large graph the copy took longer than the colouring.
+        get temperatures() {
+          const temperatures = {};
+          for (let i = 0; i < value.length; i += 1) if (value[i] > 21) temperatures[i] = Math.round(value[i] * 100) / 100;
+          return temperatures;
+        },
+      });
       if (routing && step - lastRecompute >= interval) {
         lastRecompute = step;
         let blocked = walls ? Uint8Array.from(walls) : null;

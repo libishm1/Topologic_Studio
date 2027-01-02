@@ -29,7 +29,7 @@ export function recordView(viewer, { width, fps, maxSeconds, onTick = null } = r
   frame.height = h;
   const ctx = frame.getContext("2d", { willReadFrequently: true });
   const t0 = performance.now();
-  let last = -Infinity, frames = 0, encoded = 0, stopped = false;
+  let first = null, last = -Infinity, frames = 0, encoded = 0, stopped = false;
   let finish = null;
   const done = new Promise((resolve, reject) => {
     finish = { resolve, reject };
@@ -40,7 +40,7 @@ export function recordView(viewer, { width, fps, maxSeconds, onTick = null } = r
       onTick?.({ seconds: (performance.now() - t0) / 1000, frames, encoded, stopped });
     } else if (event.data.type === "done") {
       worker.terminate();
-      finish.resolve({ blob: new Blob([event.data.bytes], { type: "image/gif" }), frames: event.data.frames, seconds: frames / fps });
+      finish.resolve({ blob: new Blob([event.data.bytes], { type: "image/gif" }), frames: event.data.frames, seconds: first === null ? 0 : (last - first) / 1000 });
     }
   };
   worker.onerror = (event) => {
@@ -52,9 +52,11 @@ export function recordView(viewer, { width, fps, maxSeconds, onTick = null } = r
     const now = performance.now();
     if (stopped || now - last < 1000 / fps - 2) return;
     last = now;
+    first ??= now;
     ctx.drawImage(source, 0, 0, w, h);
     const { data } = ctx.getImageData(0, 0, w, h);
-    worker.postMessage({ type: "frame", data: data.buffer, width: w, height: h }, [data.buffer]);
+    // When it was drawn, so the GIF shows it as long as the screen did: a busy view draws fewer frames than asked.
+    worker.postMessage({ type: "frame", at: now - first, data: data.buffer, width: w, height: h }, [data.buffer]);
     frames += 1;
     if ((now - t0) / 1000 >= maxSeconds) stop();
   };
