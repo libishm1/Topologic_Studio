@@ -18,6 +18,7 @@
  * the deadline map goes back as a transferable buffer.
  */
 import { buildForecast, planWithForecast } from "../core/forecast.js";
+import { beyondForecast } from "../core/beyondForecast.js";
 import { doseDeadline, doseDeadlineMap, escapeDeadlines } from "../core/deadline.js";
 import { buildRoomGraph } from "../core/rooms.js";
 import { GROWTH, buildZoneForecast, fireRoomOf, roomTemperatureFrames, simulateRooms } from "../core/zone.js";
@@ -104,15 +105,20 @@ self.onmessage = (event) => {
       forecast = buildForecast(graph, { model, seed, steps, dt: secondsPerStep, threshold, blocked });
     }
     const tForecast = performance.now();
-    const plan = planWithForecast(graph, { start, exits, forecast, depart, speed, blocked });
+    // Doses count from ignition: what is breathed waiting at the start, then on the walk.
+    const standFrom = 0;
+    const plan = planWithForecast(graph, { start, exits, forecast, depart, speed, blocked, standFrom, limit });
     const hard = escapeDeadlines(graph, { exits, untenable: forecast.closes, speed, blocked })[start];
-    const leaveBy = doseDeadline(graph, start, { exits, forecast, limit, speed, blocked, tolerance: 0.1 });
+    const leaveBy = doseDeadline(graph, start, { exits, forecast, limit, speed, blocked, tolerance: 0.1, standFrom });
     const tPlan = performance.now();
-    const map = withMap ? doseDeadlineMap(graph, { exits, forecast, limit, speed, blocked }) : null;
+    const map = withMap ? doseDeadlineMap(graph, { exits, forecast, limit, speed, blocked, standFrom }) : null;
     // A second map with the exit nearest the fire blocked, for the
     // performance check's sensitivity case (SFEG 2025 test 5), when asked.
     const cut = withMap && blockNearExit && exits.length > 1 ? withoutNearestExit(graph.nodes, exits, seed) : null;
-    const mapBlocked = cut?.rest.length ? doseDeadlineMap(graph, { exits: cut.rest, forecast, limit, speed, blocked }) : null;
+    const mapBlocked = cut?.rest.length ? doseDeadlineMap(graph, { exits: cut.rest, forecast, limit, speed, blocked, standFrom }) : null;
+    // For the performance check: which deadlines the fire sets, and which only the forecast's end does.
+    const beyondOf = (m, to) => (m ? beyondForecast(graph, { exits: to, forecast, limit, speed, blocked, standFrom, step: m.step, deadline: m.deadline }) : null);
+    const beyond = beyondOf(map, exits), beyondBlocked = beyondOf(mapBlocked, cut?.rest);
     const tMap = performance.now();
     const result = {
       model,
@@ -126,10 +132,13 @@ self.onmessage = (event) => {
       leastDose: plan.leastDose,
       front: plan.front,
       truncated: plan.truncated,
+      unsure: plan.unsure,
       labels: plan.labels,
       snapshot: plan.snapshot,
       deadlines: map?.deadline ?? null,
       mapStep: map?.step ?? null,
+      beyond,
+      beyondBlocked,
       zone: zoneSummary,
       coverage,
       detection,
@@ -146,6 +155,7 @@ self.onmessage = (event) => {
     const transfers = [];
     if (map) transfers.push(map.deadline.buffer);
     if (mapBlocked) transfers.push(mapBlocked.deadline.buffer);
+    for (const b of [beyond, beyondBlocked]) if (b) transfers.push(b.latest.buffer, b.walk.buffer);
     self.postMessage({ id, ok: true, result }, transfers);
   } catch (error) {
     // Typed when it is running out of memory (core/memoryNotice.js), so the page can offer to clear its caches.

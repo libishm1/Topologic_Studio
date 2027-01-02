@@ -16,7 +16,7 @@
  *   (Albert, Jeong and Barabasi 2000); as a building manager's test of a
  *   floor's exits, "redundant alone, critical together", it is Poux's (2026).
  * - The common path (the walk before a second, separate way out opens: the
- *   Gromov product of the walks to the two nearest exits), with dead-end
+ *   Gromov product of the walks to two exits, for the best pair), with dead-end
  *   corridors told from rooms by their IfcSpace names, against IBC 2021
  *   1020.5 for corridors and Table 1006.2.1 for rooms.
  * - Doors no way out can do without: each door shut in turn, on the graph of
@@ -53,8 +53,12 @@ const CUT_OFF = 0.8;
 const SLIVER_M2 = 1;
 /** Floor in no room is reported behind a door from this much (m²): less is a threshold or a gap between spaces. */
 const FLOOR_ONLY_M2 = 5;
-/** Spaces whose names say they are circulation: their one-way floor is a dead-end corridor, not a room's common path. */
-export const CIRCULATION_NAME = /\b(corridor|corr|hallway|circulation|passage|passageway|lobby|foyer|vestibule|gallery|concourse|walkway|landing|egress|flur|korridor|gang|couloir|pasillo)\b/i;
+/**
+ * Spaces whose names say they are circulation: their one-way floor is a dead-end corridor, not a room's common path.
+ * By whole words in any alphabet, and by the end of a compound (Fluchtflur, Laubengang); the Arabic words are
+ * corridor, lobby, foyer and gallery, with or without the article.
+ */
+export const CIRCULATION_NAME = /(?<!\p{L})(?:corridor|corr|hallway|circulation|passage|passageway|lobby|foyer|vestibule|gallery|concourse|walkway|landing|egress|flur|korr?idor|gang|couloir|pasillo|corridoio|corredor|(?:ال)?(?:ممر|ممرات|رده[ةه]|بهو|رواق))(?!\p{L})|\p{L}(?:flur|(?<!waren(?:ein|aus))gang|korridor|corridor|hallway)(?!\p{L})/iu;
 
 /** A binary min-heap of (key, value) pairs in typed arrays, growing as needed. */
 class MinHeap {
@@ -179,23 +183,33 @@ export function roomsOfNodes(graph, rooms) {
   return out;
 }
 
-/** A name that says what a room is (a word of three letters or more), as against a code such as "A101". */
-const SAYS_WHAT = /[a-z]{3,}/i;
+/** A name that says what a room is (a word of three letters or more, in any alphabet), as against a code such as "A101". */
+const SAYS_WHAT = /\p{L}{3,}/u;
+/** Long and narrow, but never a corridor: a balcony, a shaft, a store, a row of toilets. */
+const NOT_CIRCULATION = /toilet|restroom|washroom|washing(?!ton)|shower|bath|dusche|waschr|(?<!\p{L})wcs?(?!\p{L})|bad(?!\p{L})|badezimmer|büro|office|storage|(?<!\p{L})store(?!y)|lager|abstell|closet|trash|refuse|müll|balkon|balcony|loggia|terra(?:ce|sse)|schacht|shaft/iu;
+/** Words beside those that leave it open ("Office hall", "WC entry"): then the shape decides, as for any other name. */
+const PERHAPS = /(?<!\p{L})(?:hall|entry|entrance|vest|aisle|access)(?!\p{L})|vorraum|diele/iu;
+/** A name without its codes, its letters whole: "00_Corridor" is a corridor. */
+const words = (name) => (name || "").normalize("NFC").replace(/[_\d]+/g, " ");
 
 /**
- * Whether a room is circulation: by its name; or, where its name says
- * nothing, long and narrow (at least 3 to 1, at most 3 m wide), or by Poux's
- * (2026) rule, the storey's largest space, one an exit opens from, or one
- * with four doors or more (`facts`: {doors, exit, largest}).
+ * What makes a room circulation: its "name"; or, unless its name says it is
+ * something else, its "shape", long and narrow (at least 3 to 1, at most 3 m
+ * wide); or, where its name says nothing, Poux's (2026) "rule": the storey's
+ * largest space, one an exit opens from, or one with four doors or more
+ * (`facts`: {doors, exit, largest}). Null for a room.
  */
-export function isCirculation(room, facts = null) {
-  if (!room) return false;
-  if (room.name && CIRCULATION_NAME.test(room.name)) return true;
+export function circulationBy(room, facts = null) {
+  if (!room) return null;
+  const name = words(room.name);
+  if (CIRCULATION_NAME.test(name)) return "name";
+  if (NOT_CIRCULATION.test(name) && !PERHAPS.test(name)) return null;
   const half = room.rect?.half;
-  if (half && half[1] > 0 && half[0] / half[1] >= 3 && 2 * half[1] <= 3) return true;
-  if (room.name && SAYS_WHAT.test(room.name.replace(/\d+/g, " "))) return false;
-  return Boolean(facts && (facts.largest || facts.exit || facts.doors >= 4));
+  if (half && half[1] > 0 && half[0] / half[1] >= 3 && 2 * half[1] <= 3) return "shape";
+  if (SAYS_WHAT.test(name)) return null;
+  return facts && (facts.largest || facts.exit || facts.doors >= 4) ? "rule" : null;
 }
+export const isCirculation = (room, facts = null) => circulationBy(room, facts) !== null;
 
 /**
  * The exits, grouped: exit doors within MERGE_M on one storey are one exit,
@@ -245,11 +259,13 @@ export function prepareEgress(graph, { exits = [], levels = [], useWalls = true,
       if (id.startsWith("stair ")) g = stairOf(Number(id.slice(6)));
       else {
         const x = P[v * 3 + h0], y = P[v * 3 + h1];
-        g = groups.findIndex((q) => q.kind === "door" && q.storeys.has(s) && Math.hypot(q.x - x, q.y - y) < MERGE_M);
+        // A ramp is one exit, however wide its head.
+        const ramp = id.startsWith("ramp ") ? id : null;
+        g = groups.findIndex((q) => q.kind === "door" && q.storeys.has(s) && ((ramp && q.ramp === ramp) || Math.hypot(q.x - x, q.y - y) < MERGE_M));
         if (g < 0) {
           doors += 1;
           g = groups.length;
-          groups.push({ kind: "door", nodes: [], storeys: new Set([s]), x, y, label: null });
+          groups.push({ kind: "door", nodes: [], storeys: new Set([s]), x, y, label: null, ...(ramp ? { ramp } : {}) });
         }
       }
       groups[g].nodes.push(v);
@@ -445,6 +461,8 @@ export function contours(base, dist, { step = 5 } = {}) {
   const half = (graph.spacing || 0.5) * 0.45;
   const out = [];
   for (let e = 0; e < E.length / 2; e += 1) {
+    // The two sides of a wall are far apart to walk: a link through it would draw a dash along the wall.
+    if (base.blocked && base.blocked[e]) continue;
     const a = E[e * 2], b = E[e * 2 + 1];
     const da = dist[a], db = dist[b];
     if (!Number.isFinite(da) || !Number.isFinite(db) || Math.floor(da / step) === Math.floor(db / step)) continue;
@@ -535,9 +553,11 @@ export function exitSweep(base, { limit = Infinity, rounds = 6, onProgress = nul
 
 /**
  * The walk before a second, separate way out opens, at every node: with dA
- * and dB the walks to the two nearest exits and dAB the walk between them,
- * (dA + dB - dAB) / 2 (the Gromov product). A node that reaches one exit only
- * is all common path. One field per exit; null past `maxExits`.
+ * and dB the walks to two exits and dAB the walk between them,
+ * (dA + dB - dAB) / 2 (the Gromov product), the least over every pair of exits
+ * the node reaches: the code asks for a way to any two, and the two nearest may
+ * both be at one end of a corridor. A node that reaches one exit only is all
+ * common path. One field per exit; null past `maxExits`.
  */
 export function commonPaths(base, { maxExits = 40 } = {}) {
   const live = base.groups.map((_, g) => g).filter((g) => base.groups[g].nodes.length);
@@ -569,24 +589,23 @@ export function commonPaths(base, { maxExits = 40 } = {}) {
   }
   const n = base.n;
   const out = new Float64Array(n).fill(Infinity);
+  const reached = new Int32Array(m);
   for (let v = 0; v < n; v += 1) {
-    let a = -1, b = -1;
+    let k = 0, least = Infinity;
     for (let i = 0; i < m; i += 1) {
-      const d = fields[i][v];
-      if (!Number.isFinite(d)) continue;
-      if (a < 0 || d < fields[a][v]) {
-        b = a;
-        a = i;
-      } else if (b < 0 || d < fields[b][v]) b = i;
+      if (!Number.isFinite(fields[i][v])) continue;
+      reached[k++] = i;
+      least = Math.min(least, fields[i][v]);
     }
-    if (a < 0) continue;
-    if (b < 0) {
-      out[v] = fields[a][v];
-      continue;
-    }
+    if (!k) continue;
     const sv = storeyOf[v];
-    const between = sv >= 0 && sv < S ? betweenByStorey[(sv * m + a) * m + b] : betweenAny[a * m + b];
-    out[v] = Number.isFinite(between) ? Math.max(0, (fields[a][v] + fields[b][v] - between) / 2) : fields[a][v];
+    const between = sv >= 0 && sv < S ? betweenByStorey : betweenAny, at = sv >= 0 && sv < S ? sv * m : 0;
+    for (let x = 0; x < k; x += 1) for (let y = x + 1; y < k; y += 1) {
+      const a = reached[x], b = reached[y];
+      const apart = between[(at + a) * m + b];
+      if (Number.isFinite(apart)) least = Math.min(least, Math.max(0, (fields[a][v] + fields[b][v] - apart) / 2));
+    }
+    out[v] = least;
   }
   return out;
 }
@@ -597,7 +616,10 @@ export function commonPaths(base, { maxExits = 40 } = {}) {
  * corridor, its length the longest common path in it (the walk back to where
  * two ways open), its tip there, its mouth where it is shortest, and its
  * least width (`widthAt`, m a node). Rooms take their longest common path,
- * against Table 1006.2.1 by their occupant load.
+ * against Table 1006.2.1 by their occupant load. `judged`: whether any floor
+ * lies in a room, so that a corridor or a room could be told at all; `bare`:
+ * the longest one-way walk on covered floor in no room, FLOOR_ONLY_M2 of it or
+ * more, against both limits.
  */
 export function deadEnds(base, common, { sprinklered = false, widthAt = null, occupantArea = 9 } = {}) {
   const { n, roomOf, rooms, indptr, neighbours, edgeIds, blocked, storeyOf, kinds, graph, lengths, outdoor } = base;
@@ -693,13 +715,40 @@ export function deadEnds(base, common, { sprinklered = false, widthAt = null, oc
     return { room: r, name: rooms[r]?.name || null, length, limit: lim, occupants: load, at: [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], over: length > lim, near: length <= lim && length >= lim * (1 - NEAR_LIMIT) };
   });
   roomList.sort((a, b) => b.length - a.length);
+  // One-way floor in no room: whether it is a corridor or a room cannot be told, so its longest walk stands against both limits.
+  // Floor open to the sky is left out: a patio, a terrace or a roof is neither.
+  let bare = null;
+  const inNoRoom = (v) => oneWay[v] && !outdoor[v] && !graph.openAir?.[v] && roomOf[v] < 0 && storeyOf[v] >= 0;
+  for (let v = 0; v < n; v += 1) {
+    if (seen[v] || !inNoRoom(v) || !Number.isFinite(depth[v])) continue;
+    const piece = [v];
+    seen[v] = 1;
+    let area = 0, tip = v;
+    for (let i = 0; i < piece.length; i += 1) {
+      const u = piece[i];
+      area += nodeAreaWeight(graph, u) * (graph.spacing || 0.5) ** 2;
+      if (depth[u] > depth[tip]) tip = u;
+      for (let k = indptr[u]; k < indptr[u + 1]; k += 1) {
+        const w = neighbours[k];
+        if (seen[w] || !inNoRoom(w) || storeyOf[w] !== storeyOf[u] || (blocked && blocked[edgeIds[k]])) continue;
+        seen[w] = 1;
+        piece.push(w);
+      }
+    }
+    if (area >= FLOOR_ONLY_M2 && (!bare || depth[tip] > bare.length)) bare = { length: depth[tip], at: [P[tip * 3], P[tip * 3 + 1], P[tip * 3 + 2]], area };
+  }
+  if (bare) {
+    bare.room = sprinklered ? COMMON_PATH_LIMIT.sprinklered : COMMON_PATH_LIMIT.few;
+    bare.few = sprinklered ? null : COMMON_PATH_LIMIT.fewOccupants; // the longer room limit is for this many people at most
+    bare.status = bare.length > Math.max(limit, bare.room) ? "past both" : bare.length <= limit ? "within both" : "cannot tell";
+  }
   let ways = 0, floor = 0;
   for (let v = 0; v < n; v += 1) {
     if (storeyOf[v] < 0 || kinds[v] === KIND_DOOR || outdoor[v] || !Number.isFinite(common[v])) continue;
     floor += 1;
     if (oneWay[v]) ways += 1;
   }
-  return { corridors, rooms: roomList, limit, oneWayShare: floor ? ways / floor : 0, depth };
+  return { corridors, rooms: roomList, spaces: rooms.length, judged: roomOf.some((r) => r >= 0), bare, limit, oneWayShare: floor ? ways / floor : 0, depth };
 }
 
 /**

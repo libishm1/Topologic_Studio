@@ -13,8 +13,9 @@ import { graphIsSplit, reachablePct } from "../core/graph.js";
 import { describeExcludedSpaces } from "../core/excludedSpaces.js";
 import { gridText, lostFloorText } from "../core/lostFloor.js";
 import { everyDoorExternal } from "../core/exitEvidence.js";
-import { closingText, criticalText } from "../core/shutDoors.js";
+import { closingText, criticalText, deadEndText } from "../core/shutDoors.js";
 import { RL_MAX_STEPS } from "../core/rl.js";
+import { routeHeading } from "../core/lostRoute.js";
 import { formatBytes, formatMs } from "../lib/perf.js";
 import { STANDARD_CELLS, detectGpu, integratedGpu } from "../lib/hardware.js";
 import { CROWD_COLOURS } from "../viewer/crowdColours.js";
@@ -30,7 +31,7 @@ import { GAS_MEASURES, SHOW_GROUPS, SMOKE_MEASURES } from "../core/measures.js";
 import { IGNITION_CONTEXTS } from "../core/ignitionContexts.js";
 import { DOOR_MODES, doorsLabel } from "../core/doorStates.js";
 import { MEASURED_PRE, NO_RESPONSE_SOURCE, RSET_CRITERIA, RSET_PRESETS, criterionOf, measuredOf, presetOf } from "../core/rsetPresets.js";
-import { caseStatus, worstStatus } from "../core/perfReport.js";
+import { caseFigures, caseStatus, worstStatus } from "../core/perfReport.js";
 import { healthReason } from "../core/runHealth.js";
 import { COVERED, validationLine, validationSummary, validationVerdict } from "../core/calibrationStatus.js";
 import {
@@ -1428,9 +1429,9 @@ export function PerformanceCheck({ perf, settings, setSettings, onRun, ready, on
                   <span className="field__hint">
                     {e.cases
                       .map((c) => {
-                        const worst = c.result?.storeys.reduce((m, s) => Math.min(m, s.worstMargin), Infinity);
+                        const worst = caseFigures(c).worstMargin ?? Infinity;
                         return `${c.id === "base" ? "base case" : c.id === "exit-blocked" ? "exit blocked" : "detector fails"}: ${mark[caseStatus(c)].toLowerCase()}${
-                          c.result ? ` (worst margin ${seconds(worst)})` : ""
+                          worst < Infinity ? ` (worst margin ${seconds(worst)})` : ""
                         }`;
                       })
                       .join("; ")}
@@ -1910,7 +1911,6 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
   const worstRoom = longest && walkOf(longest) >= r.summary.farthest - 0.05 ? longest : null;
   const cutOff = r ? r.rooms.filter((x) => x.unreached > 0).length : 0;
   const near = r ? r.rooms.filter((x) => x.near).length : 0;
-  const dead = r?.deadEnds;
   return (
     <Section title="Egress map" id="egress-map" guide="people-and-slime.html#egress-map" badge={r ? "mapped" : null} defaultOpen={false}>
       <p className="field__hint field__hint--about">The walk to the nearest exit from every place, room by room, and what closing exits does to it.</p>
@@ -1945,9 +1945,7 @@ export function EgressMap({ egress, settings, setSettings, onMap, onFine, onClea
           <Toggle label="Doors no way out can lose" checked={settings.egressCritical} onChange={(egressCritical) => setSettings({ egressCritical })} hint="Violet, larger for more rooms behind the door." />
           {fine && <Toggle label="Walk measured finely" checked={settings.egressFine} onChange={(egressFine) => setSettings({ egressFine })} hint="The fine grid's walk on the floors, in 5 m bands; red past the limit." />}
           <p className="field__hint">
-            {dead
-              ? `Dead-end corridors: ${dead.corridors.length}${dead.corridors.length ? `, ${dead.corridors.filter((c) => c.over).length} past ${m(dead.limit)}, the longest ${m(dead.corridors[0].length)}${dead.corridors[0].width ? ` and ${dead.corridors[0].width.toFixed(2)} m wide` : ""}` : ""}. Rooms whose common path passes Table 1006.2.1: ${dead.rooms.filter((x) => x.over).length}. `
-              : "Dead ends not worked out (more than 40 exits). "}
+            {deadEndText(r.deadEnds)}{" "}
             {criticalText(r.critical)}
           </p>
           {fine && (
@@ -2493,15 +2491,12 @@ const ZONE_LIMITS =
 
 export function RerouteResult({ dynamicPath, step }) {
   const unsafe = dynamicPath.found === false;
+  const heading = routeHeading(dynamicPath, step);
   return (
     <section className="result" aria-live="polite" aria-label="Route during the fire">
-      <h3 className="result__title" data-tone={unsafe ? "warn" : "ok"}>
-        <Icon name={unsafe ? "alert" : "check"} size={16} />
-        {unsafe
-          ? "No safe route"
-          : Number.isFinite(dynamicPath.firstChange)
-            ? `Changed at step ${dynamicPath.firstChange}${Number.isFinite(dynamicPath.clearBy) ? `; clear again by step ${dynamicPath.clearBy}` : ""}`
-            : `Route still clear at step ${step}`}
+      <h3 className="result__title" data-tone={heading.ok ? "ok" : "warn"}>
+        <Icon name={heading.ok ? "check" : "alert"} size={16} />
+        {heading.text}
       </h3>
       <dl className="result__grid">
         <div className="result__item">
@@ -2588,19 +2583,22 @@ function planHeading(result, inputs) {
   const depart = inputs.departAfter || 0;
   const within = result.front.find((point) => point.dose <= inputs.doseLimit);
   if (within) return { ok: true, text: `Safe route: out in ${secs(within.arrival - depart)}` };
-  if (result.earliest) return { ok: false, text: `Out in ${secs(result.earliest.arrival - depart)}, above the dose limit` };
+  if (result.earliest) return { ok: false, text: `Out in ${secs(result.earliest.arrival - depart)}, ${result.unsure ? "cannot tell if within" : "above"} the dose limit` };
   return { ok: false, text: "No safe route within the forecast" };
 }
 
 /** The leaving time: rounded down, and "at least" when the forecast's end, not the fire, sets it. */
 function leaveWithin(leaveBy) {
   if (!leaveBy) return "too late";
+  if (leaveBy.good === null) return "cannot tell";
   return `${leaveBy.horizon ? "at least " : ""}${secs(leaveBy.good, Math.floor)}`;
 }
 
 function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
   const { result, inputs } = plan;
-  const { earliest, leastDose, leaveBy, snapshot, front, truncated, coarsened, mapStep, zone, coverage, smoke } = result;
+  const { earliest, leastDose, snapshot, front, truncated, coarsened, mapStep, zone, coverage, smoke } = result;
+  // None where its search was cut short before it could tell.
+  const unknown = result.leaveBy?.good === null, leaveBy = unknown ? null : result.leaveBy;
   // What the plan was made with, not what the fields say now (review M2).
   const depart = inputs.departAfter || 0;
   const limit = inputs.doseLimit;
@@ -2634,7 +2632,7 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
       <dl className="result__grid">
         <div className="result__item">
           <dt className="result__label">Leave within</dt>
-          <dd className="result__value result__value--lead">{leaveWithin(leaveBy)}</dd>
+          <dd className="result__value result__value--lead">{leaveWithin(result.leaveBy)}</dd>
         </div>
         <div className="result__item">
           <dt className="result__label">Closest call</dt>
@@ -2689,7 +2687,9 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
         {leaveBy && depart > leaveBy.good && (
           <span>The departure planned, {secs(depart)} after ignition, is later than that.</span>
         )}
-        {earliest && !leaveBy && <span>A safe route exists, but every one accrues more than the dose limit.</span>}
+        {earliest && !leaveBy && (
+          <span>{unknown ? "A safe route exists. The dose search was cut short before it could tell whether one stays within the dose limit." : "A safe route exists, but every one accrues more than the dose limit."}</span>
+        )}
         {tradeoff && leastDose && earliest && (
           <span>
             <Swatch color={FORECAST_COLORS.leastDose} />
@@ -4086,7 +4086,7 @@ export function SimulatePanel({
             disabled={!settings.reroute || !heat}
             hint={
               heat
-                ? "Link cost is length x (1 + weight x degrees above 20 °C / 100), from heat diffusion's index or the gas temperature of two-zone rooms and PlumeGraph; zero ignores the fire."
+                ? "Link cost is length x (1 + weight x degrees above 20 °C / 100), from heat diffusion's index or the gas temperature of two-zone rooms and PlumeGraph; at zero, heat adds no cost."
                 : "Only with a model that gives temperatures: heat diffusion, two-zone rooms or PlumeGraph. Spread along links and distance bands close burning nodes instead."
             }
           />
@@ -4108,12 +4108,12 @@ export function SimulatePanel({
             max={200}
             step={5}
             optional
-            placeholder="none"
+            placeholder="the plan's"
             onChange={(lethalityThreshold) => setSettings({ lethalityThreshold })}
             hint={
               !heat
                 ? "Only with a model that gives temperatures: heat diffusion, two-zone rooms or PlumeGraph. Spread along links and distance bands close burning nodes instead."
-                : `Links hotter than this are closed; left blank, heat only adds cost. ${
+                : `A stricter limit of your own: places hotter than this are closed. Left blank, places close where the plan calls them untenable, and heat below that only adds cost. ${
                     fireModel === "temperature"
                       ? "With heat diffusion it is compared with the model's index, 20 to 120, not a measured temperature (see Methods)."
                       : fireModel === "zone"

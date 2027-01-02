@@ -87,8 +87,9 @@ def blocked_mask(
         and temperatures is not None
         and graph.edge_count
     ):
-        avg = 0.5 * (temperatures[graph.edges[:, 0]] + temperatures[graph.edges[:, 1]])
-        lethal = avg > lethality_threshold
+        # By the hotter end, as the browser (src/core/fire.js).
+        hotter = np.fmax(temperatures[graph.edges[:, 0]], temperatures[graph.edges[:, 1]])
+        lethal = hotter > lethality_threshold
         mask = lethal if mask is None else (mask | lethal)
     return mask
 

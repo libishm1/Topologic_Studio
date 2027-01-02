@@ -350,7 +350,7 @@ function factLines(s, { roomNames, storeyLines }) {
     const depart = inputs.departAfter || 0;
     const within = plan.front.find((p) => p.dose <= inputs.doseLimit);
     if (within) lines.push(`Forecast plan: a safe route leaves the building in ${duration(within.arrival - depart)}, within the dose limit.`);
-    else if (plan.earliest) lines.push(`Forecast plan: the earliest way out takes ${duration(plan.earliest.arrival - depart)}, above the dose limit.`);
+    else if (plan.earliest) lines.push(`Forecast plan: the earliest way out takes ${duration(plan.earliest.arrival - depart)}, ${plan.unsure ? "and whether one stays within the dose limit cannot be told: the search was cut short" : "above the dose limit"}.`);
     else lines.push("Forecast plan: no safe route within the forecast.");
   }
 

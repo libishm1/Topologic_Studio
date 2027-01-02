@@ -84,6 +84,17 @@ class TestMasksAndComponents:
         mask = pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0)
         assert mask is not None and mask.any()
 
+    def test_lethality_closes_a_link_by_its_hotter_end(self, grid_graph):
+        # 150 beside 20 has a mean of 85: under the limit, though the place is over it.
+        temps = np.full(grid_graph.node_count, 20.0)
+        temps[0] = 150.0
+        mask = pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0)
+        assert mask is not None
+        assert mask.tolist() == (grid_graph.edges == 0).any(axis=1).tolist()
+        # A link with one end not known is closed by the other, as in the browser.
+        temps[1] = np.nan
+        assert pathfinding.blocked_mask(grid_graph, False, temps, lethality_threshold=100.0).sum() == mask.sum()
+
     def test_largest_component_ignores_orphans(self):
         graph = NavGraph(
             points=np.array(

@@ -98,10 +98,13 @@ export function buildingParts(base) {
     // A door between two halls that each have a final exit is on the list, but is not itself a way out (codeCheck.js).
     if (v >= 0 && v < n && (storeyOf[v] < 0 || entrances[storeyOf[v]].has(v))) wayOut[v] = 1;
   }
+  // The places at the head of a ramp that leads down and out are shut with it, like a doorway, though no door is there.
+  const head = new Uint8Array(n);
+  for (const map of entrances) for (const [v, id] of map) if (id.startsWith("ramp ")) head[v] = 1;
 
   const partOf = new Int32Array(n).fill(-1);
   const door = [];
-  for (let v = 0; v < n; v += 1) if (kinds[v] === KIND_DOOR || wayOut[v]) partOf[v] = door.push(v) - 1;
+  for (let v = 0; v < n; v += 1) if (kinds[v] === KIND_DOOR || wayOut[v] || head[v]) partOf[v] = door.push(v) - 1;
   const links = door.map(() => []);
   const through = new Map(); // link -> the doorways it goes through beside their nodes
   for (const d of doorways(base)) {
@@ -170,7 +173,7 @@ export function buildingParts(base) {
   const storey = new Int32Array(count).fill(-1), stair = new Int32Array(count).fill(-1);
   const outside = new Uint8Array(count), exit = new Uint8Array(count), doorOf = new Int32Array(count).fill(-1);
   door.forEach((v, p) => {
-    doorOf[p] = v;
+    doorOf[p] = kinds[v] === KIND_DOOR || wayOut[v] ? v : -1;
     exit[p] = wayOut[v];
     storey[p] = walkStorey(v);
   });
@@ -282,6 +285,27 @@ export function partsWithWayOut(base, shut = null, { pocket = null, loose = fals
 }
 
 /**
+ * The same for a ramp entered at part `head` of region `r`: past its head and
+ * off the region's storey, by no stair of the region and no other ramp's head,
+ * to an open exit door or open ground.
+ */
+function rampLeadsOut(base, parts, { region, stairs }, r, head, heads, shut) {
+  const own = stairs[r];
+  const queue = [head], seen = new Set(queue);
+  for (let i = 0; i < queue.length; i += 1) {
+    const here = queue[i], away = region[here] !== r;
+    if (away && (parts.exit[here] || (parts.outdoor[here] && base.discharge.has(parts.storey[here])) || footless(base, parts, here))) return true;
+    for (const q of parts.adj[here]) {
+      if (seen.has(q) || shut[q] || (away && region[q] === r) || (!away && heads.has(q))) continue;
+      if (parts.stair[q] >= 0 && own?.has(parts.stair[q])) continue;
+      seen.add(q);
+      queue.push(q);
+    }
+  }
+  return false;
+}
+
+/**
  * `base` with the exits in `closed` out of use, for exitField: nobody walks
  * through a closed door, and a stair that now leads nowhere is no exit either,
  * whichever door or lower stair it depended on. No stair becomes an exit that
@@ -309,6 +333,8 @@ export function closeExits(base, closed) {
   const leads = new Map();
   const entrances = base.entrances.map((map, s) => {
     const kept = new Map();
+    const heads = new Set();
+    for (const [v, id] of map) if (id.startsWith("ramp ")) heads.add(parts.partOf[v]);
     for (const [v, id] of map) {
       const g = groupOf[s].get(v);
       if (closed.has(g)) continue;
@@ -316,6 +342,9 @@ export function closeExits(base, closed) {
         const r = regions.region[parts.partOf[v]], key = r * groups.length + g;
         if (!leads.has(key)) leads.set(key, leadsOut(base, parts, regions, r, groups[g].piece, shut));
         if (!leads.get(key)) continue;
+      } else if (id.startsWith("ramp ")) {
+        const head = parts.partOf[v];
+        if (!rampLeadsOut(base, parts, regions, regions.region[head], head, heads, shut)) continue;
       }
       kept.set(v, id);
     }
@@ -364,4 +393,22 @@ export function closingText({ single = [], cascade = [] }) {
   if (cascade.length < 2) return one;
   const names = cascade.slice(0, 2).map((c) => c.label).join(" then ");
   return `${one} Worst first: losing ${names}, ${walk(cascade[1])}${area(cascade[1])}.`;
+}
+
+/** Dead ends and common paths (egressMap.js deadEnds), in words for the panel. */
+export function deadEndText(dead) {
+  if (!dead) return "Dead ends not worked out (more than 40 exits).";
+  const m = (x) => `${x.toFixed(1)} m`;
+  const c = dead.corridors;
+  const judged = dead.judged
+    ? `Dead-end corridors: ${c.length}${c.length ? `, ${c.filter((x) => x.over).length} past ${m(dead.limit)}, the longest ${m(c[0].length)}${c[0].width ? ` and ${c[0].width.toFixed(2)} m wide` : ""}` : ""}. Rooms whose common path passes Table 1006.2.1: ${dead.rooms.filter((x) => x.over).length}.`
+    : `Dead-end corridors and rooms' common paths: not judged, ${dead.spaces ? "no walkable floor lies in the model's rooms" : "the model has no rooms"} (IfcSpace).`;
+  if (!dead.bare) return judged;
+  const { length, status, room, few } = dead.bare;
+  const says = {
+    "within both": `within the limits for a corridor (${m(dead.limit)}) and a room (${m(room)})`,
+    "past both": `past the limits for a corridor (${m(dead.limit)}) and a room (${m(room)})`,
+    "cannot tell": `too long for a corridor (${m(dead.limit)}), not for a room${few ? ` of up to ${few} people` : ""} (${m(room)}): the model does not say which it is`,
+  }[status];
+  return `${judged} On floor in no room, the longest walk with one way out is ${m(length)}, ${says}.`;
 }

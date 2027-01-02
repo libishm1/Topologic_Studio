@@ -20,16 +20,14 @@
  * (Performance.lean).
  *
  * The map counts a departure safe only if the walk ends within the
- * forecast, so L(v) is at most the forecast's length less the walk. Where
- * even a walk with no fire, set off at the required start, would end after
- * the forecast (start + walk > horizon), the check cannot tell, and says
- * how long a forecast it needs; that is when the deadline sits at the
- * forecast's end less the walk. A deadline before the required start and
- * well before that end is the fire's doing, and fails (so does a detour the
- * fire forces whose end the forecast does not reach: the pessimistic side). A place with no
- * safe departure at all fails; one that cannot reach an exit on the graph
- * at all is a question about the model, as in the prescriptive check, and
- * is reported apart.
+ * forecast, so L(v) is at most the forecast's length less the walk, fire or
+ * no fire. `beyond` (beyondForecast.js) is the deadline if the fire
+ * stayed as it is at the forecast's end, which no longer forecast can better.
+ * A required start later than that is the fire's doing, and fails; one
+ * between L(v) and it cannot be told, and the check says how long a forecast
+ * it needs. A place with no safe departure even then fails; one that cannot
+ * reach an exit on the graph at all is a question about the model, as in the
+ * prescriptive check, and is reported apart.
  *
  * Beside the design values:
  * - noResponse: the share who never respond (ABCB FSVM 1.4). They stay out
@@ -378,6 +376,8 @@ function largePockets(graph, mask, blocked) {
  *   levels, storeyNames  as the code check
  *   exits                the exits the forecast routed to
  *   horizon, step        the forecast's length and the map's grid step (s)
+ *   beyond               {latest, walk}: beyondForecast.js on the same map (without it only a
+ *                        deadline within two steps of the forecast's end less the walk counts as its end)
  *   speed                the walking speed the forecast used (m/s)
  *   detection, alarm     seconds from ignition to detection, and from detection to the alarm
  *   pre1, pre99          pre-movement time, 1st and 99th percentiles (s)
@@ -414,6 +414,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
     exits = [],
     horizon = Infinity,
     step = 0,
+    beyond = null,
     speed = 1.2,
     detection = 0,
     alarm = 0,
@@ -495,19 +496,21 @@ export function performanceCheck(graph, deadlines, opts = {}) {
       p.wait = Math.max(p.wait, W);
       const need = required(walk[v] + W) + W;
       if (d !== -Infinity) p.share += respond * dist.cdf((q ? latestStart(q, v, d, walk[v], cue) : d) - cue);
-      // Bound by the forecast's end, not the fire: the deadline is the end less
-      // the walk (within two grid steps), and the required start would end the
-      // walk after it.
-      const atEnd = d !== -Infinity && d + walk[v] >= covered - 2 * step - 1e-6 * Math.max(1, horizon);
+      // Bound by the forecast's end, not the fire: a longer forecast may still
+      // let the required start through.
+      const atEnd = beyond ? beyond.latest[v] >= need : d !== -Infinity && d + walk[v] >= covered - 2 * step - 1e-6 * Math.max(1, horizon) && need + walk[v] > covered;
       if (d >= need && outside?.[v]) p.unseen += 1;
       else if (d >= need) p.pass += 1;
-      else if (atEnd && need + walk[v] > covered) {
+      else if (atEnd) {
         p.open += 1;
-        p.need = Math.max(p.need, need + walk[v] + step);
+        p.need = Math.max(p.need, need + (beyond ? beyond.walk[v] + step : walk[v]) + step);
+        continue; // its margin is not known: the forecast ends before it is
       } else p.fail += 1;
       p.worst = Math.min(p.worst, d - base - W);
       if (base + walk[v] + W > 0) p.ratio = Math.min(p.ratio, (d + walk[v]) / (base + walk[v] + W));
     }
+    // With such places and no fail, the worst margin is not known either.
+    for (const p of per) if (p.open && !p.fail) p.worst = p.ratio = Infinity;
     return { base, start: required(0), per };
   };
   const queued = queuesFor(design);

@@ -53,7 +53,7 @@ export function planCases(check, graph, plan, { criterion, sensitivity, fromCeil
       label: "Base case",
       criterion: criterion.label,
       detection: common.detection,
-      result: check(graph, plan.deadlines, { ...common, factor: criterion.factor, margin: criterion.margin }),
+      result: check(graph, plan.deadlines, { ...common, beyond: plan.beyond, factor: criterion.factor, margin: criterion.margin }),
     },
   ];
   if (plan.deadlinesBlocked && plan.exitsLeft?.length) {
@@ -62,7 +62,7 @@ export function planCases(check, graph, plan, { criterion, sensitivity, fromCeil
       label: "The exit nearest the fire blocked (SFEG 2025 test 5)",
       criterion: sensitivity.label,
       detection: common.detection,
-      result: check(graph, plan.deadlinesBlocked, { ...common, exits: plan.exitsLeft, exitsBefore: common.exits, factor: sensitivity.factor, margin: sensitivity.margin }),
+      result: check(graph, plan.deadlinesBlocked, { ...common, beyond: plan.beyondBlocked, exits: plan.exitsLeft, exitsBefore: common.exits, factor: sensitivity.factor, margin: sensitivity.margin }),
     });
   } else if (blockedAsked && (plan.noOtherExit || common.exits?.length === 1)) {
     // The case has nothing to work out, and is not one to leave out: nobody has another way.
@@ -87,7 +87,7 @@ export function planCases(check, graph, plan, { criterion, sensitivity, fromCeil
         label,
         criterion: sensitivity.label,
         detection: slowest,
-        result: check(graph, plan.deadlines, { ...common, detection: slowest, factor: sensitivity.factor, margin: sensitivity.margin }),
+        result: check(graph, plan.deadlines, { ...common, beyond: plan.beyond, detection: slowest, factor: sensitivity.factor, margin: sensitivity.margin }),
       });
     } else {
       cases.push({ id: "detector", label, criterion: sensitivity.label, detection: null, result: null, note: "not every ceiling detector responded within the run: plan a longer one" });
@@ -108,10 +108,12 @@ export function reportStatus(entries) {
 export function caseFigures(c) {
   const storeys = c.result?.storeys ?? [];
   const min = (key) => storeys.reduce((m, s) => Math.min(m, s[key]), Infinity);
+  // Beside a storey the forecast is too short to tell, another's margin is not the worst.
+  const worst = (key) => (c.result?.status === "cannot tell" && storeys.some((s) => s.open) ? Infinity : min(key));
   const max = (key) => storeys.reduce((m, s) => Math.max(m, s[key] ?? 0), 0);
   return {
-    worstMargin: storeys.length ? min("worstMargin") : null,
-    worstRatio: storeys.length ? min("worstRatio") : null,
+    worstMargin: storeys.length ? worst("worstMargin") : null,
+    worstRatio: storeys.length ? worst("worstRatio") : null,
     share: storeys.length ? min("share") : null,
     worstWait: c.result?.queues ? max("worstWait") : null,
     measured: c.result?.measured?.status ?? null,

@@ -23,14 +23,14 @@ function routeSegments(P, routes) {
 }
 
 /** Segments of the graph's links between nodes of a set. */
-function setSegments(graph, nodes) {
+function setSegments(graph, nodes, useWalls = true) {
   const inSet = new Uint8Array(graph.nodes.length / 3);
   for (const v of nodes) inSet[v] = 1;
   const P = graph.nodes, E = graph.edges;
   const out = [];
   for (let e = 0; e < E.length / 2; e += 1) {
     const a = E[e * 2], b = E[e * 2 + 1];
-    if (inSet[a] && inSet[b]) out.push(P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
+    if (inSet[a] && inSet[b] && !(useWalls && graph.blocked?.[e])) out.push(P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]);
   }
   return Float32Array.from(out);
 }
@@ -47,7 +47,7 @@ export function runMap(graph, opts, roomList, widthAt = null) {
   const result = egressMap(graph, { ...opts, rooms: roomList, widthAt });
   const P = graph.nodes;
   result.routeLinks = routeSegments(P, result.rooms.filter((r) => r.route.length > 1).map((r) => r.route));
-  result.deadLinks = result.deadEnds ? setSegments(graph, result.deadEnds.corridors.flatMap((c) => c.nodes)) : new Float32Array(0);
+  result.deadLinks = result.deadEnds ? setSegments(graph, result.deadEnds.corridors.flatMap((c) => c.nodes), opts.useWalls !== false) : new Float32Array(0);
   if (result.deadEnds) for (const c of result.deadEnds.corridors) delete c.nodes;
   for (const r of result.rooms) delete r.route;
   return result;

@@ -169,6 +169,8 @@ export function guidedHeadline(run, facts = {}) {
       ? null
       : reroute.found === false
         ? "no safe route left"
+        : Number.isFinite(reroute.lostAt)
+          ? `there was no safe route from step ${reroute.lostAt}; one again by step ${reroute.safeBy}`
         : Number.isFinite(reroute.firstChange)
           ? `the route changed at step ${reroute.firstChange}${reroute.clearBy ? `; clear again by step ${reroute.clearBy}` : ""}`
           : `the route stayed clear to step ${reroute.step}`;

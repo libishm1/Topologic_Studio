@@ -35,7 +35,8 @@ import { KIND_DOOR, floorLevels } from "./core/lattice.js";
 import { latestJob } from "./core/latestJob.js";
 import { straightenRoute, withStraight } from "./core/straighten.js";
 import { alternativeRoutes } from "./core/alternatives.js";
-import { runFire } from "./core/fire.js";
+import { runFire, untenableRule } from "./core/fire.js";
+import { followRoute } from "./core/lostRoute.js";
 import { comparisonFacts } from "./core/engineCompare.js";
 import { linkedKey } from "./core/linkedKey.js";
 import { storeysAt } from "./core/storeyHeights.js";
@@ -2767,6 +2768,7 @@ export default function App() {
     let firstRoute = null;
     let firstChange = null;
     let backOnFirst = null;
+    const follow = followRoute();
     const otherExits = settings.rerouteExits === "any" && activeExits?.final.length ? activeExits.final : null;
     const pickedExit = activePoints.exit ? snap(activeGraph, activePoints.exit) : -1;
 
@@ -2786,6 +2788,8 @@ export default function App() {
         interval: settings.rerouteInterval,
         alpha: settings.hazardAlpha,
         lethality: settings.lethalityThreshold || null,
+        // The plan's own limits, so this route and the plan agree on what is safe.
+        untenable: untenableRule(fireModel, settings, (step) => combustion?.frames[step]?.vis ?? null),
       },
       {
         onMessage: (message) => {
@@ -2813,7 +2817,7 @@ export default function App() {
               if (firstChange === null) firstChange = message.step;
               backOnFirst = null;
             } else if (firstChange !== null && key === firstRoute && backOnFirst === null) backOnFirst = message.step;
-            studio.setDynamicPath({ ...message, otherExit, firstChange, clearBy: backOnFirst });
+            studio.setDynamicPath({ ...message, otherExit, firstChange, clearBy: backOnFirst, ...follow(message.found, message.step) });
             const shown =
               settings.straightenRoutes && message.node_ids?.length > 2
                 ? straightenRoute(activeGraph, message.node_ids, { useWalls: settings.useWalls, avoid: message.avoid }).points
@@ -3571,8 +3575,8 @@ export default function App() {
   // passes on the main thread, only then. For a slime grown with no fire, as
   // the note measured it; a fire is another reason for them to part.
   const slimeCompare = useMemo(
-    () => (slime.result && egress.result && !slime.result.fire ? compareEgressSlime(graph, egress.result, slime.result) : null),
-    [graph, slime.result, egress.result],
+    () => (slime.result && egress.result && !slime.result.fire ? compareEgressSlime(graph, egress.result, slime.result, { useWalls: settings.useWalls }) : null),
+    [graph, slime.result, egress.result, settings.useWalls],
   );
   const runEgress = useCallback(
     (kind) => {
@@ -4681,7 +4685,7 @@ export default function App() {
     return guidedHeadline(guidedDone, {
       route: path ? { found: path.found !== false, length: path.straight_length ?? path.length } : null,
       crowd: crowdResult ? { people: crowdResult.people, wanted: crowdResult.wanted, lastOut: crowdResult.lastOut } : null,
-      reroute: dynamicPath ? { found: dynamicPath.found, step: dynamicPath.step, firstChange: dynamicPath.firstChange, clearBy: dynamicPath.clearBy } : null,
+      reroute: dynamicPath ? { found: dynamicPath.found, step: dynamicPath.step, firstChange: dynamicPath.firstChange, clearBy: dynamicPath.clearBy, lostAt: dynamicPath.lostAt, safeBy: dynamicPath.safeBy } : null,
       combustion: fire.combustion
         ? {
             peak: fire.combustion.peak ?? 0,
@@ -4697,7 +4701,8 @@ export default function App() {
       egress: egress.result
         ? {
             farthest: egress.result.summary.farthest,
-            deadEnds: egress.result.deadEnds?.corridors.length,
+            // None is claimed where no floor lies in a room to judge.
+            deadEnds: egress.result.deadEnds?.judged ? egress.result.deadEnds.corridors.length : undefined,
             byChair: storeys.reduce((n, s) => n + s.audit.rooms.byChair, 0),
             onFoot: storeys.reduce((n, s) => n + s.audit.rooms.onFoot, 0),
             cannotTell: storeys.reduce((n, s) => n + (s.audit.rooms.cannotTell || 0), 0),

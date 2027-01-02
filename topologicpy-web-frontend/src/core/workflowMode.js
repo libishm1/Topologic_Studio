@@ -438,6 +438,8 @@ export function summarizeResults({
     peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)`;
   } else if (dynamicPath && dynamicPath.found === false) {
     peopleCutOffLabel = "Selected route cut off by fire";
+  } else if (Number.isFinite(dynamicPath?.lostAt)) {
+    peopleCutOffLabel = `No safe route from step ${dynamicPath.lostAt} to step ${dynamicPath.safeBy}`;
   } else if (path?.found) {
     peopleCutOffLabel = "0 on selected route";
   }

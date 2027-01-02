@@ -1191,7 +1191,7 @@ export function RunPanel({
               max={200}
               step={5}
               optional
-              placeholder="none"
+              placeholder="the plan's"
               onChange={(lethalityThreshold) => setSettings({ lethalityThreshold })}
             />
             {!flamescapes && (
