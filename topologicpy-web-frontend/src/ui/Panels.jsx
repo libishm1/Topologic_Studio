@@ -1697,8 +1697,10 @@ export function PeopleLeaving({ crowd, settings, setSettings, onPlay, onRestart,
                 {result.inside > 0 && swatch("inside", "still inside")}
               </p>
               <Notice tone={result.cutOff > 0 || result.outThroughFire > 0 || result.afterFire > 0 ? "warning" : "neutral"}>
-                {result.people.toLocaleString()} people, one per {settings.perfOccupantArea} m² of walkable floor
-                {result.capped ? " (capped)" : ""}: the last is out at {Math.round(result.lastOut)} s
+                {result.capped
+                  ? `Only ${result.people.toLocaleString()} of the ${result.wanted.toLocaleString()} people that floor holds at one per ${settings.perfOccupantArea} m² were simulated, the most at once on this device, so everyone would take longer than this`
+                  : `${result.people.toLocaleString()} people, one per ${settings.perfOccupantArea} m² of walkable floor`}
+                : the last is out at {Math.round(result.lastOut)} s
                 {result.inside > 0 ? `, ${result.inside} still inside when the walk stopped` : ""}, by{" "}
                 {result.exits.map((e) => `${e.people}`).join(", ")} through {result.exits.length} exit{result.exits.length === 1 ? "" : "s"}; the longest hold-up{" "}
                 {Math.round(result.longestWait)} s.

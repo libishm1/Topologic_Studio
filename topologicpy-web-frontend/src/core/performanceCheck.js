@@ -56,6 +56,7 @@
 import { Heap, csr, edgeLengths } from "./route.js";
 import { nodeAreaWeight, storeysOf } from "./codeCheck.js";
 import { LOST_FLOOR_M2 } from "./lostFloor.js";
+import { walksThroughWalls } from "./wallLinks.js";
 
 const KIND_DOOR = 2;
 /** The 99th percentile of the standard normal distribution. */
@@ -571,6 +572,17 @@ export function performanceCheck(graph, deadlines, opts = {}) {
       };
     })
     .filter(Boolean);
+  // A walk by a door link that runs through a wall (lattice.js throughWall: the grid is too coarse there) proves no pass.
+  if (useWalls && graph.throughWall) {
+    const by = walksThroughWalls(graph, tree);
+    for (const s of storeys) {
+      let count = 0;
+      for (let v = 0; v < n; v += 1) if (storeyOf[v] === s.index && walk[v] < Infinity && by[v]) count += 1;
+      if (!count) continue;
+      for (const r of [s, s.measured]) if (r?.status === "pass") r.status = "cannot tell";
+      s.text += `; cannot tell for ${count} places whose walk out takes a door link that runs through a wall: build the graph at a finer spacing`;
+    }
+  }
   const worstOf = (list) => (list.includes("fail") ? "fail" : list.includes("cannot tell") ? "cannot tell" : "pass");
   const status = worstOf(storeys.map((s) => s.status));
   const needHorizon = storeys.reduce((m, st) => Math.max(m, st.needHorizon || 0), 0) || null;

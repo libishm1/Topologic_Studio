@@ -60,6 +60,8 @@ self.onmessage = (event) => {
       // Floor the model has and the graph lacks (core/lostFloor.js), for the code check and the notices.
       lost: graph.lost,
       blocked: graph.blocked,
+      // 1 on door links that pass a second wall, or null.
+      throughWall: graph.throughWall,
       angle: graph.angle,
       spacing: graph.spacing,
       sections: graph.sections,
@@ -95,6 +97,7 @@ self.onmessage = (event) => {
       result.exterior.buffer,
       ...(result.openAir ? [result.openAir.buffer] : []),
       result.blocked.buffer,
+      ...(result.throughWall ? [result.throughWall.buffer] : []),
       ...result.sections.flatMap((section) => [section.segs.buffer, section.owners.buffer]),
     ]);
   } catch (error) {

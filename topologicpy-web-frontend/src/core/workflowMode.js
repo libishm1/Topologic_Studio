@@ -407,7 +407,9 @@ export function summarizeResults({
 
   let exitTimeLabel = "Not run";
   if (crowdLastOut !== null) {
-    exitTimeLabel = `${Math.round(crowdLastOut)} s (crowd)${routeWalkSec !== null ? `, ${Math.round(routeWalkSec)} s route` : ""}`;
+    // With people left out of the simulation the queues are shorter than they would be.
+    const some = crowdResult.capped && crowdResult.wanted > 0 ? `, ${crowdResult.people.toLocaleString("en")} of ${crowdResult.wanted.toLocaleString("en")} people` : "";
+    exitTimeLabel = `${some ? "over " : ""}${Math.round(crowdLastOut)} s (crowd${some})${routeWalkSec !== null ? `, ${Math.round(routeWalkSec)} s route` : ""}`;
   } else if (routeWalkSec !== null) {
     exitTimeLabel = `${Math.round(routeWalkSec)} s (${path.length.toFixed(1)} m at ${walkSpeed.toFixed(1)} m/s)`;
   }
@@ -427,7 +429,8 @@ export function summarizeResults({
     totalPeople = crowdResult.people + trapped;
     cutOffCount = Math.max(cutOff, inside) + trapped;
     const pct = totalPeople > 0 ? Math.round((cutOffCount / totalPeople) * 100) : 0;
-    peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)${outThroughFireCount > 0 ? `; ${outThroughFireCount} got out only through untenable places` : ""}`;
+    const leftOut = crowdResult.capped && crowdResult.wanted > 0 ? crowdResult.wanted - crowdResult.people : 0;
+    peopleCutOffLabel = `${cutOffCount} of ${totalPeople} (${pct}%)${leftOut > 0 ? `, ${leftOut.toLocaleString("en")} more not simulated` : ""}${outThroughFireCount > 0 ? `; ${outThroughFireCount} got out only through untenable places` : ""}`;
   } else if (crowdResult && Array.isArray(crowdResult.people)) {
     totalPeople = crowdResult.people.length;
     cutOffCount = crowdResult.people.filter((p) => p.blocked || p.cutOff || !Number.isFinite(p.outAt)).length;
@@ -490,6 +493,7 @@ export function summarizeResults({
       doors: "door widths",
       sprinklers: "sprinklers",
       offgraph: "floor not on the graph",
+      coarse: "grid too coarse at a door",
       missing: "storeys not on the graph",
     };
     const labelOf = (c) => KIND_LABELS[c.id] || c.id || "check";

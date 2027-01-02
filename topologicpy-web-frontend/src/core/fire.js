@@ -26,7 +26,7 @@
  * principle violation. For degree 2 and up the two are identical, so results
  * stay comparable with Classic.
  */
-import { astar, astarToAny, csr, edgeLengths, snap } from "./route.js";
+import { astar, astarToAny, csr, edgeLengths, snap, wallNote } from "./route.js";
 
 export const AMBIENT = 20;
 export const FIRE = 120;
@@ -188,7 +188,7 @@ export function runFire(graph, opts, { onMessage, onDone } = {}) {
       exit_node: result ? (result.end ?? exit) : null,
       changed,
       engine: "browser",
-      note: note || (found ? null : Array.isArray(targets) ? "No route to any exit." : "No route to the exit."),
+      note: note || (found ? (useWalls ? wallNote(graph, result.nodes) : null) : Array.isArray(targets) ? "No route to any exit." : "No route to the exit."),
     });
   };
 

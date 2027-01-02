@@ -1086,6 +1086,8 @@ export default function App() {
         // Floor the model has and the graph lacks (core/lostFloor.js): the code check and the notices name it.
         lost: local.lost || [],
         blocked: local.blocked,
+        // Door links kept though they pass a second wall (core/lattice.js), or null: a route that takes one says so.
+        throughWall: local.throughWall ?? null,
         // For drawing routes straight against the same walls (straighten.js).
         sections: built.sections,
         sectionHeight: built.sectionHeight,
@@ -1103,6 +1105,7 @@ export default function App() {
           asked: settings.floorSpacing,
           coarsened: built.stats.coarsened,
           pavingLeftOut: built.stats.pavingLeftOut,
+          doorsThroughWall: built.stats.doorsThroughWall,
         },
         doors: built.doors || [],
         roofs: geometry.roofs || 0,
@@ -4677,7 +4680,7 @@ export default function App() {
     const storeys = (egress.fine?.storeys || []).filter((s) => s.audit?.rooms.onFoot > 0);
     return guidedHeadline(guidedDone, {
       route: path ? { found: path.found !== false, length: path.straight_length ?? path.length } : null,
-      crowd: crowdResult ? { people: crowdResult.people, lastOut: crowdResult.lastOut } : null,
+      crowd: crowdResult ? { people: crowdResult.people, wanted: crowdResult.wanted, lastOut: crowdResult.lastOut } : null,
       reroute: dynamicPath ? { found: dynamicPath.found, step: dynamicPath.step, firstChange: dynamicPath.firstChange, clearBy: dynamicPath.clearBy } : null,
       combustion: fire.combustion
         ? {

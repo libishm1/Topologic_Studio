@@ -247,7 +247,7 @@ def largest_component(graph: NavGraph) -> np.ndarray:
     return graph.components()[2]
 
 
-def routable_mask(graph: NavGraph, min_nodes: int = 20) -> np.ndarray:
+def routable_mask(graph: NavGraph, min_nodes: int = 8) -> np.ndarray:
     """Nodes in any component big enough to be a real part of the building.
 
     Snapping only into the largest component was right while k-nearest links
@@ -291,6 +291,10 @@ def resolve_endpoint(
         return None
 
     if restrict is not None and restrict.any() and not restrict.all():
+        # A point on a node is that node, however small its part (route.js snap).
+        on = graph.nearest(query, max_distance=0.001)
+        if on is not None:
+            return on
         candidates = np.flatnonzero(restrict)
         d = np.linalg.norm(graph.points[candidates] - query, axis=1)
         best = int(candidates[int(np.argmin(d))])

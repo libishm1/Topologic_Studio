@@ -61,8 +61,10 @@
  * stair that carries its real width (`graph.widths`, from lattice.js) the
  * stair's (0.15 m a side; its lower specific flow follows from kStair), holding
  * as many abreast as its width takes: passageSections below, and the constants
- * before it. The floor's width is counted in nodes, so to about half a metre;
- * `passageWidths` gives real ones.
+ * before it. The floor's width is measured from wall to wall on the
+ * sections the graph was cut with; `passageWidths` overrides it. A door's
+ * capacity holds for its whole opening, whichever grid point people take
+ * through it (openings.js doorLinks).
  *
  * With a fire (`closes`, each node's untenable time by the planners' rule,
  * core/forecast.js), no one steps on to a place the fire has made
@@ -139,6 +141,7 @@
  */
 import { Heap, csr, edgeLengths } from "./route.js";
 import { KIND_DOOR, KIND_FLOOR, KIND_LIFT, KIND_STAIR } from "./lattice.js";
+import { doorLinks, wallsAt } from "./openings.js";
 import { doorCapacity, lognormalFromPercentiles, walkTree } from "./performanceCheck.js";
 import { MAX_VISIBILITY, SIGN_CONSTANT } from "./tenability.js";
 
@@ -242,6 +245,13 @@ export const passageCapacity = (width, stair = false, opts = null) => {
  * of effective width, which cross near 3 m).
  */
 export const PASSAGE_MAX_M = 3.0;
+/**
+ * Nor is one narrower than a person's shoulders: that is a nook or the end of a
+ * wall that a link runs past, not a passage people file through.
+ */
+export const PASSAGE_MIN_M = 0.6;
+/** A wall-face node stands this far off its wall, m (lattice.js wallInset). */
+const WALL_INSET = 0.02;
 /** A stair with a width holds one person abreast for each of these metres of it (Fruin's body ellipse is 0.61 m across the shoulders). */
 export const STAIR_ABREAST_M = 0.6;
 
@@ -474,10 +484,11 @@ function random(seed) {
  * nodes is the passage's cross-section there, when it is at most `maxWidth`
  * across and runs from wall to wall (a run that ends at a door, an exit or a
  * stair is a way through, not a cross-section). The nodes of one cross-section share a capacity: who steps on to it
- * from outside it waits for the one before. Its width is its nodes times the
- * spacing, a coarse measure (to half a metre on a 0.5 m lattice); a single
- * file of nodes, whose floor may be anything under two nodes wide, is taken
- * as two nodes wide. `passageWidths` gives a node's passage its real width.
+ * from outside it waits for the one before. Its width runs from its end nodes
+ * on to the walls (`graph.sections`); a graph without them counts its nodes
+ * times the spacing, and a single file of nodes, whose floor may be anything
+ * under two nodes wide, as two. A gap under PASSAGE_MIN_M is no passage.
+ * `passageWidths` gives a node's passage a width of its own.
  * Passages askew to the lattice are not found.
  *
  * Stairs. A stair drawn as one file of nodes (lattice.js) carries its real
@@ -543,6 +554,19 @@ export function passageSections(
     }
     return false;
   };
+  // From a cross-section's end node on to the wall, m: measured on the walls
+  // the graph was cut with; else a wall-face node stands WALL_INSET off it and
+  // any other node half a spacing. Where no wall is within a spacing the floor
+  // ends, about half a spacing on.
+  const face = graph.wallFace || null;
+  const lift = graph.agentHeight || 0;
+  const toWall = (x, dx, dy) => {
+    const walls = wallsAt(graph, P[x * 3 + up] - lift);
+    // From a centimetre back, so that a node standing on the wall's own line meets it.
+    const x0 = P[x * 3 + h1] - dx * 0.01, y0 = P[x * 3 + h2] - dy * 0.01, reach = spacing + 0.01;
+    const t = walls ? walls.firstHit(x0, y0, x0 + dx * reach, y0 + dy * reach) : Infinity;
+    return t < Infinity ? Math.max(0, t * reach - 0.01) : face?.[x] ? WALL_INSET : spacing / 2;
+  };
   const keys = new Map();
   for (let v = 0; v < n; v += 1) {
     if (!floor(v)) continue;
@@ -553,22 +577,30 @@ export function passageSections(
       if (!lineLink(k)) continue;
       const d = dir(v, neighbours[k]);
       if (!d) continue;
-      for (const [dx, dy] of [d, [-d[1], d[0]]]) if (!lines.some(([x, y]) => Math.abs(x * dx + y * dy) > 0.95)) lines.push([dx, dy]);
+      // A wall-face node has one link, across the passage it stands in.
+      for (const [dx, dy] of face?.[v] ? [d] : [d, [-d[1], d[0]]]) if (!lines.some(([x, y]) => Math.abs(x * dx + y * dy) > 0.95)) lines.push([dx, dy]);
     }
-    let best = null;
+    let best = null, across = Infinity;
     for (const [dx, dy] of lines) {
       const run = [v];
-      let within = true;
+      let within = true, wide = 0;
       for (const s of [1, -1]) {
         let end = v;
         for (let x = along(v, s * dx, s * dy); x >= 0 && within; x = along(x, s * dx, s * dy)) {
           run.push(x);
+          wide += Math.hypot(P[x * 3 + h1] - P[end * 3 + h1], P[x * 3 + h2] - P[end * 3 + h2]);
           end = x;
-          if (run.length * spacing > limit + 1e-6) within = false;
+          if (wide > limit + 1e-6) within = false;
         }
         if (within && opensOn(end, s * dx, s * dy)) within = false;
+        if (within) wide += toWall(end, s * dx, s * dy);
       }
-      if (within && (!best || run.length < best.length)) best = run;
+      // One node alone, nothing known of its walls: read as two nodes wide.
+      if (run.length === 1 && !face && !graph.sections) wide = 2 * spacing;
+      if (within && wide >= PASSAGE_MIN_M && wide <= limit + 1e-6 && wide < across) {
+        best = run;
+        across = wide;
+      }
     }
     if (!best) continue;
     const key = best.sort((a, b) => a - b).join(",");
@@ -576,7 +608,7 @@ export function passageSections(
     if (id === undefined) {
       id = capacity.length;
       keys.set(key, id);
-      width.push(Math.max(best.length, 2) * spacing);
+      width.push(across);
       capacity.push(passageCapacity(width[id], false, { corridorFlow, corridorBoundary }));
     }
     section[v] = id;
@@ -638,7 +670,7 @@ export function passageSections(
  *   densityReading how the density that slows a step is read: null (the default: DENSITY_READING_DEFAULT,
  *                 as before), "calibrated" (DENSITY_READING_CALIBRATED), or {centre, radius, area, floor}
  *   passageWidths m a node, the real width of the passage a floor or stair node stands in (0: the
- *                 graph's: the floor's nodes across, a stair's `graph.widths`); null: the graph's for all
+ *                 graph's: the floor's from wall to wall, a stair's `graph.widths`); null: the graph's for all
  *   dt            s, the step
  *   horizon       s, stop then; anyone still inside is reported
  *   fireEnds      s, when the fire run behind `closes` ended (null: no fire): nothing closes
@@ -671,6 +703,7 @@ export function passageSections(
  * @returns {{
  *   people: number, points: Float32Array, segments: Float32Array, first: Int32Array, count: Int32Array,
  *   exitOf: Int32Array, outAt: Float32Array, exits: Array<{node: number, people: number, last: number}>,
+ *   wanted: number (people the floor would hold at the occupant area; more than `people` when capped),
  *   unreached: number, trapped: number (the people the unreached places would hold), inside: number, lastOut: number, longestWait: number, capped: boolean,
  *   fireEnds: number|null, afterFire: number (still on their way when the fire run ended),
  *   goneAt: Float32Array, shelter: number, cutOff: number, outThroughFire: number (out, but only through places already untenable), choice: string, tooLarge: boolean,
@@ -1030,6 +1063,14 @@ export function simulateCrowd(graph, opts = {}) {
   const capOf = (u) => (doorWidths && doorWidths[u] > 0 ? doorCapacity(doorWidths[u]) : capacity);
   // The earliest time each door may be stepped on to next, one 1/capacity after the last.
   const doorFree = new Float64Array(n);
+  // The door a step passes: the node stepped on to, or the one beside the link (openings.js); -1 for none.
+  // Not an exit's: no one is out before they step on to its node, which counts them there.
+  const beside = graph.doors?.length ? doorLinks(graph) : null;
+  const doorPast = (a, b) => {
+    if (kinds[b] === KIND_DOOR || isExit[b]) return b;
+    if (beside) for (let k = indptr[a]; k < indptr[a + 1]; k += 1) if (neighbours[k] === b) return isExit[beside[edgeIds[k]]] ? -1 : beside[edgeIds[k]];
+    return -1;
+  };
   // With passageFlow: the cross-sections of narrow floor and of stairs with a width, each
   // with its capacity and the earliest time it may be stepped on to next; kept on the graph.
   let passages = null;
@@ -1457,7 +1498,8 @@ export function simulateCrowd(graph, opts = {}) {
       }
       // The passage's cross-section stepped on to from outside it (passageFlow), and when it, or the door, opens.
       const gate = section !== null && u >= 0 && section[u] >= 0 && section[u] !== section[v] ? section[u] : -1;
-      const opens = u < 0 ? -Infinity : Math.max(kinds[u] === KIND_DOOR || isExit[u] ? doorFree[u] : -Infinity, gate >= 0 ? sectionFree[gate] : -Infinity);
+      const door = u < 0 ? -1 : doorPast(v, u);
+      const opens = u < 0 ? -Infinity : Math.max(door >= 0 ? doorFree[door] : -Infinity, gate >= 0 ? sectionFree[gate] : -Infinity);
       const doorShut = opens > t + 1e-9;
       if (u < 0 || doorShut) {
         if (goal[i] >= 0) held[goal[i]] = 1;
@@ -1470,7 +1512,6 @@ export function simulateCrowd(graph, opts = {}) {
       // The step begins on the person's own clock: when they reached v, the
       // node ahead was left and the door opens, whichever is latest, and not
       // before a look that found no way on; never later than now.
-      const door = kinds[u] === KIND_DOOR || isExit[u];
       // On a stair, also not before the others near the next node had left (stairGap).
       // A node that holds several abreast is not waited for: its capacity spaces the steps on to it.
       const single = !abreast || abreast[u] === 1;
@@ -1496,7 +1537,7 @@ export function simulateCrowd(graph, opts = {}) {
       // Leaving or entering a place the fire has closed: through untenable conditions.
       if (closes !== null && (closedAt(v, t0) || closedAt(u, arrive))) exposed[i] = 1;
       segs[i].push(t0, arrive, v, u);
-      if (door) doorFree[u] = Math.max(doorFree[u], t0) + 1 / capOf(u);
+      if (door >= 0) doorFree[door] = Math.max(doorFree[door], t0) + 1 / capOf(door);
       // Up a stair the capacity is STAIR_UP of it, as the speed is.
       if (gate >= 0) sectionFree[gate] = Math.max(sectionFree[gate], t0) + 1 / (passages.capacity[gate] * (kinds[u] === KIND_STAIR && rise > 0.02 ? STAIR_UP : 1));
       leftAt[v] = t0;
@@ -1568,7 +1609,9 @@ export function simulateCrowd(graph, opts = {}) {
     inside: left,
     lastOut,
     longestWait,
-    capped: wanted > people,
+    // How many the floor would hold at the occupant area, and whether some were left out: they do not queue, so the exit time is too short.
+    wanted: grouped ? people : wanted,
+    capped: !grouped && wanted > people,
     // Floor where nobody was placed because it is outdoors, m².
     outdoorArea: outdoors * cell,
     doorCapacity: capacity,

@@ -190,7 +190,8 @@ export function guidedHeadline(run, facts = {}) {
   const walk = `Route ${route.length.toFixed(1)} m, from the room furthest from an exit.`;
   // Everyone walking out, and the check the crowd model passes (Route, People leaving).
   if (!run.people || !crowd) return walk;
-  return `${walk} ${crowd.people.toLocaleString("en")} people walk out, the last at ${Math.round(crowd.lastOut)} s. ${CROWD_CHECK}`;
+  const some = crowd.wanted > crowd.people ? `${crowd.people.toLocaleString("en")} of ${crowd.wanted.toLocaleString("en")} people were simulated and walk out, the last at ${Math.round(crowd.lastOut)} s; everyone would take longer` : `${crowd.people.toLocaleString("en")} people walk out, the last at ${Math.round(crowd.lastOut)} s`;
+  return `${walk} ${some}. ${CROWD_CHECK}`;
 }
 
 /** What the people-leaving model is checked against (ui/Panels.jsx, People leaving; Methods). */

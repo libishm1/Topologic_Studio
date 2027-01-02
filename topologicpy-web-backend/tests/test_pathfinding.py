@@ -525,13 +525,26 @@ class TestPartsOfTheBuilding:
         mask = pathfinding.routable_mask(graph)
         assert mask[starts[1]], "a pick in the room stays in the room"
 
-    def test_a_scrap_is_not(self):
+    def test_a_small_room_the_graph_keeps_is_a_real_part(self):
+        # Nine places: the graph keeps and shows parts of eight or more (src/core/lattice.js, minFragment).
         graph, starts = self._grids([20, 3])
+        assert pathfinding.routable_mask(graph)[starts[1]]
+
+    def test_a_point_on_a_node_is_that_node_however_small_its_part(self):
+        graph, starts = self._grids([20, 2])
+        mask = pathfinding.routable_mask(graph)
+        on = graph.points[starts[1]]
+        assert pathfinding.resolve_endpoint(graph, on, restrict=mask) == starts[1]
+        beside = on + np.array([0.1, 0.1, 0.0])
+        assert mask[pathfinding.resolve_endpoint(graph, beside, restrict=mask)], "a free point beside a scrap goes to the floor"
+
+    def test_a_scrap_is_not(self):
+        graph, starts = self._grids([20, 2])
         mask = pathfinding.routable_mask(graph)
         assert mask[starts[0]] and not mask[starts[1]]
 
     def test_links_a_wall_blocks_do_not_join_parts(self):
-        graph, starts = self._grids([8, 8, 3], joined_blocked=True)
+        graph, starts = self._grids([8, 8, 2], joined_blocked=True)
         assert graph.components()[0] == 3
         assert not pathfinding.same_part(graph, starts[0], starts[1])
         mask = pathfinding.routable_mask(graph)

@@ -191,7 +191,7 @@ function factLines(s, { roomNames, storeyLines }) {
       if (!s.codeChecked) return "";
       const of = (id) => x.checks.find((k) => k.id === id)?.status;
       const separation = of("separation");
-      return `; code check: walk ${of("travel")}, number of exits ${of("exits")}${separation && separation !== "n/a" ? `, separation ${separation}` : ""}`;
+      return `; code check: walk ${of("travel")}, number of exits ${of("exits")}${separation && separation !== "n/a" ? `, separation ${separation}` : ""}${of("coarse") ? `, a way out through a wall beside a door (the grid is too coarse there) ${of("coarse")}` : ""}`;
     };
     for (const x of eg.storeys.slice(0, storeyLines)) {
       const reached = x.unreached < x.places;
@@ -209,7 +209,7 @@ function factLines(s, { roomNames, storeyLines }) {
       // What fails or cannot be told up there is said, or the storeys listed read as the whole.
       const of = (id, status) => rest.filter((x) => x.checks?.find((k) => k.id === id)?.status === status).length;
       const said = s.codeChecked
-        ? [["travel", "the walk"], ["exits", "the number of exits"], ["separation", "the separation of exits"]]
+        ? [["travel", "the walk"], ["exits", "the number of exits"], ["separation", "the separation of exits"], ["coarse", "a way out through a wall beside a door, the grid being too coarse there"]]
             .flatMap(([id, words]) => [["fail", "fail"], ["cannot tell", "cannot be told on"]].map(([status, verb]) => [of(id, status), `${verb} ${words}`]))
             .filter(([count]) => count)
             .map(([count, words]) => `${count} ${count === 1 ? words.replace(/^fail /, "fails ") : words}`)
@@ -285,7 +285,7 @@ function factLines(s, { roomNames, storeyLines }) {
         (cr.cutOff > 0 ? `; ${cr.cutOff} cut off by the fire stayed where they were` : cr.inside > 0 ? `; ${cr.inside} still inside when the walk stopped` : "") +
         (cr.cutOff > 0 && cr.inside > cr.cutOff ? `; ${cr.inside - cr.cutOff} more still inside when the walk stopped` : "") +
         (cr.trapped > 0 ? `; not among them, about ${cr.trapped} more on places that reach no exit on the graph, who could not leave` : "") +
-        (cr.capped ? "; the number of people was capped, so more would be there" : "") +
+        (cr.capped ? `; the number of people was capped${cr.wanted > cr.people ? ` (that floor holds ${cr.wanted})` : ""}, so more would be there and the last would be out later than this` : "") +
         (cr.outThroughFire > 0 ? `; ${cr.outThroughFire} got out only through places the fire had already made untenable, so not safely` : "") +
         (cr.afterFire > 0 ? `; the fire run ended at ${duration(cr.fireEnds)} with ${cr.afterFire} still on the way out, the fire held as it stood from then on` : "") +
         ".",

@@ -39,6 +39,7 @@ import { lostLevels } from "./lostFloor.js";
 import { settleOutdoors } from "./openFloor.js";
 import { csr, edgeLengths } from "./route.js";
 import { TALL, sprinklerCheck } from "./tallBuilding.js";
+import { withoutWallLinks } from "./wallLinks.js";
 
 const KIND_FLOOR = 0;
 const KIND_STAIR = 1;
@@ -1530,6 +1531,8 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
     }
   }
   spread();
+  // The walks out without the links the grid could only draw through a wall (lattice.js throughWall); null: it has none.
+  const sound = useWalls && graph.throughWall ? withoutWallLinks(graph, { ways: entrances.flatMap((map) => [...map.keys()]), storeyOf: walkStoreyOf, blocked }) : null;
 
   // Per storey. Rank is counted over non-empty storeys only, so an empty level
   // in `levels` (such as a roof/footing datum or filtered landing) never shifts
@@ -1826,6 +1829,16 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
     const steep = steepRamps[s] ? `a ramp of 1 in ${(1 / steepRamps[s]).toFixed(1)} leads off this storey, too steep to count as an exit (${RAMP_EGRESS.clause})` : "";
     if (steep && judged.exitsCheck.status === "fail") judged.exitsCheck.text += `; ${steep}`;
 
+    const noWay = sound ? nodes.filter((v) => travel[v] < Infinity && sound.travel[v] === Infinity).length : 0;
+    const tooFar = sound ? nodes.filter((v) => travel[v] <= limit && sound.travel[v] > limit && sound.travel[v] < Infinity).length : 0;
+    const coarse = noWay
+      ? `${noWay} of ${nodes.length} places get out only by a door whose link runs through a wall`
+      : tooFar
+        ? `${tooFar} of ${nodes.length} places get out within the limit only by a door whose link runs through a wall`
+        : sound?.joined.has(s)
+          ? "parts of this storey are joined only by a door whose link runs through a wall, so an exit on one side may not serve the other"
+          : "";
+
     const checks = [
       {
         id: "travel",
@@ -1854,6 +1867,16 @@ function judgeReading(graph, { exits = [], levels = [], storeyNames = [], exitDo
               id: "offgraph",
               status: "cannot tell",
               text: `${Math.round(lostOn.get(s))} m² more floor at this level has no door or stair leading to it in the model, so it is not counted or judged`,
+              clause: L.travel.clause,
+            },
+          ]
+        : []),
+      ...(coarse
+        ? [
+            {
+              id: "coarse",
+              status: "cannot tell",
+              text: `${coarse}: the grid is too coarse to see the space behind that door, so build the graph at a finer spacing`,
               clause: L.travel.clause,
             },
           ]

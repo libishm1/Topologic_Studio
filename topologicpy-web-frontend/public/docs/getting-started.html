@@ -115,7 +115,7 @@
     <p><span class="label">Graph settings</span> change how the graph is built. Changes apply when the graph is rebuilt.</p>
     <dl>
       <dt class="label">Grid spacing</dt>
-      <dd><p>0.5 m by default, 0.2 to 2 m. A smaller spacing follows narrow passages better and makes a bigger graph.</p></dd>
+      <dd><p>0.5 m by default, 0.2 to 2 m. A smaller spacing follows narrow passages better and makes a bigger graph. Coarser than 0.5 m, the grid may have no point in a narrow space behind a door: the Graph step then says at how many doors a route runs through a wall, and a route that takes one says so too. The code check and the performance check then cannot tell for the places that depend on it.</p></dd>
       <dt class="label">Max vertical step</dt>
       <dd><p>0.35 m by default, 0.05 to 1.5 m: the most height one floor link may span. Raise it only for ramps or split levels.</p></dd>
       <dt class="label">Agent height</dt>
@@ -163,7 +163,7 @@
     <p>Studio works best on architectural models with slabs or floors, walls, doors and stairs. Some things that help, and what Studio does when they are missing:</p>
     <ul>
       <li><span class="label">Exits.</span> Mark exit doors with <code>FireExit</code> or <code>IsExternal</code> in <code>Pset_DoorCommon</code>, or give them an external space boundary. Otherwise Studio guesses from doors with floor on one side only, and tells you it did.</li>
-      <li><span class="label">Stairs.</span> Stairs are walked along their flights, including flights and treads aggregated into an <code>IfcStair</code>. A stair modelled without treads, or a room named as a stair, is walked along an assumed dog-leg line inside its footprint.</li>
+      <li><span class="label">Stairs.</span> Stairs are walked along their flights, including flights and treads aggregated into an <code>IfcStair</code>. A stair modelled without treads, or a room named as a stair, is walked along an assumed dog-leg line inside its footprint. The floor drawn on inside a stair, or with less than 1.2 m to the tread above, is not walked on.</li>
       <li><span class="label">Lifts and escalators</span> (<code>IfcTransportElement</code>, or rooms and objects named as lifts) join floors only when <span class="label">Use lifts and escalators</span> is on.</li>
       <li><span class="label">Rooms</span> (<code>IfcSpace</code>) are needed for the two-zone fire model and for placing sprinklers per room. Where a model has few or no floor slabs (the NIBS Office walks on its spaces), the PlumeGraph grid takes the spaces' floors as slabs.</li>
       <li><span class="label">Up axis.</span> Most files are read correctly as they are; if the graph lies on a wall instead of a floor, change <span class="label">Up axis</span> in the graph settings.</li>

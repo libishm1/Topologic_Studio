@@ -19,6 +19,7 @@ import { CORE_ESCALATOR, CORE_LIFT, CORE_NAMES, CORE_STAIR, coreStacks, levelsOf
 import { doorRooms } from "./exitEvidence.js";
 import { LOST_FLOOR_M2, farPaving, joinedFloor, lostFloor } from "./lostFloor.js";
 import { distanceToTread, passingTreads, stairLinks, stairPatches } from "./stairs.js";
+import { floorUnderStairs } from "./underStairs.js";
 import {
   DEFAULT_MIN_HEADROOM,
   DEFAULT_STOREY_STEP,
@@ -392,6 +393,8 @@ function heightRanges(meshes, up) {
 
 /** Up to this many cells (500 m x 500 m) the index lies in one flat grid; a wall drawn far from the building goes over it. */
 const FLAT_CELLS = 250000;
+/** A slanting segment whose box holds more cells than this (a wall drawn kilometres long) is put only in those it passes. */
+const LONG_BOX = 10000;
 
 /**
  * A uniform grid over plan segments, for edge and point queries. `owners`
@@ -444,7 +447,17 @@ export class SegmentIndex {
     const each = (fn) => {
       for (let s = 0; s < n; s += 1) {
         const o = s * 4;
-        for (let i = box[o]; i <= box[o + 1]; i += 1) for (let j = box[o + 2]; j <= box[o + 3]; j += 1) fn(i, j, s);
+        if ((box[o + 1] - box[o]) * (box[o + 3] - box[o + 2]) <= LONG_BOX) {
+          for (let i = box[o]; i <= box[o + 1]; i += 1) for (let j = box[o + 2]; j <= box[o + 3]; j += 1) fn(i, j, s);
+          continue;
+        }
+        // One cell more to each side, for rounding.
+        const slope = (segs[o + 3] - segs[o + 1]) / (segs[o + 2] - segs[o]);
+        for (let i = box[o]; i <= box[o + 1]; i += 1) {
+          const ya = segs[o + 1] + (i * cell - segs[o]) * slope, yb = ya + cell * slope;
+          const to = Math.min(box[o + 3], Math.floor(Math.max(ya, yb) / cell) + 1);
+          for (let j = Math.max(box[o + 2], Math.floor(Math.min(ya, yb) / cell) - 1); j <= to; j += 1) fn(i, j, s);
+        }
       }
     };
     if (this.sparse) {
@@ -612,6 +625,9 @@ export class SegmentIndex {
   }
 }
 const NONE = Object.freeze([]);
+
+/** A door's frame and lining each side (m): a grid point this near its edge is not in the opening. */
+const JAMB = 0.1;
 
 // ---------------------------------------------------------------- linking
 
@@ -836,6 +852,8 @@ export function buildLatticeGraph({
   // Indices count half steps (see sampleTriangles' `scale`).
   const hs = s / 2;
   const plan = (i, j) => [i * hs * cos - j * hs * sin, i * hs * sin + j * hs * cos];
+  // The floor drawn on inside or low under a flight (underStairs.js).
+  const underStair = floorUnderStairs(stairParts, { up, h0, h1 });
   const turned = new Set(); // by the storey rule alone
   kept = kept.filter((n) => {
     const [x, y] = plan(samples.i[n], samples.j[n]);
@@ -849,6 +867,7 @@ export function buildLatticeGraph({
       const ry = roofGrid.minHeightAbove(x, y, h + 0.05);
       if (Number.isFinite(ry) && ry - h < minHeadroom) return false;
     }
+    if (underStair?.take(x, y, h)) return false;
     // Storey-level check: when declared storeys are present, non-landing /
     // non-ramp floor nodes must sit within a step height of a walkable storey
     // or on a walkable IfcSpace floor.
@@ -1140,7 +1159,7 @@ export function buildLatticeGraph({
   // door is in, only by one behind it. They
   // are the only links off the lattice, and each one is a real doorway.
   const doorEdge = new Set();
-  const throughWall = [];
+  const throughWall = [], shut = new Set();
   const doorReport = [];
   const pairKey = (a, b) => (a < b ? a * 4294967296 + b : b * 4294967296 + a);
   const linked = new Set();
@@ -1164,7 +1183,7 @@ export function buildLatticeGraph({
     return out.sort((a, b) => a - b);
   };
   for (const [dx, dy, dlow, ux, uy, width, itemId] of doorPoints) {
-    const report = { x: dx, y: dy, sill: dlow, width, itemId: itemId ?? null, node: -1, added: false, sides: [0, 0] };
+    const report = { x: dx, y: dy, sill: dlow, width, ux, uy, itemId: itemId ?? null, node: -1, added: false, sides: [0, 0] };
     doorReport.push(report);
     const nx = -uy, ny = ux;
     const half = Math.max(width / 2, s / 2) + 1e-6;
@@ -1177,8 +1196,12 @@ export function buildLatticeGraph({
     }
     if (!local.length) continue;
     let door = -1, score = Infinity;
+    // Not one beside a jamb, which on a coarse grid stands in the wall's own
+    // edge: its link through the wall was blocked and the next one, two steps
+    // long, ran through it. The door then gets a node of its own in the middle.
+    const inOpening = Math.max(width / 2 - JAMB, 0.25) + 1e-6;
     for (const [n, along, across] of local) {
-      if (Math.abs(across) <= s / 2 && Math.abs(along) + Math.abs(across) < score) {
+      if (Math.abs(across) <= s / 2 && Math.abs(along) <= inOpening && Math.abs(along) + Math.abs(across) < score) {
         door = n;
         score = Math.abs(along) + Math.abs(across);
       }
@@ -1204,11 +1227,20 @@ export function buildLatticeGraph({
     const pastDoorway = 0.35;
     const px = points[door * 3 + h0], py = points[door * 3 + h1];
     const doorAcross = (px - dx) * nx + (py - dy) * ny;
-    const walled = ([n, , across]) => {
-      if (Math.abs(across) <= pastDoorway) return false;
-      const f = Math.max(0, (Math.sign(across) * pastDoorway - doorAcross) / (across - doorAcross));
+    const walled = ([n, along, across]) => {
       const qx = points[n * 3 + h0], qy = points[n * 3 + h1];
-      return sectionFor(Math.min(heights[n], heights[door])).crosses(px + f * (qx - px), py + f * (qy - py), qx, qy);
+      const index = sectionFor(Math.min(heights[n], heights[door]));
+      if (Math.abs(across) > pastDoorway) {
+        const f = Math.max(0, (Math.sign(across) * pastDoorway - doorAcross) / (across - doorAcross));
+        if (index.crosses(px + f * (qx - px), py + f * (qy - py), qx, qy)) return true;
+      }
+      if (Math.abs(along) <= width / 2) return false;
+      // Beside the opening, where only a coarse grid looks: the next room's, unless one gets there out of the opening and round its jamb.
+      const front = Math.sign(along) * inOpening;
+      return ![0.2, 0.35, 0.5, 0.7].some((d) => {
+        const out = Math.sign(across) * d, bx = dx + along * ux + out * nx, by = dy + along * uy + out * ny;
+        return !index.crosses(dx + front * ux + out * nx, dy + front * uy + out * ny, bx, by) && !index.crosses(bx, by, qx, qy);
+      });
     };
     for (const side of [1, -1]) {
       const sorted = local
@@ -1216,10 +1248,20 @@ export function buildLatticeGraph({
         .sort((p, q) => Math.abs(p[2]) - Math.abs(q[2]) || Math.abs(p[1]) - Math.abs(q[1]));
       const clear = sorted.filter((q) => !walled(q));
       const near = (clear.length ? clear : sorted).slice(0, 3);
-      report.sides[side > 0 ? 0 : 1] = near.length;
+      // Floor left out under a stair is floor on that side all the same: a cupboard's door is not one to the open air.
+      const inSide = (x, y) => Math.abs((x - dx) * ux + (y - dy) * uy) <= half && side * ((x - dx) * nx + (y - dy) * ny) > 1e-6 && Math.abs((x - dx) * nx + (y - dy) * ny) <= 1.0 + s;
+      report.sides[side > 0 ? 0 : 1] = near.length || (underStair?.any(inSide, dlow, maxEdgeRise + 0.05) ? 1 : 0);
+      // A door that stands in a shallow closet on the grid has its space there: what is behind the closet's back wall is not on its way.
+      const inCloset =
+        !clear.length &&
+        nodesNear(px, py, 1.5 * s).some((n) => {
+          const qx = points[n * 3 + h0], qy = points[n * 3 + h1];
+          return linked.has(pairKey(door, n)) && side * ((qx - dx) * nx + (qy - dy) * ny) > 1e-6 && !sectionFor(Math.min(heights[n], heights[door])).crosses(px, py, qx, qy);
+        });
       for (const [n] of near) {
         doorEdge.add(edges.length / 2);
         if (!clear.length) throughWall.push(edges.length / 2);
+        if (inCloset) shut.add(edges.length / 2);
         linked.add(pairKey(door, n));
         edges.push(door, n);
       }
@@ -1433,6 +1475,15 @@ export function buildLatticeGraph({
 
   const edgeCount = edges.length / 2;
   const blocked = new Uint8Array(edgeCount);
+  // On a coarse grid a link can step over the low part of a flight, 1.2 m of it on a steep one.
+  // It may where half a step to one side is free: people walk round there.
+  const stepsOver = (index, ax, ay, bx, by, h) => {
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
+    return Boolean(underStair?.low(mx, my, h)) && ![0.5, -0.5].some((f) => {
+      const x = mx - f * (by - ay), y = my + f * (bx - ax);
+      return !underStair.low(x, y, h) && !index.crosses(mx, my, x, y) && !index.inside(x, y);
+    });
+  };
   for (let e = 0; e < edgeCount; e += 1) {
     if (doorEdge.has(e) || stairEdge.has(e)) continue;
     const a = edges[e * 2], b = edges[e * 2 + 1];
@@ -1447,7 +1498,8 @@ export function buildLatticeGraph({
       index.crosses(ax, ay, bx, by) ||
       index.inside(ax + (bx - ax) * 0.25, ay + (by - ay) * 0.25) ||
       index.inside((ax + bx) / 2, (ay + by) / 2) ||
-      index.inside(ax + (bx - ax) * 0.75, ay + (by - ay) * 0.75)
+      index.inside(ax + (bx - ax) * 0.75, ay + (by - ay) * 0.75) ||
+      (s > 1 && stepsOver(index, ax, ay, bx, by, Math.min(heights[a], heights[b])))
     ) {
       blocked[e] = 1;
     }
@@ -1479,6 +1531,7 @@ export function buildLatticeGraph({
   // joined without them, the wall is real (a closet with no grid point of its
   // own) and the link is blocked. Where they are not, the wall may only be
   // drawn without its opening, and the link stays rather than cut a room off.
+  let crossing = null; // 1 on the links kept through a wall, for the routes that take one to say so
   if (throughWall.length) {
     const root = Int32Array.from({ length: total }, (_, i) => i);
     const find = (x) => {
@@ -1487,7 +1540,10 @@ export function buildLatticeGraph({
     };
     const doubtful = new Set(throughWall);
     for (let e = 0; e < edgeCount; e += 1) if (!blocked[e] && !doubtful.has(e)) root[find(edges[e * 2])] = find(edges[e * 2 + 1]);
-    for (const e of throughWall) if (find(edges[e * 2]) === find(edges[e * 2 + 1])) blocked[e] = 1;
+    for (const e of throughWall) {
+      if (shut.has(e) || find(edges[e * 2]) === find(edges[e * 2 + 1])) blocked[e] = 1;
+      else (crossing ||= new Uint8Array(edgeCount))[e] = 1;
+    }
   }
 
   // Fragments and inaccessible canopies/rooftops: pieces smaller than
@@ -1522,6 +1578,31 @@ export function buildLatticeGraph({
     const dropRoot = new Uint8Array(total);
     for (let r = 0; r < total; r += 1) {
       if (size[r] > 0 && size[r] < minFragment && !special[r]) dropRoot[r] = 1;
+    }
+    // The dead space under the high end of a flight, with no door to it: no one's way.
+    // Cut-off floor with nothing over it stays, as floor that reaches no exit.
+    if (underStair?.count()) {
+      const cellsOf = new Int32Array(total), under = new Int32Array(total);
+      for (let n = 0; n < count; n += 1) {
+        const r = find(n);
+        if (special[r] || dropRoot[r]) continue;
+        cellsOf[r] += 1;
+        if (underStair.over(points[n * 3 + h0], points[n * 3 + h1], heights[n])) under[r] += 1;
+      }
+      const crosses = (x0, y0, x1, y1, h) => sectionFor(h).crosses(x0, y0, x1, y1);
+      const step = 1.45 * s, rise = maxEdgeRise + 1e-6; // a diagonal, and a floor link's rise
+      for (let r = 0; r < total; r += 1) {
+        if (!(under[r] * 2 > cellsOf[r]) || cellsOf[r] * s * s >= LOST_FLOOR_M2) continue;
+        // Only where the stair cuts it off: a room walled all round, with no door in the model, was cut off without it.
+        const pocket = [];
+        for (let n = 0; n < count; n += 1) if (find(n) === r) pocket.push([points[n * 3 + h0], points[n * 3 + h1], heights[n]]);
+        const other = (x, y, h) =>
+          nodesNear(x, y, step).some((n) => {
+            const nx = points[n * 3 + h0], ny = points[n * 3 + h1];
+            return kinds[n] !== KIND_STAIR && find(n) !== r && Math.hypot(nx - x, ny - y) <= step && Math.abs(heights[n] - h) <= rise && !crosses(x, y, nx, ny, Math.min(h, heights[n]));
+          });
+        if (underStair.parts(pocket, step, rise, crosses, other)) dropRoot[r] = 1;
+      }
     }
     if (hasAnyAccess) {
       const candidateRoots = new Set();
@@ -1588,13 +1669,15 @@ export function buildLatticeGraph({
         landing[m] = landing[n];
       }
       outEdges = [];
-      const keptBlocked = [];
+      const keptBlocked = [], keptCrossing = [];
       for (let e = 0; e < edgeCount; e += 1) {
         const a = remap[edges[e * 2]], b = remap[edges[e * 2 + 1]];
         if (a < 0 || b < 0) continue;
         outEdges.push(a, b);
         keptBlocked.push(blocked[e]);
+        if (crossing) keptCrossing.push(crossing[e]);
       }
+      if (crossing) crossing = Uint8Array.from(keptCrossing);
       outBlocked = Uint8Array.from(keptBlocked);
       for (const d of doorReport) d.node = d.node >= 0 ? remap[d.node] : -1;
       total = next;
@@ -1728,6 +1811,9 @@ export function buildLatticeGraph({
     // floor people stand on: [{height, area, why}] (lostFloor.js).
     lost,
     blocked: outBlocked,
+    // 1 on door links that pass a second wall, null for none: the grid has no
+    // place between that door and the wall, so nothing better is known there.
+    throughWall: crossing,
     walls: wallList,
     // The wall sections the links were blocked with, keyed by 10 cm of
     // section height, so routes can be straightened against the same walls.
@@ -1758,6 +1844,7 @@ export function buildLatticeGraph({
       liftLinks: coreReport.filter((c) => c.kind !== "stair").reduce((sum, c) => sum + c.linked, 0),
       blockedEdges: blockedCount,
       cornerBlocked,
+      doorsThroughWall: crossing ? new Set(outEdges.filter((_, k) => !(k % 2) && crossing[k / 2])).size : 0,
       walls: wallList.length,
       angleDeg: (angle * 180) / Math.PI,
       spacing: s,
