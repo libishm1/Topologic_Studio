@@ -177,7 +177,7 @@ export function guidedHeadline(run, facts = {}) {
     const parts = [`Peak ${Math.round(combustion.peak)} kW`];
     // Under sprinklers, when the first head opened; else when a smoke detector did.
     if (run.fire.sprinklers) parts.push(Number.isFinite(combustion.firstSprinkler) ? `the first sprinkler opens at ${Math.round(combustion.firstSprinkler)} s` : "no sprinkler opens");
-    else parts.push(Number.isFinite(combustion.detectedAt) ? `a smoke detector responds at ${Math.round(combustion.detectedAt)} s` : "no smoke detector responds");
+    else parts.push(Number.isFinite(combustion.detectedAt) ? `a smoke detector responds at ${Math.round(combustion.detectedAt)} s` : combustion.detectors === 0 ? "no ceiling over the fire on the run's grid, so no smoke detector" : "no smoke detector responds");
     if (run.fire.onRoute && rerouted()) parts.push(rerouted());
     // On the validated grid, the run card's one-line verdict too.
     return `${parts.join("; ")}.${run.fire.calibratedGrid && combustion.verdict ? ` ${combustion.verdict}` : ""}`;

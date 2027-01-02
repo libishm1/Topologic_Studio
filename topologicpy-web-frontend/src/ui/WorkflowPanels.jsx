@@ -1520,6 +1520,7 @@ export function ResultsPanel({
               {summary.hazardInterval && (
                 <p className="results-summary__interval">{summary.hazardInterval}</p>
               )}
+              {summary.smokeNote && <p className="results-summary__interval">{summary.smokeNote}</p>}
 
               {summary.notSimulated.length > 0 && (
                 <div className="not-simulated" role="note">

@@ -21,6 +21,7 @@ import { CROWD_COLOURS } from "../viewer/crowdColours.js";
 import { afterFireText } from "../core/afterFire.js";
 import { crossCheckRoute } from "../core/crossCheckWords.js";
 import { comparisonFacts } from "../core/engineCompare.js";
+import { smokeDoubt, smokeLine } from "../core/smokeBudget.js";
 import { FORECAST_COLORS, routeColor } from "../lib/routeColors.js";
 import { DEFAULT_SETTINGS, PLAN_SETTINGS, fireModelIn, hasRooms, isFlamescapes } from "../state/useStudio.js";
 import { FIRE_CLASSES, FIRE_CLASS_KEYS, waterResponse } from "../core/fireClasses.js";
@@ -1184,12 +1185,12 @@ function sprinklerLine(live, summary) {
     return `${s(head[key])} (${kw(head[hrr])})`;
   };
   const estimate = first("estimate", "hrrEstimate"), late = first("late", "hrrLate");
-  const offGrid = summary.heads.filter((h) => !h.onGrid).length;
+  const inWall = summary.heads.filter((h) => h.inWall).length, offGrid = summary.heads.filter((h) => !h.onGrid).length - inWall;
   const water = summary.stats?.emitted > 0
     ? `; ${summary.stats.emitted.toFixed(0)} kg of water${summary.stats.evaporated !== null && summary.stats.evaporated !== undefined ? `, ${summary.stats.evaporated.toFixed(1)} kg evaporated` : ""}`
     : "";
   const opened = `${summary.open.length} opened (on the ${summary.reading === "late" ? "late bound" : "estimate"})`;
-  return `${heads}; the first opens at ${estimate || "none"} by the estimate, ${late || "none"} by the late bound; ${opened}${summary.covered ? `, ${summary.covered} fuel cells under them` : ""}${water}${offGrid ? `; ${offGrid} outside the fire grid` : ""}`;
+  return `${heads}; the first opens at ${estimate || "none"} by the estimate, ${late || "none"} by the late bound; ${opened}${summary.covered ? `, ${summary.covered} fuel cells under them` : ""}${water}${offGrid ? `; ${offGrid} outside the fire grid` : ""}${inWall ? `; ${inWall} inside a wall on the grid, so ${inWall === 1 ? "it reads" : "they read"} no gas` : ""}`;
 }
 
 /**
@@ -1272,7 +1273,7 @@ function PreMovementChart({ curves, measuredLabel }) {
 function detectedBy(from, detectors) {
   const words = {
     ceiling: `from the run's ${detectors ? `${detectors} ` : ""}ceiling detectors`,
-    run: "from the run's smoke at head height (a run kept from before the ceiling detectors)",
+    run: "from the run's smoke at head height (no detector in it: no ceiling over the fire on its grid, or an FDS replay)",
     "not in the run": "as set: the run's smoke never reached a detector's threshold",
     "no run": "as set: only a PlumeGraph run gives smoke to detect",
     "no plan": "as set: the run's smoke is read when you plan with the forecast",
@@ -2597,7 +2598,7 @@ function leaveWithin(leaveBy) {
 
 function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
   const { result, inputs } = plan;
-  const { earliest, leastDose, leaveBy, snapshot, front, truncated, coarsened, mapStep, zone, coverage } = result;
+  const { earliest, leastDose, leaveBy, snapshot, front, truncated, coarsened, mapStep, zone, coverage, smoke } = result;
   // What the plan was made with, not what the fields say now (review M2).
   const depart = inputs.departAfter || 0;
   const limit = inputs.doseLimit;
@@ -2618,6 +2619,11 @@ function ForecastResult({ plan, settings, deadlinesShown, roomName }) {
         <Notice tone="warning">
           The PlumeGraph grid covered only the area round the fire
           {Number.isFinite(coverage.inGrid) ? ` (${Math.round(coverage.inGrid * 100)}% of the graph's nodes)` : ""}. Outside it this plan reads clear air, so routes and deadlines there are optimistic.
+        </Notice>
+      )}
+      {smokeDoubt(smoke) && (
+        <Notice tone="warning">
+          The fire run lost {Math.round(100 * smoke.lost)} % of the smoke it made, so this plan reads cleaner air than the fire would leave: its routes and times are optimistic.
         </Notice>
       )}
       {changed && (
@@ -3060,6 +3066,12 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
             {Math.round(combustion.hrr ?? 0)} kW (peak {Math.round(combustion.peak ?? 0)} kW)
           </dd>
         </div>
+        {combustion.detectors === 0 && combustion.time > 0 && !combustion.imported && combustion.backend?.kind !== "fds" && (
+          <div className="result__item">
+            <dt className="result__label">Smoke detectors</dt>
+            <dd className="result__value">No ceiling over the fire on this run&apos;s grid, so no smoke detector is placed</dd>
+          </div>
+        )}
         {combustion.detectors > 0 && (
           <div className="result__item">
             <dt className="result__label">Smoke detectors</dt>
@@ -3118,6 +3130,7 @@ export function CombustionStatus({ combustion, running, smokeControl = null }) {
           {combustion.unsealed === 1 ? "1 shut window or door" : `${combustion.unsealed} shut windows or doors`} could not be made airtight on the grid; smoke may pass {combustion.unsealed === 1 ? "it" : "them"}.
         </p>
       )}
+      {smokeLine(combustion.smokeSummary) && <Notice tone="warning">{smokeLine(combustion.smokeSummary)}</Notice>}
       {combustion.backend && (
         <p className="result__note">
           {combustion.backend.kind === "fds" ? (

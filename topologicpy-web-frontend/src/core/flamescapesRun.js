@@ -44,6 +44,7 @@ import { systemsDetect, systemsSetup, systemsSummary } from "./suppressionSystem
 import { detectorChambers } from "./tenability.js";
 import { MATERIAL, MATERIALS, gridFor, interiorCells, interiorFuel, occupancy, raysFor, rng, snapHoles, toLocal, toWorld, volumeFractions } from "./voxelize.js";
 import { coversOver, cutOff, indoors, nearGrid, openCellAt, placeItem, sealLeaves, sightThrough } from "./fireSetup.js";
+import { smokeBudget } from "./smokeBudget.js";
 // The CO dose and the forecast from frames live in forecast.js, so the
 // forecast worker does not load the solver; re-exported here.
 import { DETECTOR_VISIBILITY } from "./forecast.js";
@@ -323,8 +324,11 @@ export function buildScene(geometry, {
     }
   }
   let contentsCells = pool.cells, contentsMasses = pool.masses;
-  if (itemFire) {
-    const under = new Set(itemFire.layers.flat());
+  // The app's item lit in the grid (a metal, a battery, or growth by the solver) stands in place of its column's
+  // contents too: a cell holds one fuel, so left there they burnt as the item's, two or three times its mass.
+  const litInGrid = app && ignitionCell >= 0 && !itemFire;
+  if (itemFire || litInGrid) {
+    const under = new Set(itemFire ? itemFire.layers.flat() : contentsColumn(pool.cells, ignitionCell, grid.nx));
     const keep = [];
     for (let q = 0; q < pool.cells.length; q += 1) if (!under.has(pool.cells[q])) keep.push(q);
     contentsCells = keep.map((q) => pool.cells[q]);
@@ -340,6 +344,9 @@ export function buildScene(geometry, {
     contents: { cells: contentsCells, masses: contentsMasses },
     contentsSummary: summary,
     ...(app ? { sight, leaves, covered: covers ? covers.over !== null : null } : {}),
+    // The edges of the fire's own room, its walls, doors and windows, for its detectors (ceilingDetectors); and water past
+    // burnt contents (flamescapes.js spray).
+    ...(app ? { roomSight: sightThrough([geometry.walls, geometry.doors, geometry.openings, geometry.openWindows, geometry.leaves].flatMap((l) => l || []), grid.axes), wetBelow: true } : {}),
     ignition: ignitionCell >= 0 ? { cell: ignitionCell, mass: item.mass, area: item.area, ...(itemFire ? { designFire: itemFire.design } : {}) } : null,
     pilot: ignitionCell >= 0 && !itemFire ? { cells: [ignitionCell], ...burner } : null,
     ...(itemFire ? { burner: itemFire } : {}),
@@ -351,6 +358,13 @@ export function buildScene(geometry, {
     clipped,
     fuels: { contentsFuel, ignitionFuel },
   };
+}
+
+/** The contents cells of a column from `cell` up, as far as one stands on another. */
+function contentsColumn(cells, cell, nx) {
+  const held = new Set(cells), column = [];
+  for (let c = cell; held.has(c); c += nx) column.push(c);
+  return column;
 }
 
 /**
@@ -745,6 +759,13 @@ export const DETECTOR_RADIUS = 7.0;
  * smaller, so a ray it stops at once does not put a detector over the
  * plume, which would time detection too early.
  *
+ * The app's scenes know the edges of the fire's room (`roomSight`): there a
+ * ray also stops at a wall or a door of the model, open or shut, as a door's
+ * head can be a single cell under the ceiling, or none; and before the grid's
+ * outer layer, which the solver holds at clean outside air, so that a detector
+ * there never responded. Under a door's head or a beam the ceiling beside it
+ * counts. With no ceiling over the fire there is no detector.
+ *
  * @returns {{cells: Int32Array, distance: Float32Array}} grid cells and their distances from the fire (m)
  */
 export function ceilingDetectors(scene, { radius = DETECTOR_RADIUS, rays = 16 } = {}) {
@@ -764,25 +785,52 @@ export function ceilingDetectors(scene, { radius = DETECTOR_RADIUS, rays = 16 } 
   };
   const ceiling = top(i0, k0);
   if (ceiling < 0) return none;
+  const { roomSight } = scene;
+  const edge = roomSight ? 1 : 0;
+  // A column open to the grid's top has nothing over it.
+  const roofless = (j) => roomSight && j >= g.ny - 1;
+  if (roofless(ceiling)) return none;
+  const across = (i) => g.origin[0] + (i + 0.5) * g.h, along = (k) => g.origin[2] + (k + 0.5) * g.h, height = g.origin[1] + (head + 0.5) * g.h;
+  const leaves = (i, k) => roomSight && !roomSight(height, across(i0), along(k0), across(i), along(k));
   const stride = 0.5 * g.h;
   const steps = Math.ceil(radius / stride);
-  const ends = [];
-  for (let r = 0; r < rays; r += 1) {
-    const angle = (2 * Math.PI * r) / rays;
-    const di = Math.cos(angle), dk = Math.sin(angle);
-    let found = -1, far = 0;
-    for (let s = 0; s <= steps; s += 1) {
-      const d = Math.min(radius, s * stride);
-      const i = Math.floor(i0 + 0.5 + (di * d) / g.h), k = Math.floor(k0 + 0.5 + (dk * d) / g.h);
-      if (i < 0 || k < 0 || i >= g.nx || k >= g.nz) break;
-      const j = top(i, k);
-      if (j < 0 || Math.abs(j - ceiling) > 1) break;
-      found = at(i, j, k);
-      far = d;
+  let ends = [];
+  // The rays' ends under the ceiling at row `level`; `beside`, how far from the fire something lower is passed over (m).
+  const cast = (level, beside) => {
+    ends = [];
+    for (let r = 0; r < rays; r += 1) {
+      const angle = (2 * Math.PI * r) / rays;
+      const di = Math.cos(angle), dk = Math.sin(angle);
+      let found = -1, far = 0;
+      for (let s = 0; s <= steps; s += 1) {
+        const d = Math.min(radius, s * stride);
+        const i = Math.floor(i0 + 0.5 + (di * d) / g.h), k = Math.floor(k0 + 0.5 + (dk * d) / g.h);
+        if (i < edge || k < edge || i >= g.nx - edge || k >= g.nz - edge) break;
+        const j = top(i, k);
+        if (j >= 0 && j < level - 1 && d <= beside && !leaves(i, k)) continue;
+        if (j < 0 || Math.abs(j - level) > 1 || roofless(j) || leaves(i, k)) break;
+        found = at(i, j, k);
+        far = d;
+      }
+      if (found >= 0) ends.push([found, far]);
     }
-    if (found >= 0) ends.push([found, far]);
+    return ends.reduce((m, [, d]) => Math.max(m, d), 0);
+  };
+  let farthest = cast(ceiling, 0);
+  // Under a door's head or a beam every ray stops at once, and the detector would hang in the plume and respond at
+  // once: the ceiling is then the one beside it, the highest within reach of the fire that no wall hides.
+  const NARROW = 1.2;
+  if (roomSight && farthest < NARROW) {
+    let high = ceiling;
+    const w = Math.ceil(NARROW / g.h);
+    for (let k = Math.max(1, k0 - w); k <= Math.min(g.nz - 2, k0 + w); k += 1) {
+      for (let i = Math.max(1, i0 - w); i <= Math.min(g.nx - 2, i0 + w); i += 1) {
+        if (Math.hypot(i - i0, k - k0) * g.h <= NARROW && top(i, k) > high && !leaves(i, k)) high = top(i, k);
+      }
+    }
+    if (roofless(high)) return none;
+    if (high > ceiling + 1) farthest = cast(high, NARROW);
   }
-  const farthest = ends.reduce((m, [, d]) => Math.max(m, d), 0);
   const seen = new Set();
   const cells = [], distance = [];
   for (const [cell, d] of ends) {
@@ -1123,6 +1171,7 @@ export function sprinklerResult(run) {
  * {T (K), u (m/s)}. With `systems` (systemsRun), each frame's `systems`
  * says which rooms were detected in it and which have discharged, and the
  * result's `systems.rooms` when each was detected, discharged and what it did.
+ * The result's `smoke` says where the soot the run made went (smokeBudget.js).
  * With `detectorEntryLag` (off by default) the ceiling detectors and the
  * systems' detectors read the smoke in their chambers, which follows the
  * smoke at their cells with Heskestad's entry lag at the gas speed there
@@ -1246,6 +1295,9 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   out.health = health || { ok: true, maxSpeed: +speed.toFixed(2), substeps: mostSubsteps };
   // The app's set-up: which places it read nothing at (fireCoverage.js unreadPlaces).
   if (scene.sight) out.unread = unreadNodes(cells);
+  // How much of the smoke it made the run still holds or let out (smokeBudget.js), when it made any.
+  const made = smokeOf(sim);
+  if (made) out.smoke = made;
   // Only when the run has systems, so a run without them keeps its result's shape.
   if (sys) out.systems = systemsResult(sys);
   // Likewise a design-fire first item.
@@ -1269,6 +1321,17 @@ export function runScene(scene, { nodes, upAxis = "y", agentHeight = 0.75, headH
   }
   return keep ? { ...out, T: cut(T, n), vis: cut(vis, n), co: cut(co, n), soot: cut(soot, n), co2: cut(co2, n), o2: cut(o2, n), detectorVis: cut(detectorVis, D) } : out;
 }
+
+/** The soot in the gas (kg) of a solver's fields: the CPU's own, or the GPU's read back. */
+export function sootInGas({ kind, rho, Y }, V) {
+  let mass = 0;
+  for (let c = 0; c < kind.length; c += 1) if (kind[c] !== SOLID_KIND) mass += rho[c] * V * Y[c * NS + SPECIES.SOOT];
+  return mass;
+}
+
+/** Where the smoke a CPU run made has gone (smokeBudget.js), from the tallies the solver keeps and its last state. */
+export const smokeOf = (sim) =>
+  smokeBudget({ made: sim.stats.sootReleased, gas: sootInGas(sim, sim.V), walls: sim.stats.sootDeposited, left: sim.stats.sootLeft + (sim.stats.fanSootOut || 0) });
 
 /**
  * A failed run's health, for the result (proposal A): why (non-finite,

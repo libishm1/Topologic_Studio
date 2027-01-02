@@ -59,7 +59,9 @@ import { DEFAULTS } from "./flamescapes.js";
 // reaches the cover over the fire and the storey above, shut leaves and panes
 // sealed on their planes, floors for rooms with no slab, the item on its own
 // floor and side of the wall, contents in rooms only, places beside walls
-// read.
+// read, the item in place of the contents in its column, the ceiling detectors
+// in the fire's own room, heads beside walls read, water down to the fuel left
+// under burnt contents, and the smoke counted.
 export const RUN_CACHE_VERSION = 16;
 export const BUDGET = 256 * 2 ** 20;
 export const MAX_RUN = 96 * 2 ** 20;

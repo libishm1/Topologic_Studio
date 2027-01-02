@@ -9,6 +9,7 @@
 import { validationLine } from "./calibrationStatus.js";
 import { lostFloorText } from "./lostFloor.js";
 import { storeysAt } from "./storeyHeights.js";
+import { smokeLine } from "./smokeBudget.js";
 
 const round = (v, d = 1) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);
 const list = (items, max) => (items.length > max ? `${items.slice(0, max).join(", ")} and ${items.length - max} more` : items.join(", "));
@@ -260,6 +261,8 @@ function factLines(s, { roomNames, storeyLines }) {
               : "The solver is not calibrated."
         } Its heat release depends on the grid.`,
     );
+    const lost = smokeLine(c.smokeSummary);
+    if (lost) lines.push(lost);
     const o = c.openings;
     if (o) {
       lines.push(
@@ -362,6 +365,7 @@ function factLines(s, { roomNames, storeyLines }) {
         `occupants must be able to set off up to ${Math.round(pf.start)} s after ignition${pf.factor > 1 ? " beside an exit, later farther away" : ""}; ` +
         `detection at ${Math.round(pf.detection)} s ${DETECTED_BY[pf.detectionFrom] || "as set"}, the alarm at ${Math.round(pf.cue)} s` +
         (storeys.length ? `; storeys: ${storeys.map(([st, n]) => `${n} ${st}`).join(", ")}` : "") +
+        (pf.status === "cannot tell" && pf.doubt ? `; ${pf.doubt}` : "") +
         (busiest?.wait > 0 ? `; the busiest door passes ${Math.round(busiest.persons)} people and holds them up to ${Math.round(busiest.wait)} s` : "") +
         ".",
     );

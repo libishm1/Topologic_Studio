@@ -41,6 +41,7 @@ import { linkedKey } from "./core/linkedKey.js";
 import { storeysAt } from "./core/storeyHeights.js";
 import { roomlessFloor } from "./core/roomlessFloor.js";
 import { coverageText, outsideRun, unreadPlaces } from "./core/fireCoverage.js";
+import { smokeDoubt } from "./core/smokeBudget.js";
 import { RUN_CACHE_VERSION, clearRuns, fingerprint, readRun, storedRuns, switchesKey, writeRun } from "./core/runCache.js";
 import { parseReplayResponse, storedRunFromReplay } from "./core/fdsReplay.js";
 import { closedDoorIds, doorsLabel } from "./core/doorStates.js";
@@ -2203,6 +2204,7 @@ export default function App() {
           sprinklerSummary: stored.result?.sprinklers ?? null,
           systemsSummary: stored.result?.systems?.rooms ?? null,
           itemSummary: stored.result?.designFire ?? null,
+          smokeSummary: stored.result?.smoke ?? null,
           health: stored.result?.health ?? null,
           horizon: payload.horizon,
           embersOn: payload.embers,
@@ -2282,14 +2284,14 @@ export default function App() {
         run.result = result;
         // When each head opened by both readings, and the water (core/suppression.js).
         // And when each room's system was detected, discharged and acted (core/suppressionSystems.js).
-        // And what became of a design-fire first item.
+        // And what became of a design-fire first item, and how much of the smoke made the run kept (core/smokeBudget.js).
         // And a run the health guard stopped: why and when (flamescapes.js HEALTH).
         const stopped = result?.health && !result.health.ok ? result.health : null;
-        if ((result?.sprinklers || result?.systems || result?.designFire || stopped) && (!combustionRef.current || combustionRef.current === run)) {
+        if ((result?.sprinklers || result?.systems || result?.designFire || result?.smoke || stopped) && (!combustionRef.current || combustionRef.current === run)) {
           studio.setFire((c) => ({
             ...c,
             combustion: c.combustion
-              ? { ...c.combustion, sprinklerSummary: result.sprinklers ?? null, systemsSummary: result.systems?.rooms ?? null, itemSummary: result.designFire ?? null, health: stopped }
+              ? { ...c.combustion, sprinklerSummary: result.sprinklers ?? null, systemsSummary: result.systems?.rooms ?? null, itemSummary: result.designFire ?? null, smokeSummary: result.smoke ?? null, health: stopped }
               : c.combustion,
           }));
         }
@@ -4058,6 +4060,8 @@ export default function App() {
         pickedOnly: buildingExitNodes().some((e) => !planExits.includes(e)),
         // Places a clipped fire run did not cover never pass (core/fireCoverage.js).
         outside: plan.coverage?.outside ?? null,
+        // Nor any place on a run that lost much of its smoke (core/smokeBudget.js).
+        doubt: smokeDoubt(plan.smoke),
       };
     },
     [graph, levels, settings, studio.semantics, forecastPlan.result, forecastPlan.inputs, buildingExitNodes],
@@ -4078,7 +4082,7 @@ export default function App() {
       const [{ performanceCheck }, presets, report] = await loadPerf();
       const { detectionFrom, ...opts } = perfCase(presets, plan, planExitNodes());
       const cases = report.planCases(performanceCheck, graph, plan, opts);
-      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit, coverage: coverageText(plan.coverage) };
+      const result = { ...cases[0].result, detectionFrom, criterion: opts.criterion, cases, detectors: plan.detectors, blockedAsked: settings.perfBlockedExit, coverage: coverageText(plan.coverage), doubt: opts.doubt };
       setPerfState({ result, plan });
       addToReport({ plan, ...fireLabel(points.fire ? snap(graph, points.fire) : -1, "as planned"), detectionFrom, cases, coverage: coverageText(plan.coverage) });
       markUsed("performanceCheck");
@@ -4181,7 +4185,7 @@ export default function App() {
       const sensitivity = presets.criterionOf("sensitivity");
       const measured = presets.measuredOf(settings.perfMeasured);
       const detection = settings.perfDetectionFromRun
-        ? "From a PlumeGraph run: virtual smoke detectors under the ceiling, 7.0 m from the fire or as far as its room allows, at an optical density of 0.097 per metre (runs kept from before read it at head height); with other fire models the time set"
+        ? "From a PlumeGraph run: virtual smoke detectors under the ceiling, 7.0 m from the fire or as far as its room allows, at an optical density of 0.097 per metre (at head height where the run has none: no ceiling over the fire on its grid, or an FDS replay); with other fire models the time set"
         : `${settings.perfDetection} s after ignition, as set`;
       const meta = {
         title: "Performance-based egress report",
@@ -4679,6 +4683,8 @@ export default function App() {
         ? {
             peak: fire.combustion.peak ?? 0,
             detectedAt: fire.combustion.detectedAt,
+            // None in an FDS replay, which carries no detectors at all.
+            detectors: fire.combustion.imported ? null : fire.combustion.detectors,
             firstSprinkler: fire.combustion.sprinklers?.first,
             // The run card's one line (core/calibrationStatus.js).
             verdict: fire.combustion.cell > 0 ? validationVerdict(fire.combustion.cell, { peakKW: fire.combustion.peak ?? null, horizon: fire.combustion.horizon ?? null }) : null,
@@ -4913,6 +4919,8 @@ export default function App() {
           inGrid: Number.isFinite(done.inGrid) ? done.inGrid / Math.max(1, n) : null,
           domain: run.info?.domain ?? null,
           unread: done.unread ?? null,
+          // How much of the smoke it made the run kept, for the plan card and the performance check.
+          smokeKept: done.smoke ?? null,
         };
       }
       const result = await forecastJob(
@@ -4944,6 +4952,7 @@ export default function App() {
       planRunningRef.current = false;
       // Which places the run did not cover, for the performance check.
       if (result.coverage) result.coverage.outside = unreadPlaces(graph.nodes.length / 3, frames?.unread) ?? (result.coverage.clipped ? outsideRun(graph.nodes, frames?.domain) : null);
+      result.smoke = frames?.smokeKept ?? null;
       // Tagged with the graph it was made on: it is drawn only on that graph.
       studio.setForecastPlan({ busy: false, result, nodes: graph.nodes, inputs });
       markUsed("plan");

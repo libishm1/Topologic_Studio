@@ -115,6 +115,7 @@ import { T_BOIL, TERMINAL_SPEED, VAPOUR_CP, WATER_CP, WATER_TEMPERATURE, evansFa
 import { STATE } from "./suppressionSystems.js";
 import { FIRE_CLASSES } from "./fireClasses.js";
 import { GAS_BANDS, gasCellBands, gasWeights } from "./gasRadiation.js";
+import { projectKept, traceVelocity, transportLines } from "./flamescapesFast.js";
 
 export const R_GAS = 8.314462618; // J / (mol K)
 export const SIGMA = 5.670374419e-8; // W / (m^2 K^4)
@@ -956,6 +957,8 @@ export function createSolver(scene, { contentsFuel, ignitionFuel = contentsFuel,
     // Rooms flooded with clean agent or blanketed with foam
     // (suppressionSystems.js systemsSetup), set by the run; null when off.
     systems: null,
+    // Sprinkler and foam water goes on down past contents burnt away (spray, foamWet): the app's scenes only.
+    wetBelow: Boolean(scene.wetBelow),
     // Soot's budget (kg): released by burning and pyrolysis, deposited on surfaces, carried out of the domain by its shell.
     // With surfaceRayStart: what the radiation stage's rays carried beyond the grid (J), and the surface rays and the cells they crossed.
     // With surfaceEmitFloor as well (radiation): what surfaces below their floor would have emitted, what the cap held back, and the
@@ -2491,12 +2494,18 @@ function burnerBands(sim, b, fl, once, radiant, rays) {
 function advect(sim, dt) {
   const { grid: g } = sim;
   const { nx, ny, nz, h } = g;
-  const s = dt / h;
-  const vel = [0, 0, 0];
-  const pos = [0, 0, 0];
   // The back-trace reads the velocity of the step's start, not the faces
   // being overwritten.
   const u = copyOf(sim, "u0", sim.u), v = copyOf(sim, "v0", sim.v), w = copyOf(sim, "w0", sim.w);
+  traceVelocity(sim, dt, u, v, w);
+  // The gas itself: conserved (proposal F), or the paper's back-traced T and Y.
+  if (sim.P.conservative > 0) {
+    transportGas(sim, dt, u, v, w);
+    return;
+  }
+  const s = dt / h;
+  const vel = [0, 0, 0];
+  const pos = [0, 0, 0];
   const old = { u, v, w };
   // Midpoint (RK2) back-trace in cell units, into `pos` (no allocation), from
   // the velocity (a, b, c) at its start.
@@ -2511,61 +2520,13 @@ function advect(sim, dt) {
     velocityAt(sim, x, y, z, vel, old);
     backFrom(x, y, z, vel[0], vel[1], vel[2]);
   };
-  // A back-trace starts at a face or a cell centre, where sampleFace's
-  // trilinear weights are 0, 1/2 or 1. Away from the domain's sides (where it
-  // clamps) the start's velocity is read here with sampleFace's own products
-  // and sums, less the terms it weights 0: the same numbers (but for the sign
-  // of an exact zero), three of the seven samples a face takes (2026-11-09).
   const u1 = nx + 1, vk = nx * (ny + 1), wk = nx * ny, uk = (nx + 1) * ny;
   const T = copyOf(sim, "T0", sim.T), Y = copyOf(sim, "Y0", sim.Y);
   // Item 5 (plan 16.61): the intermediate products move as the species do; null when off.
-  const Yi = sim.Yi && !(sim.P.conservative > 0) ? copyOf(sim, "Yi0", sim.Yi) : null;
-  for (let k = 0; k < nz; k += 1) {
-    for (let j = 0; j < ny; j += 1) {
-      for (let i = 0; i <= nx; i += 1) {
-        if (i >= 1 && i <= nx - 1 && j <= ny - 2 && k <= nz - 2) {
-          const bv = i - 1 + nx * j + vk * k, bw = i - 1 + nx * j + wk * k;
-          const v0 = v[bv] * 0.5 + v[bv + 1] * 0.5, v1 = v[bv + nx] * 0.5 + v[bv + nx + 1] * 0.5;
-          const w0 = w[bw] * 0.5 + w[bw + 1] * 0.5, w1 = w[bw + wk] * 0.5 + w[bw + wk + 1] * 0.5;
-          backFrom(i, j + 0.5, k + 0.5, u[i + u1 * j + uk * k], v0 * 0.5 + v1 * 0.5, w0 * 0.5 + w1 * 0.5);
-        } else back(i, j + 0.5, k + 0.5);
-        sim.u[uAt(g, i, j, k)] = sampleFace(u, nx + 1, ny, nz, pos[0], pos[1] - 0.5, pos[2] - 0.5);
-      }
-    }
-  }
-  for (let k = 0; k < nz; k += 1) {
-    for (let j = 0; j <= ny; j += 1) {
-      for (let i = 0; i < nx; i += 1) {
-        if (i <= nx - 2 && j >= 1 && j <= ny - 1 && k <= nz - 2) {
-          const bu = i + u1 * (j - 1) + uk * k, bw = i + nx * (j - 1) + wk * k;
-          const u0 = u[bu] * 0.5 + u[bu + 1] * 0.5, uu = u[bu + u1] * 0.5 + u[bu + u1 + 1] * 0.5;
-          const wv = (w[bw] * 0.5 + w[bw + nx] * 0.5) * 0.5 + (w[bw + wk] * 0.5 + w[bw + wk + nx] * 0.5) * 0.5;
-          backFrom(i + 0.5, j, k + 0.5, u0 * 0.5 + uu * 0.5, v[i + nx * j + vk * k], wv);
-        } else back(i + 0.5, j, k + 0.5);
-        sim.v[vAt(g, i, j, k)] = sampleFace(v, nx, ny + 1, nz, pos[0] - 0.5, pos[1], pos[2] - 0.5);
-      }
-    }
-  }
-  for (let k = 0; k <= nz; k += 1) {
-    for (let j = 0; j < ny; j += 1) {
-      for (let i = 0; i < nx; i += 1) {
-        if (i <= nx - 2 && j <= ny - 2 && k >= 1 && k <= nz - 1) {
-          const bu = i + u1 * j + uk * (k - 1), bv = i + nx * j + vk * (k - 1);
-          const u0 = u[bu] * 0.5 + u[bu + 1] * 0.5, uu = u[bu + uk] * 0.5 + u[bu + uk + 1] * 0.5;
-          const vv = (v[bv] * 0.5 + v[bv + nx] * 0.5) * 0.5 + (v[bv + vk] * 0.5 + v[bv + vk + nx] * 0.5) * 0.5;
-          backFrom(i + 0.5, j + 0.5, k, u0 * 0.5 + uu * 0.5, vv, w[i + nx * j + wk * k]);
-        } else back(i + 0.5, j + 0.5, k);
-        sim.w[wAt(g, i, j, k)] = sampleFace(w, nx, ny, nz + 1, pos[0] - 0.5, pos[1] - 0.5, pos[2]);
-      }
-    }
-  }
-  // The gas itself: conserved (proposal F), or the paper's back-traced T and Y.
-  if (sim.P.conservative > 0) {
-    transportGas(sim, dt, u, v, w);
-    return;
-  }
+  const Yi = sim.Yi ? copyOf(sim, "Yi0", sim.Yi) : null;
   // Temperature and the six species share one back-trace and one set of
-  // trilinear weights per cell (as sampleCell computes them).
+  // trilinear weights per cell (as sampleCell computes them). Away from the
+  // domain's sides its starting velocity is read as traceVelocity reads a face's.
   const sx = 1, sy = nx, sz = nx * ny;
   const corner = new Int32Array(8);
   const weight = new Float64Array(8);
@@ -2640,6 +2601,11 @@ function advect(sim, dt) {
 function transportGas(sim, dt, u, v, w) {
   superbee = sim.P.fluxLimiter > 0;
   const conserve = sim.P.conserveMass > 0;
+  // With none of the options below, the same sweeps a grid line at a time: the same numbers, sooner.
+  if (!conserve && !superbee && !sim.Yi && !sim.fans) {
+    transportLines(sim, dt, u, v, w);
+    return;
+  }
   const { grid: g } = sim;
   const { nx, ny, nz, h } = g;
   const N = sim.N;
@@ -3852,13 +3818,15 @@ function spray(sim, dt) {
   const e = WATER_CP * (T_BOIL - WATER_TEMPERATURE) + sim.P.latentHeat;
   const drag = Math.abs(sim.P.gravity) / (TERMINAL_SPEED * h * h);
   let emitted = 0, evaporated = 0, wetted = 0, floor = 0;
-  const wet = sup.wet || 0;
+  const wet = sup.wet || 0, below = sim.wetBelow && wet > 0;
   for (const col of sup.columns) {
     let m = col.flux * dt;
     emitted += m;
     let c = col.top;
     let jCol = Math.floor(c / nx) % ny;
-    for (let n = 0; n < col.count && m > 0 && jCol >= 0; n += 1, c -= nx, jCol -= 1) {
+    // The column's length was set when the run began, down to the fuel there then. With wetBelow (the app's scenes)
+    // water that soaks in falls on where that fuel has burnt away, to the fuel under it or the floor.
+    for (let n = 0; (n < col.count || (below && !(sim.fuelMass[c] > 0))) && m > 0 && jCol >= 0; n += 1, c -= nx, jCol -= 1) {
       if (sim.kind[c] === SOLID) break;
       const T = sim.T[c];
       if (T > T_BOIL) {
@@ -3907,7 +3875,9 @@ function foamWet(sim, dt) {
   for (let q = 0; q < sys.wet.length; q += 1) {
     const share = sys.state[sys.wetRoom[q] * STATE.stride + STATE.wet];
     if (!(share > 0)) continue;
-    const c = sys.wet[q];
+    let c = sys.wet[q];
+    // With wetBelow, past fuel burnt away, down its own column to the next fuel (spray).
+    if (sim.wetBelow) while (Math.floor(c / sim.grid.nx) % sim.grid.ny > 0 && sim.kind[c] !== SOLID && !(sim.fuelMass[c] > 0)) c -= sim.grid.nx;
     if (sim.kind[c] === SOLID || !(sim.fuelMass[c] > 0) || sim.fuels[sim.fuelKind[c]]?.water?.wets === false) continue;
     const dw = share * sys.wetFlux[q] * dt;
     const Cs = solidCapacity(sim, c);
@@ -5870,6 +5840,11 @@ function applyFanFaces(sim, topo) {
  */
 function project(sim, dt) {
   const { grid: g, P } = sim;
+  // With none of the options below, the same projection with its weights kept from step to step: the same numbers, sooner.
+  if (!(P.porousRate > 0) && !(P.densityProjection > 0) && !sim.fans && P.porousVelocity > 0) {
+    projectKept(sim, dt);
+    return;
+  }
   const { nx, ny, nz, h } = g;
   const solid = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && sim.kind[at(g, i, j, k)] === SOLID;
   // Zero the faces of solid cells.
@@ -6923,7 +6898,7 @@ function flameOfStep(sim) {
  * A persistent working array on the solver, made once (review 14: each
  * step allocated about 25 arrays of N cells).
  */
-function workArray(sim, name, length, Type = Float32Array) {
+export function workArray(sim, name, length, Type = Float32Array) {
   sim.work ||= {};
   let a = sim.work[name];
   if (!a || a.length !== length || !(a instanceof Type)) a = sim.work[name] = new Type(length);

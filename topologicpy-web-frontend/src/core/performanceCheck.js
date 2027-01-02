@@ -391,6 +391,8 @@ function largePockets(graph, mask, blocked) {
  *                        reached one of those and reach none now have no way out, and fail
  *   outside              Uint8Array, 1 where the fire run did not cover the place (fireCoverage.js):
  *                        such a place never passes, it cannot be told
+ *   doubt                why no place can pass on this fire run, in words (smokeBudget.js smokeDoubt: it lost
+ *                        smoke): a pass is then "cannot tell", a fail stays a fail
  *
  * A place that reaches no exit even in the base case is a question about the
  * model (a door or stair it lacks): 10 m² or more of it leaves its storey at
@@ -424,6 +426,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
     useWalls = true,
     exitsBefore = null,
     outside = null,
+    doubt = null,
   } = opts;
   const n = graph.nodes.length / 3;
   const kinds = graph.kinds || new Uint8Array(n);
@@ -518,7 +521,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
   const bar = factor === 1 ? `can set off ${Math.round(start)} s after ignition and still get out` : `has ASET at least ${factor} times RSET${over && ` and at least ${over}`}`;
   const short = factor === 1 ? `cannot wait ${Math.round(start)} s` : `fall short of ${factor} times RSET${over && ` or of ${over}`}`;
   const judgedOf = (p) => p.places - p.unreached;
-  const statusOf = (p) => (p.fail || p.shut ? "fail" : p.open || p.unseen || p.loose ? "cannot tell" : judgedOf(p) ? "pass" : "cannot tell");
+  const statusOf = (p) => (p.fail || p.shut ? "fail" : p.open || p.unseen || p.loose || doubt ? "cannot tell" : judgedOf(p) ? "pass" : "cannot tell");
   const shareOf = (p) => (judgedOf(p) ? p.share / judgedOf(p) : 0);
   const pctText = (p) => {
     const share = shareOf(p);
@@ -541,6 +544,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
             : judged
               ? `${p.pass} of ${judged} places pass; ${p.open} stay safe as far as the forecast goes (${Math.round(horizon)} s), which ends before they would be out: plan one of at least ${Math.ceil(p.need)} s${unseenText}`
               : "no place on this storey reaches an exit on the graph";
+      const doubtText = doubt && status === "cannot tell" && judged ? `; ${doubt}` : "";
       const m = beside?.per[index];
       return {
         index,
@@ -563,7 +567,7 @@ export function performanceCheck(graph, deadlines, opts = {}) {
         occupants: queues ? p.occupants : null,
         worstWait: queues ? p.wait : null,
         measured: m ? { status: statusOf(m), pass: m.pass, fail: m.fail, open: m.open, share: shareOf(m), worstMargin: m.worst, worstRatio: m.ratio, worstWait: queues ? m.wait : null } : null,
-        text: p.unreached - p.shut > 0 && judged ? `${text}; ${p.unreached - p.shut} places reach no exit on the graph and are not judged${p.loose ? ": often a door or a stair the model lacks" : ""}` : text,
+        text: `${p.unreached - p.shut > 0 && judged ? `${text}; ${p.unreached - p.shut} places reach no exit on the graph and are not judged${p.loose ? ": often a door or a stair the model lacks" : ""}` : text}${doubtText}`,
       };
     })
     .filter(Boolean);

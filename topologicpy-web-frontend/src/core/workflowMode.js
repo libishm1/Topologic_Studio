@@ -13,6 +13,7 @@ import { solverOptionsFor } from "./solverVersions.js";
 import { FIRE_CLASSES, designFireFor, waterResponse } from "./fireClasses.js";
 import { layeredWallsSummaryLine, layeredWallsUnmatchedLine } from "./wallMaterials.js";
 import { afterFireText } from "./afterFire.js";
+import { smokeDoubt } from "./smokeBudget.js";
 
 /** The three primary steps of the IFC workflow (Dr Jabi item 7). */
 export const WORKFLOW_TABS = Object.freeze([
@@ -446,6 +447,9 @@ export function summarizeResults({
   });
   let hazardLabel = fire?.running ? "Computing..." : "None crossed in run";
   let hazardInterval = null;
+  const smokeNote = smokeDoubt(combustionInfo?.smokeSummary)
+    ? `${Math.round(100 * combustionInfo.smokeSummary.lost)} % of the smoke the fire made was lost in the calculation, so smoke may reach people sooner than shown.`
+    : null;
   if (firstUntenableSec !== null) {
     const lo = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.lowFactor);
     const hi = Math.round(firstUntenableSec * TIMING_SENSITIVITY_BOUNDS.highFactor);
@@ -540,6 +544,7 @@ export function summarizeResults({
     codeSummary,
     codePass,
     notSimulated,
+    smokeNote,
     config,
   };
 }
